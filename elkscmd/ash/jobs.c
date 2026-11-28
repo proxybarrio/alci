@@ -58,6 +58,7 @@ static char sccsid[] = "@(#)jobs.c	5.1 (Berkeley) 3/7/91";
 #include <signal.h>
 #include <errno.h>
 #include <unistd.h>
+#include <stdlib.h>
 #ifdef BSD
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -611,6 +612,62 @@ forkshell(jp, n, mode)
 	}
 	INTON;
 	TRACE(("In parent shell:  child = %d\n", pid));
+	return pid;
+}
+
+
+
+/*
+ * (ALCI) Run a plain external command with vfork. The child shares the
+ * shell's memory until execve, so the shell's data segment is not copied
+ * as fork does (22.8 KB for sh): this lets a 256 KB machine run commands,
+ * and saves the copy on all of them. Until execve the child only makes
+ * system calls and writes vfork_errno. Returns the child's pid, or -1 if
+ * the command did not start (vfork failed, or execve failed: a shell
+ * script, or an error): the caller then runs it the fork way, which
+ * handles all of these.
+ */
+volatile int vfork_errno;
+
+int
+vforkexec(jp, n, argv, envp, file)
+	struct job *jp;
+	union node *n;
+	char **argv, **envp;
+	char *file;
+	{
+	int pid, status;
+
+	INTOFF;
+	vfork_errno = 0;
+	pid = vfork();
+	if (pid == -1) {
+		INTON;
+		return -1;
+	}
+	if (pid == 0) {
+		vfork_child_signals();
+		closesavedfds();
+		execve(file, argv, envp);
+		vfork_errno = errno ? errno : ENOEXEC;
+		_exit(127);
+	}
+	if (vfork_errno) {		/* the child did not start the command */
+		while ((int)waitpid(pid, &status, 0) < 0 && errno == EINTR)
+			;
+		INTON;
+		return -1;
+	}
+	if (jp) {
+		struct procstat *ps = &jp->ps[jp->nprocs++];
+		ps->pid = pid;
+		ps->status = -1;
+		ps->cmd = nullstr;
+		if (iflag && rootshell && n)
+			ps->cmd = commandtext(n);
+	}
+	INTON;
+	TRACE(("In parent shell:  vfork child = %d\n", pid));
 	return pid;
 }
 

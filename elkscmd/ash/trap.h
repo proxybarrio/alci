@@ -41,6 +41,8 @@ extern int pendingsigs;
 #ifdef __STDC__
 void clear_traps(void);
 int setsignal(int);
+void vfork_child_signals(void);
+int vfork_traps_clear(void);
 void ignoresig(int);
 void dotrap(void);
 void setinteractive(int);
@@ -48,6 +50,8 @@ void exitshell(int);
 #else
 void clear_traps();
 int setsignal();
+void vfork_child_signals();
+int vfork_traps_clear();
 void ignoresig();
 void dotrap();
 void setinteractive();

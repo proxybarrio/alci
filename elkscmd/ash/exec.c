@@ -139,6 +139,28 @@ shellexec(argv, envp, path, index)
 }
 
 
+/*
+ * (ALCI) The file shellexec would run first for argv0 found by
+ * find_command at index in PATH, or NULL. The name is left on the stack.
+ */
+char *
+vfork_path(name, index)
+	char *name;
+	int index;
+	{
+	char *path = pathval(), *cmdname;
+
+	if (strchr(name, '/') != NULL)
+		return name;
+	while ((cmdname = padvance(&path, name)) != NULL) {
+		if (--index < 0 && pathopt == NULL)
+			return cmdname;
+		stunalloc(cmdname);
+	}
+	return NULL;
+}
+
+
 STATIC void
 tryexec(cmd, argv, envp)
 	register char *cmd;

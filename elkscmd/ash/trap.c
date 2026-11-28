@@ -339,3 +339,28 @@ l1:   handler = &loc2;			/* probably unnecessary */
 #endif
 l2:   _exit(status);
 }
+
+
+/*
+ * (ALCI) In a vfork child before execve: what forkshell's child gets from
+ * setsignal for SIGQUIT and SIGTERM when the parent is an interactive root
+ * shell (they are ignored there, the command gets them back), done with
+ * kernel calls only: the child shares the shell's memory. SIGINT is caught
+ * by the shell, and execve resets it by itself.
+ */
+void
+vfork_child_signals() {
+	if (rootshell && iflag) {
+		if (sigmode[SIGQUIT - 1] != S_HARD_IGN)
+			_signal(SIGQUIT, (__kern_sighandler_t)(unsigned long)SIG_DFL);
+		if (sigmode[SIGTERM - 1] != S_HARD_IGN)
+			_signal(SIGTERM, (__kern_sighandler_t)(unsigned long)SIG_DFL);
+	}
+}
+
+/* (ALCI) no trap is set on the signals vfork_child_signals takes care of */
+int
+vfork_traps_clear() {
+	return trap[SIGINT] == NULL && trap[SIGQUIT] == NULL && trap[SIGTERM] == NULL;
+}
+

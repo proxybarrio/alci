@@ -678,6 +678,16 @@ evalcommand(cmd, flags, backcmd)
 			if (pipe(pip) < 0)
 				error("Pipe call failed");
 		}
+		/* (ALCI) a plain command in the foreground: vfork, no copy of
+		 * the shell's memory (vforkexec); anything else, or if it did
+		 * not start, the fork way */
+		if (cmdentry.cmdtype == CMDNORMAL && mode == FORK_FG
+		 && (flags & EV_BACKCMD) == 0 && cmd->ncmd.redirect == NULL
+		 && varlist.list == NULL && vfork_traps_clear()) {
+			char *file = vfork_path(argv[0], cmdentry.u.index);
+			if (file && vforkexec(jp, cmd, argv, environment(), file) > 0)
+				goto parent;
+		}
 		if (forkshell(jp, cmd, mode) != 0)
 			goto parent;	/* at end of routine */
 		if (flags & EV_BACKCMD) {

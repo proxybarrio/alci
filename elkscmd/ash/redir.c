@@ -370,3 +370,20 @@ int
 fd0_redirected_p () {
 	return fd0_redirected != 0;
 }
+
+
+/*
+ * (ALCI) clearredir for a vfork child: close the saved descriptors without
+ * changing the list, which belongs to the shell the child shares memory with.
+ */
+void
+closesavedfds() {
+	register struct redirtab *rp;
+	int i;
+
+	for (rp = redirlist ; rp ; rp = rp->next)
+		for (i = 0 ; i < 10 ; i++)
+			if (rp->renamed[i] >= 0)
+				close(rp->renamed[i]);
+}
+
