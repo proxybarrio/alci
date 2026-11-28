@@ -431,3 +431,7 @@
   (AT), 1.0 s (T1200), 1.2 s (386), 0.85 s on a 384 KB XT. Kernel +1.1 KB.
   Found meanwhile: the 720K image does not get to the login on 256-320 KB
   (task M9).
+- M9: the external buffers now leave 128 KB of main memory free (unless
+  `buf=` is given): a 320 KB XT completes `rc.sys` (before: cannot fork);
+  on 256 KB `sh` starts for `rc.sys` but its forks fail, the login works.
+  640 KB and 384 KB keep 64 buffers.

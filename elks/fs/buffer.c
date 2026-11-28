@@ -7,6 +7,7 @@
 #include <linuxmt/major.h>
 #include <linuxmt/string.h>
 #include <linuxmt/mm.h>
+#include <linuxmt/mem.h>
 #include <linuxmt/heap.h>
 #include <linuxmt/errno.h>
 #include <linuxmt/trace.h>
@@ -31,6 +32,7 @@ int nr_map_bufs = NR_MAPBUFS;                   /* override with /bootopts cache
 
 #ifdef CONFIG_FS_EXTERNAL_BUFFER
 int nr_ext_bufs = CONFIG_FS_NR_EXT_BUFFERS;     /* override with /bootopts buf= */
+#define BUF_KEEP_KB     128             /* (ALCI) main memory left free, in K */
 #endif
 #ifdef CONFIG_FS_XMS_BUFFER
 int nr_xms_bufs = CONFIG_FS_NR_XMS_BUFFERS;     /* override with /bootopts xmsbuf= */
@@ -216,6 +218,19 @@ int INITPROC buffer_init(void)
 #endif
     }
 #endif
+    /* (ALCI) External buffers come from main memory: unless buf= sets their
+     * number, leave at least BUF_KEEP_KB free for init, sh and the programs
+     * of rc.sys, or machines with 256-320K do not get to the login. */
+    if (!xmsenabled && nr_ext_bufs == CONFIG_FS_NR_EXT_BUFFERS) {
+        struct mem_usage mu;
+        int most;
+        mm_get_usage(&mu);
+        most = (int)mu.main_free - BUF_KEEP_KB;
+        if (most < 8)
+            most = 8;
+        if (bufs_to_alloc > most)
+            bufs_to_alloc = most;
+    }
 #ifdef CONFIG_FAR_BUFHEADS
     if (bufs_to_alloc > 2975) bufs_to_alloc = 2975; /* max 64K far bufheads @22 bytes*/
 #else

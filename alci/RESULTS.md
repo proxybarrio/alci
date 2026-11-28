@@ -1554,6 +1554,31 @@ and AT. On QEMU the hd32 suite stopped twice in ten runs at the same
 command while the XT suite ran at the same time on the host; alone it
 passed eight times out of eight.
 
+## External buffers sized to the memory, task M9 (86Box, 2026-11-28)
+
+The 64 external buffers (64 KB) come from main memory. On a 256 KB XT
+`init` could not start `sh` for `rc.sys` (errno 12), on 320 KB `rc.sys`
+could not fork; upstream ELKS behaves the same (fd720 image, 86Box
+`pcxt`). Segment list at the failure on 256 KB: buffers 31 KB (with an
+earlier cap), `init` data 6 KB, `sh` text 44 KB, 8.5 KB free, and `sh`
+asked for 22.8 KB of data.
+
+Now, unless `buf=` sets the number, the kernel leaves at least 128 KB of
+main memory free when it takes the buffers (at least 8). 86Box XT, 720K:
+
+| RAM | buffers before / after | `rc.sys` before | `rc.sys` after |
+| --- | --- | --- | --- |
+| 256 KB | 64 / 8 | `sh` not started | runs, its forks fail |
+| 320 KB | 64 / 25 | cannot fork | complete |
+| 384 KB | 64 / 64 | complete | complete |
+| 640 KB | 64 / 64 | complete | complete |
+
+The root login works on 256 KB in all cases (Alci before and after,
+ELKS). On 256 KB the rest is the kernel itself (code, far code and a 64
+KB data segment with a 48 KB heap): even with no buffers `sh` and one
+fork of it do not fit. Suites unchanged: QEMU fd720 at 640 KB and 256 KB
+(the same output as before at 256 KB), 86Box XT.
+
 ## Emulator updates
 
 Merges of upstream MartyPC (`dbalsom/martypc` into `elks-bench`) and 86Box

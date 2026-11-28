@@ -216,8 +216,10 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   `login:` 0.8 to 1.8 s sooner on XT, AT, T1200 and 386.
 - **M9. 720K image on 256-320 KB machines.** Found 2026-11-28 on 86Box:
   with 256 KB `init` cannot start `sh` (errno 12), with 320 KB `rc.sys`
-  cannot fork; 384 KB works. To check against ELKS and to fix (64 KB of
-  external buffers and the size of `sh` are the first suspects).
+  cannot fork; 384 KB works. Same on ELKS. Fixed for 320 KB on
+  2026-11-28: the external buffers leave 128 KB of main memory free. On
+  256 KB `rc.sys` runs but its forks fail (the login works): what is
+  left is the kernel's size (48 KB heap); open.
 
 - [x] A5 `DONE 2026-11-19` Release network card drivers that find no card,
   as done for EDD. Driver operations are far (`struct eth_farops`); the
