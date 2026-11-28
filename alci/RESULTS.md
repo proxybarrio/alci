@@ -1568,15 +1568,16 @@ main memory free when it takes the buffers (at least 8). 86Box XT, 720K:
 
 | RAM | buffers before / after | `rc.sys` before | `rc.sys` after |
 | --- | --- | --- | --- |
-| 256 KB | 64 / 8 | `sh` not started | runs, its forks fail |
+| 256 KB | 64 / 8 | `sh` not started | runs, its forks fail; no login shell |
 | 320 KB | 64 / 25 | cannot fork | complete |
 | 384 KB | 64 / 64 | complete | complete |
 | 640 KB | 64 / 64 | complete | complete |
 
-The root login works on 256 KB in all cases (Alci before and after,
-ELKS). On 256 KB the rest is the kernel itself (code, far code and a 64
-KB data segment with a 48 KB heap): even with no buffers `sh` and one
-fork of it do not fit. Suites unchanged: QEMU fd720 at 640 KB and 256 KB
+On 256 KB the root login does not work in any case (Alci before and
+after, ELKS): `sh` cannot be started and `login:` comes back. Segment
+list at that failure: 30 KB free in six pieces, the largest 13.6 KB,
+and `sh` asked for 22.8 KB of data. What takes the memory is the kernel
+itself (code, far code and a 64 KB data segment with a 48 KB heap). Suites unchanged: QEMU fd720 at 640 KB and 256 KB
 (the same output as before at 256 KB), 86Box XT.
 
 ## Emulator updates

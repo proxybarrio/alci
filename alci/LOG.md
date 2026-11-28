@@ -433,5 +433,6 @@
   (task M9).
 - M9: the external buffers now leave 128 KB of main memory free (unless
   `buf=` is given): a 320 KB XT completes `rc.sys` (before: cannot fork);
-  on 256 KB `sh` starts for `rc.sys` but its forks fail, the login works.
+  on 256 KB `sh` starts for `rc.sys` but its forks fail, and the login
+  gets no shell (also before, and on ELKS).
   640 KB and 384 KB keep 64 buffers.
