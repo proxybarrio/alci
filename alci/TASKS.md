@@ -221,7 +221,10 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   256 KB `rc.sys` runs but its forks fail and the root login gets no
   shell (as before, as on ELKS): what is left is the kernel's size. A
   smaller kernel heap on 256 KB only gave a shell that cannot fork (see
-  `RESULTS.md`); next idea: a 256 KB image with a smaller kernel; open.
+  `RESULTS.md`). Done 2026-11-28: `sh` starts plain commands with
+  vfork, the heap is 32 KB up to 288 KB, and `fd720-256k.img` has a kernel
+  without network and FAT: rc.sys, login and simple commands work on
+  256 KB. Pipes do not (two copies of `sh`): vfork for pipelines, open.
 
 - [x] A5 `DONE 2026-11-19` Release network card drivers that find no card,
   as done for EDD. Driver operations are far (`struct eth_farops`); the

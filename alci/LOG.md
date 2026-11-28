@@ -436,3 +436,9 @@
   on 256 KB `sh` starts for `rc.sys` but its forks fail, and the login
   gets no shell (also before, and on ELKS).
   640 KB and 384 KB keep 64 buffers.
+- M9 continued: `sh` uses vfork for plain foreground commands (no copy of
+  its 22.8 KB of data; ten cached commands 1.20 -> 0.86 s on the XT).
+  Machines up to 288 KB get a 32 KB kernel heap and a 4 KB L1 cache. The
+  release gets `fd720-256k.img` (kernel without sockets, network drivers
+  and FAT, 29.7 KB smaller): on 256 KB rc.sys, login and simple commands
+  work; pipes not yet.

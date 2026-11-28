@@ -4,6 +4,8 @@
 #   floppies (360K, 720K disk 1 and 2, 1.2M, 1.44M) with alci/elks.config;
 #   the Contiki desktop (desk and one program per screen type, packed
 #   with LZSA1) on every image but the 360K, as many as fit;
+#   720K for 256 KB machines (alci/elks.config without sockets, network
+#   drivers and FAT);
 #   32 MB hard disk (MBR) with alci/elks.config plus CONFIG_EXEC_OS2 and
 #   Bobcat (decided 2026-11-22: OS/2 loader, +1696 resident bytes, on the
 #   hard disk image only).
@@ -96,6 +98,19 @@ $MFS $H cp /tmp/alci-bootopts /bootopts > /dev/null
 dd if=/dev/zero bs=512 count=63 2>/dev/null | cat - $H > $OUT/$N-hd32.img
 setboot $OUT/$N-hd32.img -P63,16,63 -Sm bootblocks/mbr.bin >> $LOG
 ( cd extapps/bobcat && git archive --format=tar.gz --prefix=bobcat-$BOBCAT_REV/ $BOBCAT_REV ) > $OUT/bobcat-source-$BOBCAT_REV.tar.gz
+
+echo "720K image for 256 KB machines"
+# no sockets, no network drivers, no FAT: 30 KB less kernel, so that sh, its
+# commands and rc.sys fit in 256 KB (the kernel heap is also smaller there)
+sed -e 's/^CONFIG_SOCKET=y/# CONFIG_SOCKET is not set/' \
+    -e 's/^CONFIG_INET=y/# CONFIG_INET is not set/' \
+    -e 's/^CONFIG_UNIX=y/# CONFIG_UNIX is not set/' \
+    -e 's/^CONFIG_FS_FAT=y/# CONFIG_FS_FAT is not set/' \
+    -e 's/^CONFIG_ETH=y/# CONFIG_ETH is not set/' alci/elks.config > /tmp/alci-256k.config
+! grep -q '^CONFIG_INET=y\|^CONFIG_FS_FAT=y\|^CONFIG_ETH=y' /tmp/alci-256k.config
+kernel /tmp/alci-256k.config
+make -C image fd720-minix >> $LOG 2>&1
+cp image/fd720-minix.img $OUT/$N-fd720-256k.img
 
 trap - ERR
 restore

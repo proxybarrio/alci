@@ -1590,6 +1590,42 @@ kernel (an image without the network drivers and other features) or a
 smaller `sh`. Suites unchanged: QEMU fd720 at 640 KB and 256 KB
 (the same output as before at 256 KB), 86Box XT.
 
+## 256 KB machines: vfork in sh, smaller heap, a smaller kernel (86Box, 2026-11-28)
+
+`sh` (ash) now starts a plain external command in the foreground (no
+redirection, no variable assignment, no trap on SIGINT, SIGQUIT or
+SIGTERM) with `vfork`: the child shares the shell's memory until
+`execve`, so the 22.8 KB data segment of `sh` is not copied. Until
+`execve` the child only makes system calls (SIGQUIT and SIGTERM back to
+default for an interactive shell, as forkshell did; the saved
+descriptors closed); if `execve` fails (a script without `#!`, an
+error) the command is run the fork way, which handles those. Pipes,
+redirections, `$( )`, background jobs and subshells keep `fork`. Suites
+identical (QEMU fd720 and hd32, 86Box XT), and a set of cases (scripts
+with and without a path, a non-executable file, a missing command, exit
+codes, `x=5 cmd`, redirections, functions) gives the same output as
+before. A loop of ten `sync` (cached) on the 86Box IBM XT: 1.20 s ->
+0.86 s, 34 ms less per command. `sh` is 560 bytes larger.
+
+On machines with up to 288 KB the kernel heap is 32 KB instead of 48
+and the L1 cache 4 KB (unless `heap=` or `cache=` are given). On the
+full kernel this is not enough (a shell but `Cannot fork`, see above).
+
+A kernel without sockets, network drivers and FAT is 81344 bytes
+against 111008 (29.7 KB less). With it, on a 256 KB XT: `rc.sys`
+complete, root login, `ls`, `sed`, `meminfo`; 49 KB free after login,
+kernel heap 26/33 KB. Pipes still fail (`Cannot fork`: two copies of
+`sh`). Without the smaller heap the same kernel does not run `rc.sys`
+either. The release gets `fd720-256k.img` built this way
+(`mkrelease.sh`); on 640 KB the same image works too.
+
+| 256 KB XT | full kernel | kernel without network and FAT |
+| --- | --- | --- |
+| free at boot | 88 KB | 132 KB |
+| `rc.sys` | cannot fork | complete |
+| root login, simple commands | no shell | work |
+| pipes | no | no |
+
 ## Emulator updates
 
 Merges of upstream MartyPC (`dbalsom/martypc` into `elks-bench`) and 86Box
