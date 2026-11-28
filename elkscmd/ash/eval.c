@@ -95,6 +95,7 @@ STATIC void evalcase(union node *, int);
 STATIC void evalsubshell(union node *, int);
 STATIC void expredir(union node *);
 STATIC void evalpipe(union node *);
+STATIC int vforkpipe(struct job *, union node *, int, int, int);
 STATIC void evalcommand(union node *, int, struct backcmd *);
 STATIC void prehash(union node *);
 #else
@@ -104,6 +105,7 @@ STATIC void evalcase();
 STATIC void evalsubshell();
 STATIC void expredir();
 STATIC void evalpipe();
+STATIC int vforkpipe();
 STATIC void evalcommand();
 STATIC void prehash();
 #endif
@@ -437,6 +439,80 @@ expredir(n)
 
 
 /*
+ * (ALCI) Start a command of a pipeline with vfork when it is a plain
+ * external command: no redirection, no variable assignment, and arguments
+ * whose expansion has no side effect (no command substitution, no ${v=x}
+ * or ${v?x}), since here they are expanded by the parent shell. Returns
+ * the child's pid, or -1: the caller then forks as before.
+ */
+STATIC int
+vforkpipe(jp, cmd, infd, outfd, otherfd)
+	struct job *jp;
+	union node *cmd;
+	int infd, outfd, otherfd;
+	{
+	struct arglist args;
+	struct cmdentry entry;
+	struct stackmark smark;
+	union node *argp;
+	struct strlist *sp;
+	char **argv, *p, *file;
+	int argc, pid;
+
+	if (cmd->type != NCMD || cmd->ncmd.redirect != NULL || cmd->ncmd.args == NULL
+	 || xflag || !vfork_traps_clear())
+		return -1;
+	for (argp = cmd->ncmd.args ; argp ; argp = argp->narg.next) {
+		if (argp->narg.backquote != NULL)
+			return -1;
+		p = argp->narg.text;
+		if (argp == cmd->ncmd.args && is_name(*p & 255)) {
+			do
+				p++;
+			while (is_in_name(*p & 255));
+			if (*p == '=')
+				return -1;		/* an assignment */
+			p = argp->narg.text;
+		}
+		for ( ; *p ; p++) {
+			if (*p == CTLESC && p[1])
+				p++;
+			else if ((*p & ~CTLQUOTE) == CTLBACKQ)
+				return -1;
+			else if (*p == CTLVAR) {
+				int sub = p[1] & VSTYPE;
+				if (sub == VSASSIGN || sub == VSQUESTION)
+					return -1;
+			}
+		}
+	}
+	setstackmark(&smark);
+	args.lastp = &args.list;
+	for (argp = cmd->ncmd.args ; argp ; argp = argp->narg.next)
+		expandarg(argp, &args, 1);
+	*args.lastp = NULL;
+	argc = 0;
+	for (sp = args.list ; sp ; sp = sp->next)
+		argc++;
+	pid = -1;
+	if (argc > 0) {
+		argv = stalloc(sizeof (char *) * (argc + 1));
+		argc = 0;
+		for (sp = args.list ; sp ; sp = sp->next)
+			argv[argc++] = sp->text;
+		argv[argc] = NULL;
+		find_command(argv[0], &entry, 0);
+		if (entry.cmdtype == CMDNORMAL
+		 && (file = vfork_path(argv[0], entry.u.index)) != NULL)
+			pid = vforkexec(jp, cmd, argv, environment(), file, infd, outfd, otherfd);
+	}
+	popstackmark(&smark);
+	return pid;
+}
+
+
+
+/*
  * Evaluate a pipeline.  All the processes in the pipeline are children
  * of the process creating the pipeline.  (This differs from some versions
  * of the shell, which make the last process in a pipeline the parent
@@ -469,7 +545,10 @@ evalpipe(n)
 				error("Pipe call failed");
 			}
 		}
-		if (forkshell(jp, lp->n, n->npipe.backgnd) == 0) {
+		if (n->npipe.backgnd == 0
+		 && vforkpipe(jp, lp->n, prevfd, pip[1], pip[0]) > 0)
+			;			/* started with vfork (ALCI) */
+		else if (forkshell(jp, lp->n, n->npipe.backgnd) == 0) {
 			INTON;
 			if (prevfd > 0) {
 				close(0);
@@ -685,7 +764,7 @@ evalcommand(cmd, flags, backcmd)
 		 && (flags & EV_BACKCMD) == 0 && cmd->ncmd.redirect == NULL
 		 && varlist.list == NULL && vfork_traps_clear()) {
 			char *file = vfork_path(argv[0], cmdentry.u.index);
-			if (file && vforkexec(jp, cmd, argv, environment(), file) > 0)
+			if (file && vforkexec(jp, cmd, argv, environment(), file, -1, -1, -1) > 0)
 				goto parent;
 		}
 		if (forkshell(jp, cmd, mode) != 0)

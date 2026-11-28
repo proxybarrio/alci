@@ -630,11 +630,12 @@ forkshell(jp, n, mode)
 volatile int vfork_errno;
 
 int
-vforkexec(jp, n, argv, envp, file)
+vforkexec(jp, n, argv, envp, file, infd, outfd, otherfd)
 	struct job *jp;
 	union node *n;
 	char **argv, **envp;
 	char *file;
+	int infd, outfd, otherfd;	/* in a pipeline, else -1 */
 	{
 	int pid, status;
 
@@ -646,6 +647,21 @@ vforkexec(jp, n, argv, envp, file)
 		return -1;
 	}
 	if (pid == 0) {
+		/* the pipe ends, as evalpipe does in a fork child (no copyfd:
+		 * it calls error, which would unwind the shell) */
+		if (infd > 0) {
+			close(0);
+			fcntl(infd, F_DUPFD, 0);
+			close(infd);
+		}
+		if (outfd >= 0) {
+			close(otherfd);
+			if (outfd != 1) {
+				close(1);
+				fcntl(outfd, F_DUPFD, 1);
+				close(outfd);
+			}
+		}
 		vfork_child_signals();
 		closesavedfds();
 		execve(file, argv, envp);
