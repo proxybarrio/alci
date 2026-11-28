@@ -202,6 +202,12 @@ static void list_buffer_status(void)
 int INITPROC buffer_init(void)
 {
     if (nr_map_bufs > MAX_NR_MAPBUFS) nr_map_bufs = MAX_NR_MAPBUFS;
+#ifdef CONFIG_ARCH_IBMPC
+    /* (ALCI) machines with up to 288K have a 32K kernel heap (setup_arch):
+     * a 4K L1 cache in it, unless cache= is given */
+    if (SETUP_MEM_KBYTES <= 288 && nr_map_bufs == NR_MAPBUFS && nr_map_bufs > 4)
+        nr_map_bufs = 4;
+#endif
 
     /* XMS buffers override EXT buffers override internal buffers*/
 #if defined(CONFIG_FS_EXTERNAL_BUFFER) || defined(CONFIG_FS_XMS_BUFFER)

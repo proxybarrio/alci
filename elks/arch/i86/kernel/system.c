@@ -38,12 +38,21 @@ unsigned int INITPROC setup_arch(void)
      * Return start address for near heap allocator.
      */
 
+#define SMALL_MEM_KB    288             /* (ALCI) 256K machines */
+#define SMALL_MEM_HEAP  (32 * 1024U)    /* their kernel heap */
     /* Start heap allocations at even addresses */
     endbss = (unsigned int)(_endbss + 1) & ~1;
 
     /* Calculate size of heap, which extends end of kernel data segment */
 #ifdef SETUP_HEAPSIZE
     heapsize = SETUP_HEAPSIZE;          /* may also be set via heap= in /bootopts */
+#endif
+#if !defined(SETUP_HEAPSIZE) && defined(CONFIG_ARCH_IBMPC)
+    /* (ALCI) machines with up to 288K and no heap= option: a smaller kernel
+     * heap (32K, with a 4K L1 cache, buffer_init) leaves room for sh and the
+     * commands it starts */
+    if (!heapsize && SETUP_MEM_KBYTES <= SMALL_MEM_KB)
+        heapsize = SMALL_MEM_HEAP;
 #endif
     if (heapsize) {
         heapsegs = (1 + ~endbss) >> 4;  /* max possible heap in segments*/
