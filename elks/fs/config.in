@@ -38,6 +38,7 @@ mainmenu_option next_comment
 	    bool '  LZSA1 compressed executables (fast to load)' CONFIG_EXEC_LZSA y
 	fi
 	bool 'Keep exited programs in free memory' CONFIG_EXEC_TEXT_CACHE y
+	bool 'Low memory: exec gives back the old program first' CONFIG_EXEC_LOWMEM n
 	bool 'Support OS/2 executables'        CONFIG_EXEC_OS2            n
 	if [ "$CONFIG_EXEC_COMPRESS" == "y" ]; then
 	    define_bool CONFIG_EXEC_MMODEL y

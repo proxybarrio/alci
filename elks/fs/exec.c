@@ -91,6 +91,31 @@ static int FARPROC execve_os2(struct inode *inode, struct file *filp,
 static segment_s *mm_table[MAX_SEGS]; /* holds process segments until exec guaranteed */
 #endif
 
+#ifdef CONFIG_EXEC_LOWMEM
+/* (ALCI) For machines with little memory: when the new program does not fit,
+ * the old program's code segment is given back first (not when it is shared:
+ * fork or vfork children, other copies), and seg_alloc is tried again. Exec
+ * can then no longer return to the old program: if it fails after that, the
+ * process ends (killed). With this, `exec vi file` from the shell runs vi in
+ * the shell's memory on a 256K machine.
+ */
+static segment_s * FARPROC exec_seg_alloc(segext_t paras, word_t type)
+{
+    segment_s *seg = seg_alloc(paras, type);
+    segment_s *old = current->mm[SEG_CODE];
+
+    if (!seg && old && old->ref_count == 1 && current->mm[SEG_DATA]
+        && current->mm[SEG_DATA]->ref_count == 1) {
+        seg_put(old);
+        current->mm[SEG_CODE] = 0;      /* sys_execve: no way back */
+        seg = seg_alloc(paras, type);
+    }
+    return seg;
+}
+#else
+#define exec_seg_alloc(paras, type)     seg_alloc(paras, type)
+#endif
+
 #if defined(CONFIG_BLK_DEV_BFD) && defined(CONFIG_TRACK_CACHE)
 extern char bioshd_boot_cache_on;
 int bioshd_release_boot_cache(void);
@@ -159,6 +184,10 @@ int sys_execve(const char *filename, char *sptr, size_t slen)
         iput(inode);
   error_exec1:
     debug("EXEC(%P): return %d\n", retval);
+#ifdef CONFIG_EXEC_LOWMEM
+    if (retval && !current->mm[SEG_CODE])  /* old code given back: no way back */
+        do_exit(SIGKILL);
+#endif
     return retval;
 }
 
@@ -468,7 +497,7 @@ static int FARPROC execve_aout(struct inode *inode, struct file *filp,
                     top = src + bytes_to_paras(clen);
             }
 #endif
-            seg_code = seg_alloc(top, SEG_FLAG_CSEG);
+            seg_code = exec_seg_alloc(top, SEG_FLAG_CSEG);
             if (!seg_code) goto error_exec3;
 #ifdef CONFIG_286_PMODE
             desc_chaccess(seg_code->base, DESC_KDATA);
@@ -515,7 +544,7 @@ static int FARPROC execve_aout(struct inode *inode, struct file *filp,
 #endif
         debug_reloc("EXEC: allocating %04x paras (%04x bytes) for text segment(s)\n",
             paras, bytes);
-        seg_code = seg_alloc(paras, SEG_FLAG_CSEG);
+        seg_code = exec_seg_alloc(paras, SEG_FLAG_CSEG);
         if (!seg_code) goto error_exec3;
 #ifdef CONFIG_286_PMODE
         /* text seg is a code selector (not writable in PM); make it writable to load */
@@ -591,7 +620,7 @@ static int FARPROC execve_aout(struct inode *inode, struct file *filp,
     paras = len >> 4;
     retval = -ENOMEM;
     debug_reloc("EXEC: allocating %04x paras (%04x bytes) for data segment\n", paras, len);
-    seg_data = seg_alloc (paras, SEG_FLAG_DSEG);
+    seg_data = exec_seg_alloc (paras, SEG_FLAG_DSEG);
     if (!seg_data) goto error_exec4;
     debug("EXEC: Malloc succeeded - cs=%x ds=%x\n", seg_code->base, seg_data->base);
 

@@ -1660,6 +1660,28 @@ identical (QEMU fd720 at 640 and 256 KB, hd32, 86Box XT). On a 256 KB
 XT with `fd720-256k`: `cat /etc/passwd | grep root` and `meminfo | tail
 -2` work; three programs at once (`ls | sort | sed`) do not fit.
 
+## An editor on 256 KB: exec gives back the old code first (86Box, 2026-11-28)
+
+On the 256 KB XT with `fd720-256k` no editor started: `vi`, `edit` and
+`kilo` all `not enough memory`, also with `exec` from the shell, and
+`kilo` also with its heap cut to 12, 4 or 1 KB. After login the free
+memory is in pieces (the largest about 13 KB), and `exec` allocates the
+new program before the old one goes away.
+
+`CONFIG_EXEC_LOWMEM` (new, off by default, on in the 256 KB image): when
+the new program does not fit, `exec` gives back the old program's code
+segment first, if no one else uses it (not in fork or vfork children),
+and tries again. If the exec then fails, the process is killed: there
+is no program left to return to. On the 256 KB image `kilo` is installed
+with a 12 KB heap (files up to about 10 KB) and `/etc/profile` defines
+`kilo() { exec /bin/kilo "$@"; }`: `kilo /root/nota.txt` opens the file
+in place of the shell, Ctrl-S saves, Ctrl-Q quits and the login comes
+back. Checked on 86Box: text typed, saved (20 bytes), read back with
+`cat` after logging in again; `ls`, a two-program pipe and a plain `vi`
+(still `not enough memory`, the shell stays) as before. `vi` does not
+fit even with `exec` (53 KB of code): the session ends and login comes
+back. The full kernel is unchanged (option off: same sizes).
+
 ## Emulator updates
 
 Merges of upstream MartyPC (`dbalsom/martypc` into `elks-bench`) and 86Box

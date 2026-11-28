@@ -229,6 +229,8 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   One image for all instead (give back FAT and network code at boot):
   measured, only about 9 KB could be given back (far text); the separate
   image stays. Giving back those 9 KB on every machine: possible later.
+  Editor on 256 KB (2026-11-28): `CONFIG_EXEC_LOWMEM` and `kilo` started
+  with exec on the 256 KB image; `vi` does not fit.
 
 - [x] A5 `DONE 2026-11-19` Release network card drivers that find no card,
   as done for EDD. Driver operations are far (`struct eth_farops`); the

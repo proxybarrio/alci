@@ -5,7 +5,7 @@
 #   the Contiki desktop (desk and one program per screen type, packed
 #   with LZSA1) on every image but the 360K, as many as fit;
 #   720K for 256 KB machines (alci/elks.config without sockets, network
-#   drivers and FAT);
+#   drivers and FAT, with CONFIG_EXEC_LOWMEM; kilo started with exec);
 #   32 MB hard disk (MBR) with alci/elks.config plus CONFIG_EXEC_OS2 and
 #   Bobcat (decided 2026-11-22: OS/2 loader, +1696 resident bytes, on the
 #   hard disk image only).
@@ -107,10 +107,32 @@ sed -e 's/^CONFIG_SOCKET=y/# CONFIG_SOCKET is not set/' \
     -e 's/^CONFIG_UNIX=y/# CONFIG_UNIX is not set/' \
     -e 's/^CONFIG_FS_FAT=y/# CONFIG_FS_FAT is not set/' \
     -e 's/^CONFIG_ETH=y/# CONFIG_ETH is not set/' alci/elks.config > /tmp/alci-256k.config
+# exec gives back the old program's code first when the new one does not fit
+echo 'CONFIG_EXEC_LOWMEM=y' >> /tmp/alci-256k.config
 ! grep -q '^CONFIG_INET=y\|^CONFIG_FS_FAT=y\|^CONFIG_ETH=y' /tmp/alci-256k.config
 kernel /tmp/alci-256k.config
 make -C image fd720-minix >> $LOG 2>&1
-cp image/fd720-minix.img $OUT/$N-fd720-256k.img
+I=$OUT/$N-fd720-256k.img
+cp image/fd720-minix.img $I
+# an editor that fits: kilo with 12 KB of working memory (files up to about
+# 10 KB), started in place of the shell (`kilo file` runs `exec kilo file`;
+# when it quits, login comes back)
+python3 - elkscmd/misc_utils/kilo /tmp/alci-kilo <<'EOF'
+import struct, sys
+d = bytearray(open(sys.argv[1], 'rb').read())
+total = struct.unpack('<I', d[24:28])[0]
+d[24:28] = struct.pack('<I', (total & 0xffff0000) | 12288)    # heap 12 KB
+open(sys.argv[2], 'wb').write(d)
+EOF
+chmod 755 /tmp/alci-kilo
+$MFS $I cp /tmp/alci-kilo /bin/kilo > /dev/null
+$MFS $I cat /etc/profile > /tmp/alci-profile
+cat >> /tmp/alci-profile <<'EOF'
+# 256K: kilo runs in place of the shell; when it quits, log in again
+kilo() { exec /bin/kilo "$@"; }
+EOF
+$MFS $I rm /etc/profile > /dev/null
+$MFS $I cp /tmp/alci-profile /etc/profile > /dev/null
 
 trap - ERR
 restore

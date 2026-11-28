@@ -18,7 +18,7 @@
 | `alci-0.2-preview-fd360.img` | 5.25" 360K drives (PC, XT) | none (no room) |
 | `alci-0.2-preview-fd720-disk1.img` | 3.5" 720K drives (XT, Toshiba T1200, laptops) | `desk`, CGA two and four colours |
 | `alci-0.2-preview-fd720-disk2.img` | Second 720K disk | none (no room); the other programs of the 1.44M image, not bootable, see below |
-| `alci-0.2-preview-fd720-256k.img` | 720K for machines with 256-320 KB of memory: a kernel without networking and FAT | none |
+| `alci-0.2-preview-fd720-256k.img` | 720K for machines with 256-320 KB of memory: a kernel without networking and FAT; the editor is `kilo` (runs in place of the shell: after Ctrl-Q, log in again) | none |
 | `alci-0.2-preview-fd1200.img` | 5.25" 1.2M drives (AT) | `desk`, CGA, EGA |
 | `alci-0.2-preview-fd1440.img` | 3.5" 1.44M drives | `desk`, CGA, EGA |
 | `alci-0.2-preview-hd32.img` | Hard disk, CF card, XT-IDE, emulators | `desk` and every screen type; also the Bobcat web browser |

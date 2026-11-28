@@ -445,3 +445,7 @@
 - `sh` starts plain commands of a foreground pipeline with vfork too
   (arguments expanded by the parent when that has no side effect). On a
   256 KB XT two-program pipes now work; three programs do not fit.
+- 256 KB editor: new `CONFIG_EXEC_LOWMEM` (exec gives back the old code
+  segment first when the new program does not fit), on in the 256 KB
+  image only, with `kilo` (12 KB heap) started in place of the shell.
+  Edit, save and read back checked on the 256 KB XT.
