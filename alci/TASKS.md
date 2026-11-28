@@ -219,8 +219,9 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   cannot fork; 384 KB works. Same on ELKS. Fixed for 320 KB on
   2026-11-28: the external buffers leave 128 KB of main memory free. On
   256 KB `rc.sys` runs but its forks fail and the root login gets no
-  shell (as before, as on ELKS): what is left is the kernel's size (48 KB
-  heap); open.
+  shell (as before, as on ELKS): what is left is the kernel's size. A
+  smaller kernel heap on 256 KB only gave a shell that cannot fork (see
+  `RESULTS.md`); next idea: a 256 KB image with a smaller kernel; open.
 
 - [x] A5 `DONE 2026-11-19` Release network card drivers that find no card,
   as done for EDD. Driver operations are far (`struct eth_farops`); the

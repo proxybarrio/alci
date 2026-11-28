@@ -1577,7 +1577,17 @@ On 256 KB the root login does not work in any case (Alci before and
 after, ELKS): `sh` cannot be started and `login:` comes back. Segment
 list at that failure: 30 KB free in six pieces, the largest 13.6 KB,
 and `sh` asked for 22.8 KB of data. What takes the memory is the kernel
-itself (code, far code and a 64 KB data segment with a 48 KB heap). Suites unchanged: QEMU fd720 at 640 KB and 256 KB
+itself (code, far code and a 64 KB data segment with a 48 KB heap).
+
+Tried for machines up to 288 KB only, not kept: a 32 KB kernel heap
+(103 KB free at boot instead of 88) gives the root login a shell, but
+every external command fails with `Cannot fork`; with a 28 KB heap and a
+4 KB L1 cache (107 KB free) the same. At the failed fork the free memory
+is in pieces (8 KB of buffers between two of them) and the largest, 21.8
+KB, is 0.5 KB short of the 22.8 KB of `sh`'s data. `login` does not stay
+in memory (it execs the shell). A usable 256 KB system needs a smaller
+kernel (an image without the network drivers and other features) or a
+smaller `sh`. Suites unchanged: QEMU fd720 at 640 KB and 256 KB
 (the same output as before at 256 KB), 86Box XT.
 
 ## Emulator updates
