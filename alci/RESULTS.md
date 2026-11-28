@@ -1626,6 +1626,25 @@ either. The release gets `fd720-256k.img` built this way
 | root login, simple commands | no shell | work |
 | pipes | no | no |
 
+What each part of the kernel weighs (bytes of text + far text + data +
+bss against 109200 for the full kernel), to see whether one image could
+give the code back at boot on small machines instead:
+
+| without | KB less | of which far text |
+| --- | --- | --- |
+| FAT | 12.9 | 7.0 |
+| network drivers | 8.5 | 7.2 |
+| UNIX sockets | 2.1 | 0 |
+| TCP/IP and network drivers | 12.7 | 7.3 |
+| all networking | 16.4 | 7.3 |
+| networking and FAT | 29.7 | 14.3 |
+
+Only far text could be given back at boot (as the init code is), and
+the network drivers already give back about 5.7 KB when no card is
+found: about 9 KB more, against the 20-30 KB missing on 256 KB. The
+rest is near text, reached through near function pointers (file system
+operations). Decision: keep the separate `fd720-256k` image.
+
 ## Emulator updates
 
 Merges of upstream MartyPC (`dbalsom/martypc` into `elks-bench`) and 86Box
