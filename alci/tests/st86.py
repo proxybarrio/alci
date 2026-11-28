@@ -115,6 +115,15 @@ def typeline(text):
         if keydelay: q('step %d' % keydelay)
 if os.environ.get('SCREEN'):
     # console on the machine's own screen: type on the keyboard, read the text screen
+    if os.environ.get('LOGIN'):
+        # a normal image: answer the date question (1 s later) and log in as root
+        if mach not in ('at', '386'):       # no clock: rc.sys asks the date
+            r = q('wait text %d New date' % int(os.environ.get('BOOT_MS', 400000)))
+            if r.get('matched'):
+                q('step 1000'); typeline('\n')
+        r = q('wait text %d login:' % int(os.environ.get('BOOT_MS', 400000)))
+        if times and r.get('matched'): print('## login: %.2f s (emulated, includes BIOS POST)' % (r['ms'] / 1000))
+        q('step 1000'); typeline('root\n')
     r = q('wait text %d # ' % int(os.environ.get('BOOT_MS', 400000)))
     if not r.get('matched'):
         q('screenshot /tmp/t86-boot.png'); print('BOOT TIMEOUT, screen in /tmp/t86-boot.png'); q('quit'); sys.exit(1)

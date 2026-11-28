@@ -211,6 +211,13 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   File placement checked 2026-11-28 (`fdtrace-files.py`): the files are
   already in boot order; 2.3 s of second reads come from the 9 KB track
   buffer, not from the placement (see `RESULTS.md`).
+  Boot cache (point 2c, 2026-11-28): 27 KB taken from the top of memory
+  during boot, given back at the first getty or when memory runs out;
+  `login:` 0.8 to 1.8 s sooner on XT, AT, T1200 and 386.
+- **M9. 720K image on 256-320 KB machines.** Found 2026-11-28 on 86Box:
+  with 256 KB `init` cannot start `sh` (errno 12), with 320 KB `rc.sys`
+  cannot fork; 384 KB works. To check against ELKS and to fix (64 KB of
+  external buffers and the size of `sh` are the first suspects).
 
 - [x] A5 `DONE 2026-11-19` Release network card drivers that find no card,
   as done for EDD. Driver operations are far (`struct eth_farops`); the

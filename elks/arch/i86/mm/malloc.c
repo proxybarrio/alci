@@ -159,23 +159,65 @@ static segment_s * seg_free_get1 (SELEXT_T size0, word_t type)
 }
 
 
+#if defined(CONFIG_BLK_DEV_BFD) && defined(CONFIG_TRACK_CACHE)
+int bioshd_release_boot_cache(void);
+#endif
+
 // Get free segment, freeing cached program texts while it fails (ALCI)
 
 static segment_s * seg_free_get (SELEXT_T size0, word_t type)
 {
     segment_s * seg;
 
-    while (!(seg = seg_free_get1 (size0, type))
+    while ((!(seg = seg_free_get1 (size0, type))
 #ifdef CONFIG_EXEC_TEXT_CACHE
            && text_cache_evict()
 #else
            && 0
+#endif
+           )
+#if defined(CONFIG_BLK_DEV_BFD) && defined(CONFIG_TRACK_CACHE)
+           || (!seg && bioshd_release_boot_cache())  /* (ALCI) floppy boot cache */
 #endif
           )
         continue;
     return seg;
 }
 
+
+#if defined(CONFIG_BLK_DEV_BFD) && defined(CONFIG_TRACK_CACHE) && !defined(CONFIG_286_PMODE)
+// Allocate at the top of the largest free segment (ALCI): a buffer kept for
+// a while (the floppy boot cache), so that the programs started meanwhile
+// stay low and the memory it gives back joins the free memory above them.
+
+segment_s * seg_alloc_top (segext_t size, word_t type)
+{
+    segment_s * best = 0;
+    segment_s * seg;
+    list_s * n;
+
+    for (n = _seg_free.next; n != &_seg_free; n = seg->free.next) {
+        seg = structof (n, segment_s, free);
+        if (seg->flags == SEG_FLAG_FREE && seg->size >= size
+            && (!best || seg->size > best->size))
+            best = seg;
+    }
+    if (!best)
+        return 0;
+    if (best->size > size) {
+        if (best->size - size < SEG_MIN_SIZE)
+            return 0;
+        seg = seg_split (best, best->size - size);
+        if (!seg || seg == best)
+            return 0;
+        best = seg;
+    }
+    best->flags = SEG_FLAG_USED | type;
+    best->ref_count = 1;
+    list_remove (&(best->free));
+    return best;
+}
+#endif
 
 // Merge two contiguous segments
 

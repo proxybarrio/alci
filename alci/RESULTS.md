@@ -1510,6 +1510,50 @@ file. Tried and not kept:
 - an 18 KB buffer with four slots: the kernel stopped after mounting the
   root (not investigated: it would also take 9 KB of memory).
 
+## Floppy boot cache, task A3 point 2c (86Box, 2026-11-28)
+
+The track cache is now cut in units of 9 sectors (a 720K track); a read
+takes the units whose cached reads were used longest ago (not across a
+64K boundary, for the DMA), and a read that continues the last one goes
+in its place. During boot the cache is a 27 KB buffer taken from the top
+of main memory, given back when the first `getty` is started, or as
+soon as an allocation would fail without it. After that it is the 9 KB
+buffer of before, in two units.
+
+Size of the boot cache, 86Box IBM XT (`pcxt`, 640 KB), 720K, `login:`
+in seconds from power-on (date answered 1 s after the question):
+
+| none | 18 KB | 27 KB | 36 KB | 45 KB |
+| --- | --- | --- | --- | --- |
+| 38.19 | 36.99 | 36.79 | 36.99 | 36.99 |
+
+Four machines, normal 720K image, `login:` from power-on (`st86.py` with
+`SCREEN=1 LOGIN=1 --times`):
+
+| | before | after |
+| --- | --- | --- |
+| IBM XT (`ibmxt86`) | 53.13 | 51.33 |
+| IBM AT | 34.36 | 33.56 |
+| T1200 | 46.63 | 45.63 |
+| 386 | 31.08 | 29.88 |
+
+After login (cache back to 9 KB) program starts vary by a few tenths of
+a second either way with the position of the disk: on the `pcxt`
+`sed` 2.02 -> 1.82 s, `grep` 1.97 -> 1.82, `ls -l /bin` 6.11 -> 5.91,
+`sort` 1.25 -> 1.25, `cat` of a file 0.81 -> 1.02; on the AT `ls -l`
+2.75 -> 2.14, `cat` 1.62 -> 1.82.
+
+Little memory: on a 384 KB XT the boot cache is given back during boot
+(a fork needs the memory) and `login:` still comes 0.85 s sooner; free
+memory after login 68 KB against 69 KB (the kernel is 1.1 KB larger). On
+256 KB and 320 KB the 720K image already fails before this change: `sh`
+cannot be started by `init` (256 KB) or `rc.sys` cannot fork (320 KB).
+
+Suites identical on QEMU (fd720, 1.44M, hd32) and on the 86Box XT, T1200
+and AT. On QEMU the hd32 suite stopped twice in ten runs at the same
+command while the XT suite ran at the same time on the host; alone it
+passed eight times out of eight.
+
 ## Emulator updates
 
 Merges of upstream MartyPC (`dbalsom/martypc` into `elks-bench`) and 86Box

@@ -68,12 +68,14 @@ from power-on:
 | --- | --- | --- |
 | boot loader running (BIOS memory test and boot sector) | 16.3 | 15.9 |
 | kernel loaded and started | 44.6 | 24.7 |
-| `login:` | 58.8 | 38.2 |
+| `login:` | 58.8 | 36.8 |
 | first start of `sed` from the floppy | 2.19 | 1.68 |
 
 Alci's boot loader reads runs of contiguous blocks in one request and
 reads the second head of a cylinder without the BIOS head settle time (the
-head does not move): the kernel loads in 8.8 s instead of 28.3 s. Alci, on
+head does not move): the kernel loads in 8.8 s instead of 28.3 s. During
+boot the kernel's floppy track cache is 27 KB, given back to programs when
+the login prompt starts. Alci, on
 a machine with no clock, also asks for the date at boot (answered 1 s
 after the question here). Earlier versions of
 this page gave boot times measured on MartyPC (18-22 s): MartyPC models the

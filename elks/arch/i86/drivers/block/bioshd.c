@@ -83,6 +83,29 @@ static int access_count[NUM_DRIVES];    /* device open count */
 static struct drive_infot drive_info[NUM_DRIVES];        /* operating drive info */
 static struct hd_struct part[NUM_DRIVES << MINOR_SHIFT]; /* partitions start, size*/
 static struct drive_infot *cache_drive;
+#ifdef CONFIG_TRACK_CACHE
+/* (ALCI) The track cache is cut in units of 9 sectors (a 720K track). Each
+ * read takes the units it needs where the cached reads overlapped are the
+ * least recently used, so a few tracks used in turn stay cached.
+ * During boot it is a larger buffer taken from the top of main memory (boot
+ * cache), given back when the first getty starts, or as soon as an allocation
+ * would fail without it (machines with little memory):
+ * boot alternates between the inode table, directories and files, and a
+ * one-track cache read the same tracks again.
+ */
+#define TC_UNIT         9               /* sectors per unit */
+#ifndef BOOT_CACHE_UNITS
+#define BOOT_CACHE_UNITS 6              /* 27 KB */
+#endif
+#define TC_MAXU         (BOOT_CACHE_UNITS > 2? BOOT_CACHE_UNITS: 2)
+
+static seg_t tc_seg = TRACKSEG;         /* track cache segment */
+static unsigned tc_bytes = TRACKSEGSZ;  /* track cache size */
+static sector_t slot_start[TC_MAXU], slot_end[TC_MAXU]; /* by first unit */
+static char slot_ok[TC_MAXU];
+static unsigned slot_use[TC_MAXU], slot_clock;
+static int tc_last;                     /* units of the last read */
+#endif
        struct drive_infot *last_drive;  /* set to last drivep-> used in read/write */
 extern struct drive_infot fd_types[];   /* BIOS floppy formats */
 
@@ -105,6 +128,10 @@ static void BFPROC set_cache_invalid(void)
 {
     if (cache_drive) debug_cache("INV%d ", bios_drive_map[cache_drive - drive_info]);
     cache_drive = NULL;
+#ifdef CONFIG_TRACK_CACHE
+    for (int u = 0; u < TC_MAXU; u++)
+        slot_ok[u] = 0;
+#endif
 }
 
 #ifdef CONFIG_BLK_DEV_BFD
@@ -550,9 +577,54 @@ static int BFPROC do_readwrite(struct drive_infot *drivep, sector_t start, char 
 }
 
 #ifdef CONFIG_TRACK_CACHE               /* use track-sized sector cache*/
-static sector_t cache_startsector;
 static int no_multitrack;           /* BIOS failed a read across heads */
-static sector_t cache_endsector;
+static sector_t cache_endsector;    /* last sector of the last track read */
+
+char bioshd_boot_cache_on;              /* tested by exec */
+#if !defined(CONFIG_286_PMODE) && BOOT_CACHE_UNITS > 2
+#define BOOT_CACHE
+static segment_s *boot_cache;
+segment_s *seg_alloc_top(segext_t size, word_t type);
+static char boot_cache_tried;
+#endif
+
+/* give the boot cache back, return 1 if there was one */
+int bioshd_release_boot_cache(void)
+{
+#ifdef BOOT_CACHE
+    if (boot_cache) {
+        set_cache_invalid();
+        seg_free(boot_cache);
+        boot_cache = 0;
+        bioshd_boot_cache_on = 0;
+        tc_seg = TRACKSEG;
+        tc_bytes = TRACKSEGSZ;
+        return 1;
+    }
+#endif
+    return 0;
+}
+
+#ifdef BOOT_CACHE
+
+static void BFPROC boot_cache_get(void)
+{
+    boot_cache_tried = 1;
+    boot_cache = seg_alloc_top(BOOT_CACHE_UNITS * TC_UNIT * (512 >> 4), SEG_FLAG_EXTBUF);
+    if (boot_cache) {
+        set_cache_invalid();
+        tc_seg = boot_cache->base;
+        tc_bytes = BOOT_CACHE_UNITS * TC_UNIT * 512U;
+        bioshd_boot_cache_on = 1;
+    }
+}
+#endif
+
+/* units used by a cached read */
+static int BFPROC slot_units(int u)
+{
+    return (int)(slot_end[u] - slot_start[u]) / TC_UNIT + 1;
+}
 
 /* read from start sector to end of track into TRACKSEG track buffer, no retries*/
 static void BFPROC do_readtrack(struct drive_infot *drivep, sector_t start)
@@ -560,6 +632,9 @@ static void BFPROC do_readtrack(struct drive_infot *drivep, sector_t start)
     unsigned int cylinder, head, sector, num_sectors;
     int drive = drivep - drive_info;
     int error, errs = 0;
+    int u, v, need, units, best;
+    unsigned age, best_age;
+    unsigned long phys;
 
     drive = bios_drive_map[drive];
     get_chst(drivep, &start, &cylinder, &head, &sector, &num_sectors, 1);
@@ -578,6 +653,48 @@ static void BFPROC do_readtrack(struct drive_infot *drivep, sector_t start)
     if (num_sectors > (TRACKSEGSZ / drivep->sector_size))
         num_sectors = TRACKSEGSZ / drivep->sector_size;
 
+#ifdef BOOT_CACHE
+    if (!boot_cache_tried)
+        boot_cache_get();
+#endif
+    if (cache_drive != drivep)
+        set_cache_invalid();
+
+    /* place the read: the units whose cached reads were used longest ago,
+     * not across a 64K boundary (DMA) */
+    units = tc_bytes / (drivep->sector_size * TC_UNIT);
+    need = (num_sectors + TC_UNIT - 1) / TC_UNIT;
+    best = -1;
+    best_age = 0xffff;
+    for (u = 0; u + need <= units; u++) {
+        phys = ((unsigned long)tc_seg << 4) + (unsigned long)u * TC_UNIT * drivep->sector_size;
+        if ((phys ^ (phys + (unsigned long)num_sectors * drivep->sector_size - 1)) & 0xF0000L)
+            continue;
+        age = 0;
+        for (v = 0; v < units; v++)
+            if (slot_ok[v] && v < u + need && u < v + slot_units(v) && slot_use[v] + 1 > age)
+                age = slot_use[v] + 1;
+        if (age < best_age) {
+            best_age = age;
+            best = u;
+        }
+    }
+    if (best < 0) {                     /* can't happen with 2 units below 64K */
+        set_cache_invalid();
+        return;
+    }
+    u = best;
+    /* a read that continues the last one (a file read in sequence) goes in
+     * its place: the tracks used before it stay cached */
+    if (cache_endsector + 1 == start && cache_drive == drivep && tc_last + need <= units) {
+        phys = ((unsigned long)tc_seg << 4) + (unsigned long)tc_last * TC_UNIT * drivep->sector_size;
+        if (!((phys ^ (phys + (unsigned long)num_sectors * drivep->sector_size - 1)) & 0xF0000L))
+            u = tc_last;
+    }
+    for (v = 0; v < units; v++)         /* drop the reads overlapped */
+        if (slot_ok[v] && v < u + need && u < v + slot_units(v))
+            slot_ok[v] = 0;
+
     do {
         debug_cache("\nTR%d %lu(CHS %u,%u,%u-%u) ", drive, start>>1, cylinder, head,
             sector, sector+num_sectors-1);
@@ -586,7 +703,8 @@ static void BFPROC do_readtrack(struct drive_infot *drivep, sector_t start)
 
         bios_set_ddpt(drivep->sectors);
         error = bios_disk_rw(BIOSHD_READ, num_sectors, drive,
-                                cylinder, head, sector, TRACKSEG, 0, drivep);
+                                cylinder, head, sector, tc_seg,
+                                u * TC_UNIT * drivep->sector_size, drivep);
         if (error) {
             printk("bioshd(%x): track read retry #%d CHS %d/%d/%d count %d\n",
                 drive, errs + 1, cylinder, head, sector, num_sectors);
@@ -606,10 +724,14 @@ static void BFPROC do_readtrack(struct drive_infot *drivep, sector_t start)
     }
 
     cache_drive = drivep;
-    cache_startsector = start;
     cache_endsector = start + num_sectors - 1;
-    debug_bios("bioshd(%x): track read lba %ld to %ld count %d\n",
-        drive, cache_startsector, cache_endsector, num_sectors);
+    slot_start[u] = start;
+    slot_end[u] = cache_endsector;
+    slot_ok[u] = 1;
+    slot_use[u] = ++slot_clock;
+    tc_last = u;
+    debug_bios("bioshd(%x): track read lba %ld to %ld count %d unit %d\n",
+        drive, start, cache_endsector, num_sectors, u);
 }
 
 /* check whether cache is valid for one sector*/
@@ -617,14 +739,21 @@ static int BFPROC cache_valid(struct drive_infot *drivep, sector_t start, char *
         ramdesc_t seg)
 {
     unsigned int offset;
+    int u;
 
-    if (drivep != cache_drive || start < cache_startsector || start > cache_endsector)
+    if (drivep != cache_drive)
         return 0;
-
-    offset = (int)(start - cache_startsector) * drivep->sector_size;
+    for (u = 0; ; u++) {
+        if (u == TC_MAXU)
+            return 0;
+        if (slot_ok[u] && start >= slot_start[u] && start <= slot_end[u])
+            break;
+    }
+    slot_use[u] = ++slot_clock;
+    offset = (u * TC_UNIT + (int)(start - slot_start[u])) * drivep->sector_size;
     debug_bios("bioshd(%x): cache hit lba %ld\n",
         bios_drive_map[drivep-drive_info], start);
-    xms_fmemcpyw(buf, seg, (void *)offset, TRACKSEG, drivep->sector_size >> 1);
+    xms_fmemcpyw(buf, seg, (void *)offset, tc_seg, drivep->sector_size >> 1);
     return 1;
 }
 

@@ -91,6 +91,11 @@ static int FARPROC execve_os2(struct inode *inode, struct file *filp,
 static segment_s *mm_table[MAX_SEGS]; /* holds process segments until exec guaranteed */
 #endif
 
+#if defined(CONFIG_BLK_DEV_BFD) && defined(CONFIG_TRACK_CACHE)
+extern char bioshd_boot_cache_on;
+int bioshd_release_boot_cache(void);
+#endif
+
 int sys_execve(const char *filename, char *sptr, size_t slen)
 {
     int retval;
@@ -98,6 +103,18 @@ int sys_execve(const char *filename, char *sptr, size_t slen)
     seg_t ds;
     struct inode *inode;
     word_t magic;
+
+#if defined(CONFIG_BLK_DEV_BFD) && defined(CONFIG_TRACK_CACHE)
+    /* (ALCI) the first getty ends the boot: the floppy boot cache goes back */
+    int getty = 0;
+    if (bioshd_boot_cache_on) {
+        int len = strlen_fromfs((void *)filename, 64);
+        static char name[] = "/getty";
+        getty = len >= 6;
+        for (int i = 0; getty && i < 6; i++)
+            getty = get_user_char(filename + len - 6 + i) == name[i];
+    }
+#endif
 
     /* Open the image */
     debug_cache("\nEXEC(%P): '%t' env %d ", filename, slen);
@@ -132,6 +149,10 @@ int sys_execve(const char *filename, char *sptr, size_t slen)
         retval = -ENOEXEC;
   normal_out:
     close_filp(inode, filp);
+#if defined(CONFIG_BLK_DEV_BFD) && defined(CONFIG_TRACK_CACHE)
+    if (getty && !retval)
+        bioshd_release_boot_cache();
+#endif
 
     if (retval)
   error_exec2:

@@ -424,3 +424,10 @@
   files are already in boot order; 2.3 s of second reads come from the
   one-read track buffer. Two slots in it gave nothing; a larger buffer
   would cost 9 KB of memory. Not changed.
+- A3 point 2c: floppy boot cache. The track cache works in 9-sector units
+  (least recently used); during boot it is 27 KB taken from the top of
+  memory, given back when the first getty starts or when an allocation
+  needs it. `login:` sooner by 1.4 s (86Box `pcxt`), 1.8 s (IBM XT), 0.8 s
+  (AT), 1.0 s (T1200), 1.2 s (386), 0.85 s on a 384 KB XT. Kernel +1.1 KB.
+  Found meanwhile: the 720K image does not get to the login on 256-320 KB
+  (task M9).
