@@ -224,7 +224,8 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   `RESULTS.md`). Done 2026-11-28: `sh` starts plain commands with
   vfork, the heap is 32 KB up to 288 KB, and `fd720-256k.img` has a kernel
   without network and FAT: rc.sys, login and simple commands work on
-  256 KB. Pipes do not (two copies of `sh`): vfork for pipelines, open.
+  256 KB. Pipelines of plain commands use vfork too (2026-11-28): two
+  programs in a pipe work on 256 KB, three do not fit.
   One image for all instead (give back FAT and network code at boot):
   measured, only about 9 KB could be given back (far text); the separate
   image stays. Giving back those 9 KB on every machine: possible later.

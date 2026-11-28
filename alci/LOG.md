@@ -442,3 +442,6 @@
   release gets `fd720-256k.img` (kernel without sockets, network drivers
   and FAT, 29.7 KB smaller): on 256 KB rc.sys, login and simple commands
   work; pipes not yet.
+- `sh` starts plain commands of a foreground pipeline with vfork too
+  (arguments expanded by the parent when that has no side effect). On a
+  256 KB XT two-program pipes now work; three programs do not fit.

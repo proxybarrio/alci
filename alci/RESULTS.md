@@ -1624,7 +1624,7 @@ either. The release gets `fd720-256k.img` built this way
 | free at boot | 88 KB | 132 KB |
 | `rc.sys` | cannot fork | complete |
 | root login, simple commands | no shell | work |
-| pipes | no | no |
+| pipes | no | two programs: yes (since the pipeline change below) |
 
 What each part of the kernel weighs (bytes of text + far text + data +
 bss against 109200 for the full kernel), to see whether one image could
@@ -1644,6 +1644,21 @@ the network drivers already give back about 5.7 KB when no card is
 found: about 9 KB more, against the 20-30 KB missing on 256 KB. The
 rest is near text, reached through near function pointers (file system
 operations). Decision: keep the separate `fd720-256k` image.
+
+## vfork in pipelines (86Box, 2026-11-28)
+
+`sh` now also starts the commands of a foreground pipeline with `vfork`
+when each is a plain external command: no redirection, no assignment,
+and arguments whose expansion has no side effect (no command
+substitution, no `${v=x}` or `${v?x}`), because the parent shell expands
+them before `vfork`. The child sets up the pipe ends with system calls
+only. Anything else, or a command that does not start, goes the fork
+way as before. Same output as the old shell on a set of pipelines
+(three stages, `grep`, `while read`, a script without `#!`, missing
+commands, `$( )`, variables, redirection after the pipe), suites
+identical (QEMU fd720 at 640 and 256 KB, hd32, 86Box XT). On a 256 KB
+XT with `fd720-256k`: `cat /etc/passwd | grep root` and `meminfo | tail
+-2` work; three programs at once (`ls | sort | sed`) do not fit.
 
 ## Emulator updates
 
