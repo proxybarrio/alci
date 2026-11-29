@@ -452,3 +452,7 @@
 - E6b: Contiki's web browser on the desktop, over ELKS sockets and `ktcp`
   (no uIP). On the 86Box XT with CGA a small page shows in 4.0 s from
   Enter, a link in 2.9 s, the first screen of a 12 KB page in 3.5 s.
+- Contiki's program loader on the desktop, as on the C64: programs read
+  from `/lib/ctk` when opened, code in a segment of their own, memory given
+  back when closed. The calculator is the first: opened in 0.12 s from the
+  cache (0.05 s built in), keys as fast as before.

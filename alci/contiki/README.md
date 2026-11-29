@@ -38,6 +38,22 @@ plus its icon).
 `ctk-tandy` and `ctk-tandy4` were checked on 86Box (Tandy 1000 HX),
 `ctk-t1200` (47.6 KB) on 86Box's Toshiba T1200 with its LCD.
 
+Programs loaded from disk (2026-11-29): the desktop has Contiki's own
+program loader again, as on the C64, where a program is read from disk
+when opened and its memory given back when closed. `loader-elks.c` takes
+the place of the C64's `loader-arch.c`: a program (`calc.prg`, in
+`/lib/ctk`) has its code in a memory segment of its own and its data in
+the desktop's data segment. `tools/mkmod.py` makes the file from the
+compiled program (small model, its own code segment): it finds the words
+the loader must fix by linking the program four times, with the code,
+the data and the desktop's addresses moved. Calls between the program and
+the desktop go through `ldr.S`: the program calls desktop functions
+through stubs, and the desktop calls the program's functions through
+slots, near addresses it can keep in its own structures. One file serves
+all the screen types. The calculator is the first program out of the
+desktop; the others are built in and started directly (`ldr_builtin` in
+`main.c`).
+
 Web browser (2026-11-29): Contiki's own browser (`www.c` and its HTML
 parser, BSD licence, Adam Dunkels) in the menu as "Web browser", in all
 builds except `ctk-vga` (its 64 KB data segment is full). It speaks HTTP

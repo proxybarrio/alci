@@ -17,8 +17,15 @@ CFLAGS = -DWITH_ASCII -melks-libc -mtune=i8086 -mcmodel=small -mno-segment-reloc
 LDFLAGS = -melks-libc -mtune=i8086 -mcmodel=small -mno-segment-relocation-stuff -maout-heap=0x3000 -maout-stack=0x1000
 VPATH = $(CONTIKI)/ctk $(CONTIKI)/ek $(CONTIKI)/lib $(CONTIKI)/apps
 COMMON = main.c ctk.c ek.c arg.c timer.c \
-	program-handler.c about.c about-dsc.c calc.c calc-dsc.c mouse.c \
-	edit.c edit-dsc.c filedlg.c term.c term-dsc.c files.c files-dsc.c net-elks.c
+	program-handler.c about.c about-dsc.c calc-dsc.c mouse.c \
+	edit.c edit-dsc.c filedlg.c term.c term-dsc.c files.c files-dsc.c net-elks.c \
+	loader-elks.c ldr.S exports.c
+# programs loaded from /lib/ctk when opened (loader-elks.c, tools/mkmod.py),
+# the same file for every screen type
+MODS = calc
+# programs built into the desktop: started directly, compiled without the loader
+APPS_IN = about.c edit.c term.c files.c www.c
+MODCFLAGS = $(CFLAGS) -DWITH_LOADER_ARCH -fno-jump-tables
 # the web browser (Contiki's, on ELKS sockets): not in the VGA
 # build, whose 16-colour pictures leave no room in the 64 KB data segment
 WWW = www.c www-dsc.c htmlparser.c html-strings.c http-strings.c \
@@ -33,15 +40,30 @@ ICONS_vga = directory editor shell calculator
 TARGETS = cga cga4 ega vga mcga
 PROGS = desk ctk ctk-cga4 ctk-ega ctk-vga ctk-mcga ctk-tandy ctk-tandy4 ctk-herc ctk-att ctk-ega2 ctk-vga2 ctk-t1200
 
-all: $(PROGS)
+all: $(PROGS) $(MODS:%=%.prg)
+
+obj-mod/%.o: %.c elks/ctk-conf.h elks/ctk-arch.h
+	mkdir -p obj-mod
+	$(CC) $(MODCFLAGS) -c -o $@ $<
+obj-mod/%.imp: obj-mod/%.o tools/mkmod.py
+	python3 tools/mkmod.py imports $@ $<
+exports.list: $(MODS:%=obj-mod/%.imp)
+	sort -u $^ > $@
+exports.c: exports.list tools/mkexports.py
+	python3 tools/mkexports.py $< $@
+%.prg: obj-mod/%.o exports.list tools/mkmod.py tools/module.ld tools/ldrhead.S
+	python3 tools/mkmod.py module $@ exports.list $<
 
 define target
 obj-$(1)/gfx-icons.h: icons/tools/mkgfx.py
 	mkdir -p obj-$(1)
 	python3 icons/tools/mkgfx.py $(1) $$@ $(or $(ICONS_$(1)),$(ICONS))
 obj-$(1)/%.o: %.c obj-$(1)/gfx-icons.h gfx.h elks/ctk-conf.h elks/ctk-arch.h elks/www-conf.h mouse.h filedlg.h watch.h
-	$(CC) $(CFLAGS) -DGFX_$(shell echo $(1) | tr a-z A-Z) $(if $(NOWWW_$(1)),,-DHAVE_WWW) -I obj-$(1) -include gfx.h -c -o $$@ $$<
-$(2): $(patsubst %.c,obj-$(1)/%.o,$(SRCS_$(3)) $(if $(NOWWW_$(1)),,$(WWW)))
+	$(CC) $(CFLAGS) -DGFX_$(shell echo $(1) | tr a-z A-Z) $(if $(NOWWW_$(1)),,-DHAVE_WWW) $$(if $$(filter $$(notdir $$<),$(APPS_IN)),,-DWITH_LOADER_ARCH) -I obj-$(1) -include gfx.h -c -o $$@ $$<
+obj-$(1)/%.o: %.S
+	mkdir -p obj-$(1)
+	$(CC) $(CFLAGS) -c -o $$@ $$<
+$(2): $(patsubst %.S,obj-$(1)/%.o,$(patsubst %.c,obj-$(1)/%.o,$(SRCS_$(3)) $(if $(NOWWW_$(1)),,$(WWW))))
 	$(CC) $(LDFLAGS) -o $$@ $$^
 endef
 $(eval $(call target,cga,ctk,col))
@@ -94,4 +116,4 @@ fetch:
 	git -C contiki-1.x apply ../patches/htmlparser-body.patch
 
 clean:
-	rm -rf $(PROGS) obj-*
+	rm -rf $(PROGS) obj-* *.prg exports.list exports.c

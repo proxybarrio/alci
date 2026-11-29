@@ -508,6 +508,15 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   tools (process list, memory, network settings, screen saver). For each:
   licence checked, size, memory with the desktop, what works and what
   does not.
+  Programs loaded from disk (added 2026-11-29, before the rest): Contiki's
+  own loader, as on the C64, so that the desktop holds only the programs
+  that are open and EGA and VGA get room for the browser and what follows.
+  Done: the loader and the calculator as a module (timings in
+  `RESULTS.md`). Next: the editor, the file manager, the shell, About and
+  the browser as modules, then the program descriptions and icons from
+  files (with the item below), then the desktop sizes and start times
+  compared with before. To consider: keeping a closed program in memory
+  until the memory is needed, so that opening it again costs nothing.
   Icon pictures from a file (added 2026-11-29, after the browser): load
   the icon drawings at start from a file instead of keeping them in the
   program; `ctk-vga` then gets the About picture back (it has the title

@@ -15,3 +15,6 @@ icons/src/cga/__pycache__/
 ctk-tandy
 ctk-tandy4
 ctk-t1200
+*.prg
+exports.list
+exports.c

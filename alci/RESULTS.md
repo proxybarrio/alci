@@ -1709,6 +1709,33 @@ Code sizes with the browser: `ctk-cga4` 59.4 KB, `ctk` 60.5 KB,
 browser. Still to do for E6b: the same pages with ELKSWeb, a form, a
 table, peak memory, and the MartyPC timings.
 
+## Desktop programs loaded from disk, the calculator first (86Box, 2026-11-29)
+
+Contiki's program loader on ELKS (`alci/contiki/README.md`), with the
+calculator as a module (`calc.prg`, 2000 bytes: 1248 of code, 270 of
+data, 72 of bss, 117 fixes, 11 desktop symbols). 86Box `pcxt` (8088,
+CGA), `ctk-cga4 -b`, ms:
+
+| | Built in | Module |
+| --- | ---: | ---: |
+| calculator opened, first time after boot (from the floppy) | 50 | 940 |
+| calculator opened again (file in the cache) | 50 | 120-130 |
+| five keys in the calculator | 350 | 350 |
+
+Once loaded the calculator runs as fast as before: the calls between it
+and the desktop cost a few cycles more each. Opening it costs about
+75 ms more from the cache: opening the file in `/lib/ctk` (20 ms), four
+reads, the fixes and the copy of the code into its segment. A first
+version that copied and fixed the code through far pointers took 110 ms.
+Closed and opened again six times from the menu: the calculator works
+each time and its slots and memory are given back.
+
+Desktop sizes (`ctk-cga4`): code 59392 -> 60240 bytes, data 8704 ->
+8880, bss 19056 -> 19728. The loader costs about 2.1 KB of code (loader
+1.0 KB, call slots 0.35 KB, the loading and error dialogs of Contiki's
+program handler 0.7 KB) and 0.8 KB of data; the calculator took 1.1 KB of
+code and 0.3 KB of data. Each program moved out from now on is a gain.
+
 ## Emulator updates
 
 Merges of upstream MartyPC (`dbalsom/martypc` into `elks-bench`) and 86Box

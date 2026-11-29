@@ -37,12 +37,31 @@ void ctk_window_moveto(struct ctk_window *w, unsigned char x, unsigned char y);
 unsigned char ctk_desktop_empty(void);
 
 void ctk_cga_exit(void);
-void calc_init(char *arg);
 void about_init(char *arg);
 void edit_init(char *arg);
 void term_init(char *arg);
 void files_init(char *arg);
 extern struct ctk_icon about_icon, calc_icon, edit_icon, term_icon, files_icon;
+
+/* the programs built into the desktop; the others are loaded from
+   /lib/ctk when opened (loader-elks.c) */
+struct ldr_builtin {
+  const char *name;
+  void (*init)(char *arg);
+};
+#ifdef HAVE_WWW
+void www_init(char *arg);
+#endif
+const struct ldr_builtin ldr_builtin[] = {
+  {"about.prg", about_init},
+  {"edit.prg", edit_init},
+  {"term.prg", term_init},
+  {"files.prg", files_init},
+#ifdef HAVE_WWW
+  {"www.prg", www_init},
+#endif
+  {NULL, NULL}
+};
 
 /* Give a program's desktop icon the Alci drawing of the same name. */
 static void
@@ -552,7 +571,7 @@ main(int argc, char **argv)
     t[0] = clock_time();                /* desktop drawn by ctk_init */
     while(ek_run()) ;
     t[1] = clock_time();
-    calc_init(NULL);                    /* open the calculator window */
+    LOADER_LOAD("calc.prg", NULL);      /* load and open the calculator */
     while(ek_run()) ;
     t[2] = clock_time();
     while(*keys) {                      /* five keys into the calculator */
@@ -731,7 +750,7 @@ main(int argc, char **argv)
   if(argc > 1 && strcmp(argv[1], "-d") == 0) {
     /* Demonstration: the calculator already open */
     while(ek_run()) ;
-    calc_init(NULL);
+    LOADER_LOAD("calc.prg", NULL);
   }
   if(argc > 1 && strcmp(argv[1], "-e") == 0) {
     /* the editor open, on a file if one is named */
@@ -763,6 +782,7 @@ main(int argc, char **argv)
       }
     }
     if(ek_run() == 0 && khead == ktail) {
+      loader_arch_free();               /* programs that quit */
       term_idle();
       mouse_sync();
       poll_keys(50);                    /* idle: wait for a key or the mouse, no busy loop */
