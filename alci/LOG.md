@@ -464,3 +464,7 @@
 - Desktop programs that quit stay in memory (24 KB of code at most, freed
   when needed): opened again in 0.28 s with drawing, 0.31 s when built in
   before, 0.39 s from the file in the cache.
+- Kernel: `fmemkeep`, kept memory a process can do without, freed by the
+  kernel when another allocation needs it (after the text cache). The
+  desktop keeps its closed programs' code this way: no limit, and commands
+  started from the shell get that memory when they need it.

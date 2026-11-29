@@ -163,6 +163,8 @@ static segment_s * seg_free_get1 (SELEXT_T size0, word_t type)
 int bioshd_release_boot_cache(void);
 #endif
 
+static int fmem_kept_evict(void);
+
 // Get free segment, freeing cached program texts while it fails (ALCI)
 
 static segment_s * seg_free_get (SELEXT_T size0, word_t type)
@@ -171,9 +173,9 @@ static segment_s * seg_free_get (SELEXT_T size0, word_t type)
 
     while ((!(seg = seg_free_get1 (size0, type))
 #ifdef CONFIG_EXEC_TEXT_CACHE
-           && text_cache_evict()
+           && (text_cache_evict() || fmem_kept_evict())
 #else
-           && 0
+           && fmem_kept_evict()
 #endif
            )
 #if defined(CONFIG_BLK_DEV_BFD) && defined(CONFIG_TRACK_CACHE)
@@ -588,6 +590,54 @@ int sys_fmemfree(unsigned short segment)
     }
     printk("sys_fmemfree: segment not found %04x\n", segment);
     return -EINVAL;
+}
+
+/*
+ * (ALCI) A process may keep memory it can do without: fmemkeep(seg, 1)
+ * marks one of its fmemalloc segments as kept, and the kernel frees it
+ * when an allocation fails, after the text cache. fmemkeep(seg, 0) takes
+ * it back: 0 if it is still there, -ENOENT if it was freed. The desktop
+ * keeps the code of the programs it has closed this way.
+ */
+int sys_fmemkeep(unsigned short segment, int keep)
+{
+    list_s *n;
+
+    for (n = _seg_all.next; n != &_seg_all; n = n->next) {
+        segment_s * seg = structof (n, segment_s, all);
+
+        if (seg->base == segment && seg->pid == current->pid
+                && seg->flags != SEG_FLAG_FREE) {
+            if (keep) {
+                if ((seg->flags & SEG_FLAG_TYPE) != SEG_FLAG_FDAT)
+                    return -EINVAL;
+                seg->flags = (seg->flags & ~SEG_FLAG_TYPE) | SEG_FLAG_KEPT;
+                return 0;
+            }
+            if ((seg->flags & SEG_FLAG_TYPE) != SEG_FLAG_KEPT)
+                return -ENOENT;     /* freed, and the base given out again */
+            seg->flags = (seg->flags & ~SEG_FLAG_TYPE) | SEG_FLAG_FDAT;
+            return 0;
+        }
+    }
+    return -ENOENT;
+}
+
+/* memory is short: free one kept process segment; 0 if there is none */
+static int fmem_kept_evict(void)
+{
+    list_s *n;
+
+    for (n = _seg_all.next; n != &_seg_all; n = n->next) {
+        segment_s * seg = structof (n, segment_s, all);
+
+        if (seg->pid && seg->flags != SEG_FLAG_FREE
+                && (seg->flags & SEG_FLAG_TYPE) == SEG_FLAG_KEPT) {
+            seg_free(seg);
+            return 1;
+        }
+    }
+    return 0;
 }
 
 // free all program allocated segments for PID pid

@@ -17,7 +17,6 @@
 #define NSLOTS  48              /* as in ldr.S */
 #define NMODS   8
 #define MODDIR  "/lib/ctk/"
-#define KEEP    24576U          /* code of closed programs kept, at most */
 
 
 struct ldr_builtin {
@@ -88,7 +87,9 @@ free_mod(unsigned char m)
       slotmod[i] = 0;
     }
   }
-  if(mods[m].seg) {
+  /* the code of a closed program is the kernel's to free when memory is
+     short (fmemkeep): freed here only if it is still there */
+  if(mods[m].seg && (!mods[m].closed || _fmemkeep(mods[m].seg, 0) == 0)) {
     _fmemfree(mods[m].seg);
   }
   free(mods[m].data);
@@ -131,7 +132,7 @@ load(unsigned char m, int fd)
 {
   struct hdr h;
   unsigned off, v, *w, n;
-  unsigned char *code, *f, err;
+  unsigned char *code, *f, err, o;
 
   if(read(fd, &h, sizeof(h)) != sizeof(h) || h.magic[0] != 'C' || h.magic[1] != 'M') {
     return LOADER_ERR_HDR;
@@ -146,6 +147,13 @@ load(unsigned char m, int fd)
      _fmemalloc((h.text + 15) >> 4, &mods[m].seg) != 0) {
     free(code);
     return LOADER_ERR_MEM;
+  }
+  /* a closed program whose code the kernel freed may have had this segment */
+  for(o = 0; o < NMODS; ++o) {
+    if(o != m && mods[o].closed && mods[o].seg == mods[m].seg) {
+      mods[o].seg = 0;
+      free_mod(o);
+    }
   }
   err = LOADER_ERR_READ;
   if(read(fd, code, h.text) != (int)h.text ||
@@ -209,6 +217,11 @@ loader_arch_load(const char *name, char *arg)
      and kept: its data as loaded, then started */
   for(m = 0; m < NMODS; ++m) {
     if(mods[m].seg && !mods[m].dying && strcmp(mods[m].name, name) == 0) {
+      if(mods[m].closed && _fmemkeep(mods[m].seg, 0) != 0) {
+        mods[m].seg = 0;                /* the kernel took its code back: */
+        free_mod(m);                    /* loaded again from the disk */
+        break;
+      }
       if(mods[m].closed) {
         memcpy(mods[m].data, mods[m].initdata, mods[m].datalen);
         memset(mods[m].data + mods[m].datalen, 0, mods[m].bss);
@@ -302,17 +315,15 @@ loader_arch_unload(void)
   }
 }
 
-/* From the desktop's main loop: the programs that quit are kept, as many
-   as KEEP bytes of code allow, the least recently opened freed first. */
+/* From the desktop's main loop: a program that quit is kept, its code
+   given to the kernel to free when memory is short (fmemkeep). */
 void
 loader_arch_free(void)
 {
-  unsigned char m;
-  unsigned kept;
+  unsigned char m, o;
 
   for(m = 0; m < NMODS; ++m) {
     if(mods[m].dying) {
-      unsigned char o;
       mods[m].dying = 0;
       for(o = 0; o < NMODS; ++o) {      /* opened again meanwhile: one copy */
         if(o != m && mods[o].seg && !mods[o].closed &&
@@ -320,19 +331,12 @@ loader_arch_free(void)
           break;
         }
       }
-      if(mods[m].initdata != NULL && o == NMODS) {
+      if(mods[m].initdata != NULL && o == NMODS &&
+         _fmemkeep(mods[m].seg, 1) == 0) {
         mods[m].closed = 1;
       } else {
         free_mod(m);
       }
     }
   }
-  do {
-    kept = 0;
-    for(m = 0; m < NMODS; ++m) {
-      if(mods[m].closed) {
-        kept += mods[m].text;
-      }
-    }
-  } while(kept > KEEP && drop_closed());
 }

@@ -1795,6 +1795,25 @@ commands after being opened again. The shell's pty event is now one
 event of the desktop (`desk_watch_event`): a program opened again would
 have taken a new event each time.
 
+## Kept memory the kernel takes back: fmemkeep (2026-11-29)
+
+New system call `fmemkeep(seg, keep)` (number 84): a process marks one of
+its `fmemalloc` segments as kept, memory it can do without; when an
+allocation fails the kernel frees kept segments after its text cache and
+retries, as for program texts. `fmemkeep(seg, 0)` takes the segment back,
+or fails if the kernel freed it. `meminfo` counts kept memory as free.
+The desktop gives the code of its closed programs this way, so the 24 KB
+limit on them is gone.
+
+86Box `pcxt`, desktop with a shell window, `memhog` (`alci/tests/memhog.c`,
+takes all free memory 1 KB at a time): 121 KB with only the shell open;
+the calculator, the browser, the file manager and the editor then opened
+and closed, about 19 KB of their code kept: 122 KB, so memhog got the kept
+code too. The calculator opened again afterwards is read from disk and
+works; a kept program not taken back opens in 0.28 s as before. Kernel
+with the change: `functional.txt` 34/34 (QEMU, hd32) and
+`functional-fd.txt` 34/34 (QEMU, fd720 with the second disk).
+
 ## Emulator updates
 
 Merges of upstream MartyPC (`dbalsom/martypc` into `elks-bench`) and 86Box

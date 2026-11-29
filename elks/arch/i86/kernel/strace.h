@@ -167,5 +167,6 @@ struct sc_info elks_table[] = {
     ENTRY("setsockopt",     packinfo(5, P_SSHORT, P_SSHORT,  P_SSHORT )), /* +2 args*/
     ENTRY("getsocknam",     packinfo(4, P_SSHORT, P_DATA,    P_PUSHORT)), /* +1 arg*/
     ENTRY("fmemalloc",      packinfo(2, P_USHORT, P_PUSHORT, P_NONE)   ),
-    ENTRY("fmemfree",       packinfo(1, P_USHORT, P_NONE,    P_NONE)   )    // 83
+    ENTRY("fmemfree",       packinfo(1, P_USHORT, P_NONE,    P_NONE)   ),   // 83
+    ENTRY("fmemkeep",       packinfo(2, P_USHORT, P_SSHORT,  P_NONE)   )    // 84
 };

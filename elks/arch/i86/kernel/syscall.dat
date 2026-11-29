@@ -106,6 +106,7 @@ setsockopt	+80	5	= CONFIG_SOCKET
 getsocknam	+81	4	= CONFIG_SOCKET
 fmemalloc	+82	2	*
 fmemfree	+83	1	*
+fmemkeep	+84	2	*
 #
 # Name			No	Args	Flag&comment
 #

@@ -31,6 +31,7 @@ int         fmemfree(void __far *ptr);
 
 int        _fmemalloc(unsigned int paras, unsigned short *pseg); /* syscall */
 int        _fmemfree(unsigned short seg);                        /* syscall */
+int        _fmemkeep(unsigned short seg, int keep);              /* syscall (ALCI) */
 #endif
 
 /* usable with all mallocs */
