@@ -759,7 +759,7 @@ main(int argc, char **argv)
     memset(t, 0, sizeof(t));
     t[0] = clock_time();
     if(part != 't') {
-    LOADER_LOAD(GFX_GEOM "/edit.prg", argc > 2 ? argv[2] : "/bin/long.txt");   /* load, open, read, draw */
+    LOADER_LOAD("edit.prg", argc > 2 ? argv[2] : "/bin/long.txt");   /* load, open, read, draw */
     settle();
     t[1] = clock_time();
     for(k = 0; k < 10; ++k) {           /* ten letters typed */
@@ -790,7 +790,7 @@ main(int argc, char **argv)
     }
     if(part != 'e') {
     t[11] = clock_time();
-    LOADER_LOAD(GFX_GEOM "/term.prg", NULL);   /* a shell, until its prompt */
+    LOADER_LOAD("term.prg", NULL);   /* a shell, until its prompt */
     t[5] = quiet_reads(t[11]);
     for(k = 0; k < 2; ++k) {            /* the file shown twice: from the disk, then from the cache */
       for(p = cmd; *p; ++p) {
@@ -827,15 +827,15 @@ main(int argc, char **argv)
   if(argc > 1 && strcmp(argv[1], "-e") == 0) {
     /* the editor open, on a file if one is named */
     while(ek_run()) ;
-    LOADER_LOAD(GFX_GEOM "/edit.prg", argc > 2 ? argv[2] : NULL);
+    LOADER_LOAD("edit.prg", argc > 2 ? argv[2] : NULL);
   }
   if(argc > 1 && strcmp(argv[1], "-f") == 0) {
     while(ek_run()) ;                   /* the file manager open, on a directory if one is named */
-    LOADER_LOAD(GFX_GEOM "/files.prg", argc > 2 ? argv[2] : NULL);
+    LOADER_LOAD("files.prg", argc > 2 ? argv[2] : NULL);
   }
   if(argc > 1 && strcmp(argv[1], "-t") == 0) {
     while(ek_run()) ;                   /* a terminal open */
-    LOADER_LOAD(GFX_GEOM "/term.prg", NULL);
+    LOADER_LOAD("term.prg", NULL);
   }
   if(argc > 1 && strcmp(argv[1], "-q") == 0) {
     while(ek_run()) ;                   /* draw the desktop, then quit */

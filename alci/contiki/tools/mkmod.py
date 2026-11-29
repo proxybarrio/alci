@@ -15,8 +15,13 @@ amount; the words that move tell the loader what to fix:
   I  the address of desktop symbol number n (EXPORTS, ldr_exports[])
 File: "CM", exports hash, text size, data size, bss size, entry, number
 of fixes; code; data; fixes (offset, part 0 code/1 data, kind 0 D/1 F/2 I).
+"CZ": the same header, then the sizes of two raw LZSA1 blocks: the code,
+which the loader decodes straight into the program's segment, and the
+data with the fixes, decoded in place in a buffer (the kernel's decoder,
+elks/fs/lzsa1dec.S); used when it takes less room.
 """
 import os, re, struct, subprocess, sys, tempfile, zlib
+sys.dont_write_bytecode = True       # elks-pack.py is imported from the tree
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CC, LD = 'ia16-elf-gcc', 'ia16-elf-ld'
@@ -32,9 +37,20 @@ def run(*a):
 def libgcc():
     return run(CC, '-melks-libc', '-mcmodel=small', '-print-libgcc-file-name').strip()
 
+def libc():
+    return run(CC, '-melks-libc', '-mcmodel=small', '-print-file-name=libc.a').strip()
+
 def partial(objs, tmp):
-    """the program's objects with the helpers it needs from libgcc"""
+    """the program's objects with the helpers it needs from libgcc, and the
+    C library members named in PRIVATE (a copy of their own, so that the
+    desktop does not have to hold them for this program alone)"""
     out = os.path.join(tmp, 'part.o')
+    priv = [m for m in os.environ.get('PRIVATE', '').split() if m]
+    if priv:
+        d = os.path.join(tmp, 'priv')
+        os.makedirs(d, exist_ok=True)
+        subprocess.run(['ia16-elf-ar', 'x', libc()] + priv, cwd=d, check=True)
+        objs = list(objs) + [os.path.join(d, m) for m in priv]
     run(LD, '-r', '-o', out, *objs, libgcc())
     return out
 
@@ -93,6 +109,29 @@ def diffs(a, b, shift, delta):
             o += 1
     return found
 
+def pack(payload, tmp, inplace):
+    """payload as a raw LZSA1 block (decodable in place if asked), if it
+    saves room"""
+    import importlib.util
+    top = os.path.join(HERE, '..', '..', '..')
+    spec = importlib.util.spec_from_file_location(
+        'elks_pack', os.path.join(top, 'elks', 'tools', 'elks-compress', 'elks-pack.py'))
+    ep = importlib.util.module_from_spec(spec)
+    sys.argv, argv = sys.argv[:1], sys.argv          # elks-pack reads no args on import
+    try:
+        spec.loader.exec_module(ep)
+    finally:
+        sys.argv = argv
+    a, b = os.path.join(tmp, 'p.raw'), os.path.join(tmp, 'p.lz')
+    open(a, 'wb').write(payload)
+    lzsa = os.environ.get('LZSA', os.path.join(top, 'elks', 'tools', 'bin', 'lzsa'))
+    if subprocess.run([lzsa, '-f1', '-r', a, b], capture_output=True).returncode:
+        return None
+    c = open(b, 'rb').read()
+    if len(c) + 2 >= len(payload) or (inplace and not ep.lzsa1_inplace_ok(c, len(payload))):
+        return None
+    return c
+
 def main():
     mode, out = sys.argv[1], sys.argv[2]
     with tempfile.TemporaryDirectory() as tmp:
@@ -139,10 +178,17 @@ def main():
         if bad:
             sys.exit('mkmod: code reads data through CS:\n' + '\n'.join(bad[:5]))
         h = zlib.crc32('\n'.join(exports).encode()) & 0xffff
-        blob = struct.pack('<2sHHHHHH', b'CM', h, len(text), len(data), bss, entry, len(fixes))
-        blob += text + data + b''.join(struct.pack('<HBB', o, p, k) for o, p, k in sorted(fixes))
+        rest = data + b''.join(struct.pack('<HBB', o, p, k) for o, p, k in sorted(fixes))
+        payload = text + rest
+        ptext, prest = pack(text, tmp, False), pack(rest, tmp, True)
+        if ptext is not None and prest is not None:
+            blob = struct.pack('<2sHHHHHHHH', b'CZ', h, len(text), len(data), bss, entry,
+                               len(fixes), len(ptext), len(prest)) + ptext + prest
+        else:
+            blob = struct.pack('<2sHHHHHH', b'CM', h, len(text), len(data), bss, entry,
+                               len(fixes)) + payload
         open(out, 'wb').write(blob)
-        print('%s: code %d, data %d, bss %d, fixes %d, imports %d' %
-              (out, len(text), len(data), bss, len(fixes), len(undef)))
+        print('%s: code %d, data %d, bss %d, fixes %d, imports %d, file %d' %
+              (out, len(text), len(data), bss, len(fixes), len(undef), len(blob)))
 
 main()

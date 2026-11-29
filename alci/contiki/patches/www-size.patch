@@ -1,0 +1,81 @@
+--- a/contiki/apps/www.c
++++ b/contiki/apps/www.c
+@@ -67,8 +67,9 @@
+ static char tmpurl[WWW_CONF_MAX_URLLEN + 1];
+ 
+ /* The array that holds the web page text. */
+-static char webpage[WWW_CONF_WEBPAGE_WIDTH *
+-		    WWW_CONF_WEBPAGE_HEIGHT + 1];
++static char webpage[WWW_CONF_WEBPAGE_MAXW *
++		    WWW_CONF_WEBPAGE_MAXH + 1];
++unsigned char www_w, www_h;
+ 
+ 
+ /* The CTK widgets for the main window. */
+@@ -79,28 +80,25 @@
+ static struct ctk_button downbutton =
+   {CTK_BUTTON(10, 0, 4, "Down")};
+ static struct ctk_button stopbutton =
+-  {CTK_BUTTON(WWW_CONF_WEBPAGE_WIDTH - 16, 0, 4, "Stop")};
++  {CTK_BUTTON(0, 0, 4, "Stop")};
+ static struct ctk_button gobutton =
+-  {CTK_BUTTON(WWW_CONF_WEBPAGE_WIDTH - 4, 0, 2, "Go")};
++  {CTK_BUTTON(0, 0, 2, "Go")};
+ 
+ static struct ctk_separator sep1 =
+-  {CTK_SEPARATOR(0, 2, WWW_CONF_WEBPAGE_WIDTH)};
++  {CTK_SEPARATOR(0, 2, 1)};
+ 
+ static char editurl[WWW_CONF_MAX_URLLEN + 1];
+ static struct ctk_textentry urlentry =
+-  {CTK_TEXTENTRY(0, 1, WWW_CONF_WEBPAGE_WIDTH - 2,
++  {CTK_TEXTENTRY(0, 1, 1,
+ 		 1, editurl, WWW_CONF_MAX_URLLEN)};
+ static struct ctk_label webpagelabel =
+-  {CTK_LABEL(0, 3, WWW_CONF_WEBPAGE_WIDTH,
+-	     WWW_CONF_WEBPAGE_HEIGHT, webpage)};
++  {CTK_LABEL(0, 3, 1, 1, webpage)};
+ 
+-static char statustexturl[WWW_CONF_WEBPAGE_WIDTH];
++static char statustexturl[WWW_CONF_WEBPAGE_MAXW];
+ static struct ctk_label statustext =
+-  {CTK_LABEL(0, WWW_CONF_WEBPAGE_HEIGHT + 4,
+-	     WWW_CONF_WEBPAGE_WIDTH, 1, "")};
++  {CTK_LABEL(0, 0, 1, 1, "")};
+ static struct ctk_separator sep2 =
+-  {CTK_SEPARATOR(0, WWW_CONF_WEBPAGE_HEIGHT + 3,
+-		 WWW_CONF_WEBPAGE_WIDTH)};
++  {CTK_SEPARATOR(0, 0, 1)};
+ 
+ static struct ctk_window wgetdialog;
+ static struct ctk_label wgetlabel1 =
+@@ -445,6 +443,18 @@
+   if(ev == tcpip_event) {
+     webclient_appcall(data);
+   } else if(ev == EK_EVENT_INIT) {
++    /* The page as large as the screen allows. */
++    WWW_CONF_SET_SIZE();
++    stopbutton.x = WWW_CONF_WEBPAGE_WIDTH - 16;
++    gobutton.x = WWW_CONF_WEBPAGE_WIDTH - 4;
++    sep1.w = WWW_CONF_WEBPAGE_WIDTH;
++    urlentry.w = WWW_CONF_WEBPAGE_WIDTH - 2;
++    webpagelabel.w = WWW_CONF_WEBPAGE_WIDTH;
++    webpagelabel.h = WWW_CONF_WEBPAGE_HEIGHT;
++    statustext.y = WWW_CONF_WEBPAGE_HEIGHT + 4;
++    statustext.w = WWW_CONF_WEBPAGE_WIDTH;
++    sep2.y = WWW_CONF_WEBPAGE_HEIGHT + 3;
++    sep2.w = WWW_CONF_WEBPAGE_WIDTH;
+     /* Create the main window. */
+     memset(webpage, 0, sizeof(webpage));
+     ctk_window_new(&mainwindow, WWW_CONF_WEBPAGE_WIDTH, 
+--- a/contiki/apps/htmlparser.c
++++ b/contiki/apps/htmlparser.c
+@@ -156,7 +156,7 @@
+   unsigned char majorstate, lastmajorstate;
+   char linkurl[WWW_CONF_MAX_URLLEN];
+ 
+-  char word[WWW_CONF_WEBPAGE_WIDTH];
++  char word[WWW_CONF_WEBPAGE_MAXW];
+   unsigned char wordlen;  
+   
+ #if WWW_CONF_FORMS

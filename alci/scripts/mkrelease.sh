@@ -14,7 +14,8 @@
 set -e
 OUT=$1; VER=$2
 [ -n "$OUT" ] && [ -n "$VER" ] || { echo "usage: $0 <outdir> <version>"; exit 1; }
-[ -n "$WATCOM" ] || { echo "WATCOM not set (OpenWatcom needed for Bobcat)"; exit 1; }
+# NOBOBCAT=1: a local check without OpenWatcom, the hard disk without Bobcat
+[ -n "$WATCOM" ] || [ -n "$NOBOBCAT" ] || { echo "WATCOM not set (OpenWatcom needed for Bobcat)"; exit 1; }
 BOBCAT_REPO=https://github.com/rafael2k/bobcat
 BOBCAT_REV=d642c3fba7668b223a673b71041c2f7c1418e822
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -54,40 +55,33 @@ done
 # place, fast); not elks-compress, whose format takes 42 s instead of 6.6 s
 # to decode the desktop on the XT
 ( cd $CTK && LZSA=$PWD_TOP/elks/tools/bin/lzsa python3 $PWD_TOP/elks/tools/elks-compress/elks-pack.py * ) >> $LOG 2>&1
+has() {       # has <image> <path>: the path is on the image (mfs ls says so)
+  ! $MFS $1 ls $2 2>&1 | grep -q 'not found'
+}
+kbytes() {    # kbytes <file>...: 1 KB blocks they take
+  local n=0 f
+  for f in "$@"; do n=$(( n + ($(stat -c %s $f) + 1023) / 1024 )); done
+  echo $n
+}
 desktop() {   # desktop <image> <program>...: copy while they fit, keep 8 KB free
   local img=$1; shift
-  # the programs the desktop loads when opened (alci/contiki/loader-elks.c):
-  # those for every screen, then those of the text grid of each desktop
-  $MFS $img mkdir /lib > /dev/null 2>&1; $MFS $img mkdir /lib/ctk > /dev/null 2>&1
-  for p in alci/contiki/lib/*.prg; do
-    $MFS $img cp $p /lib/ctk/$(basename $p) > /dev/null
-  done
-  local grids=""
-  for f in "$@"; do
-    case $f in
-      ctk-cga4|ctk-mcga|ctk-tandy) g=40x25 ;;
-      ctk-vga|ctk-vga2) g=80x30 ;;
-      ctk-herc) g=90x24 ;;
-      desk) continue ;;
-      *) g=80x25 ;;
-    esac
-    case " $grids " in *" $g "*) ;; *) grids="$grids $g" ;; esac
-  done
-  for g in $grids; do
-    $MFS $img mkdir /lib/ctk/$g > /dev/null 2>&1
-    for p in alci/contiki/lib/$g/*.prg; do
-      $MFS $img cp $p /lib/ctk/$g/$(basename $p) > /dev/null
-    done
-    echo "  $(basename $img): /lib/ctk/$g"
-  done
+  local f g free need
+  # each desktop with the programs it loads when opened (alci/contiki/
+  # loader-elks.c), all in /lib/ctk/any.lib, copied with the first
   for f in "$@"; do
     free=$($MFS $img stat | sed -n 's/.*blocks inuse [0-9]*, free \([0-9]*\).*/\1/p')
-    need=$(( ($(stat -c %s $CTK/$f) + 1023) / 1024 + 8 ))
-    if [ "$free" -ge "$need" ]; then
-      $MFS $img cp $CTK/$f /bin/$f > /dev/null; echo "  $(basename $img): $f"
-    else
+    need=$(( $(kbytes $CTK/$f) + 8 ))
+    [ "$f" = desk ] || has $img /lib/ctk/any.lib || need=$(( need + $(kbytes alci/contiki/lib/any.lib) + 1 ))
+    if [ "$free" -lt "$need" ]; then
       echo "  $(basename $img): no room for $f"
+      continue
     fi
+    if [ "$f" != desk ] && ! has $img /lib/ctk/any.lib; then
+      has $img /lib || $MFS $img mkdir /lib > /dev/null
+      $MFS $img mkdir /lib/ctk > /dev/null
+      $MFS $img cp alci/contiki/lib/any.lib /lib/ctk/any.lib > /dev/null
+    fi
+    $MFS $img cp $CTK/$f /bin/$f > /dev/null; echo "  $(basename $img): $f"
   done
 }
 ALL="desk ctk ctk-ega ctk-cga4 ctk-vga ctk-mcga ctk-herc ctk-t1200 ctk-tandy ctk-tandy4 ctk-att ctk-ega2 ctk-vga2"
@@ -96,6 +90,7 @@ desktop $OUT/$N-fd720-disk2.img ctk-t1200 ctk-herc ctk-ega ctk-vga ctk-mcga ctk-
 desktop $OUT/$N-fd1200.img $ALL
 desktop $OUT/$N-fd1440.img $ALL
 
+if [ -z "$NOBOBCAT" ]; then
 echo "Bobcat"
 mkdir -p extapps
 [ -d extapps/bobcat ] || git clone -q $BOBCAT_REPO extapps/bobcat
@@ -103,6 +98,7 @@ git -C extapps/bobcat fetch -q origin
 git -C extapps/bobcat checkout -q $BOBCAT_REV
 ./buildext.sh owc_libc >> $LOG 2>&1
 ( cd extapps/bobcat/src && make -f Makefile.elks clean && make -f Makefile.elks ) >> $LOG 2>&1
+fi
 
 echo "hard disk image"
 sed -e 's/^# CONFIG_EXEC_OS2 is not set/CONFIG_EXEC_OS2=y/' alci/elks.config > /tmp/alci-hd.config
@@ -110,9 +106,9 @@ grep -q '^CONFIG_EXEC_OS2=y' /tmp/alci-hd.config
 kernel /tmp/alci-hd.config
 make -C image hd32-minix >> $LOG 2>&1
 H=image/hd32-minix.img
-$MFS $H cp extapps/bobcat/src/bobcat /bin/bobcat > /dev/null
+[ -n "$NOBOBCAT" ] || $MFS $H cp extapps/bobcat/src/bobcat /bin/bobcat > /dev/null
 desktop $H $ALL
-$MFS $H cp extapps/bobcat/lynx.cfg /etc/lynx.cfg > /dev/null
+[ -n "$NOBOBCAT" ] || $MFS $H cp extapps/bobcat/lynx.cfg /etc/lynx.cfg > /dev/null
 $MFS $H cat /bootopts > /tmp/alci-bootopts
 cat >> /tmp/alci-bootopts <<'EOF'
 #buf=16 for bobcat with network: 48K less disk cache
@@ -121,7 +117,7 @@ $MFS $H rm /bootopts > /dev/null
 $MFS $H cp /tmp/alci-bootopts /bootopts > /dev/null
 dd if=/dev/zero bs=512 count=63 2>/dev/null | cat - $H > $OUT/$N-hd32.img
 setboot $OUT/$N-hd32.img -P63,16,63 -Sm bootblocks/mbr.bin >> $LOG
-( cd extapps/bobcat && git archive --format=tar.gz --prefix=bobcat-$BOBCAT_REV/ $BOBCAT_REV ) > $OUT/bobcat-source-$BOBCAT_REV.tar.gz
+[ -n "$NOBOBCAT" ] || ( cd extapps/bobcat && git archive --format=tar.gz --prefix=bobcat-$BOBCAT_REV/ $BOBCAT_REV ) > $OUT/bobcat-source-$BOBCAT_REV.tar.gz
 
 echo "720K image for 256 KB machines"
 # no sockets, no network drivers, no FAT: 30 KB less kernel, so that sh, its
@@ -161,6 +157,6 @@ $MFS $I cp /tmp/alci-profile /etc/profile > /dev/null
 trap - ERR
 restore
 rm -rf $CTK
-( cd $OUT && sha256sum *.img *.tar.gz > SHA256SUMS )
+( cd $OUT && sha256sum *.img $(ls *.tar.gz 2>/dev/null) > SHA256SUMS )
 cat $OUT/SHA256SUMS
 echo "release $N built from $(git rev-parse --short HEAD)"

@@ -32,7 +32,7 @@
 #include "ctk-mouse.h"
 #include "loader.h"
 #include "arg.h"
-#include "gfx.h"
+#include "ctk-draw.h"
 #include "filedlg.h"
 #include "desk.h"
 
@@ -40,8 +40,13 @@ unsigned char ctk_window_isfront(struct ctk_window *w);
 void ctk_gfx_scroll(unsigned char x1, unsigned char x2, unsigned char y1,
                     unsigned char y2, signed char n);
 
-#define TW (GFX_SW - 2)                 /* the text: columns */
-#define TH (GFX_SH - 5)                 /* and lines */
+/* the text: columns and lines, from the screen when the editor starts,
+   so that one program serves every screen; arrays for the largest (90x30) */
+static unsigned char tw, th;
+#define TW tw
+#define TH th
+#define MAXW (90 - 2)
+#define MAXH (30 - 5)
 #define TABW 8
 
 EK_EVENTHANDLER(edit_eventhandler, ev, data);
@@ -54,16 +59,16 @@ static struct ctk_button savebutton = {CTK_BUTTON(7, 0, 4, "Save")};
 static struct ctk_button newbutton = {CTK_BUTTON(14, 0, 3, "New")};
 #define STATUS_X 19
 #define STATUS_W (TW - STATUS_X < 26 ? TW - STATUS_X : 26)
-static char statustext[STATUS_W];
+static char statustext[26];
 static struct ctk_label statuslabel =
-  {CTK_LABEL(STATUS_X, 0, STATUS_W, 1, statustext)};
+  {CTK_LABEL(STATUS_X, 0, 26, 1, statustext)};
 /* two labels laid over the part of a line that changed, so that a key
    draws a few cells, not the whole line; between keys they show what the
    line shows there */
 static struct ctk_label spans[2];
-static char shown[TH][TW];              /* the lines as on the screen */
-static struct ctk_label linelabels[TH];
-static char line[TW];
+static char shown[MAXH][MAXW];          /* the lines as on the screen */
+static struct ctk_label linelabels[MAXH];
+static char line[MAXW];
 
 static char __far *buf;                 /* the text, in far memory */
 static unsigned short bufsize;
@@ -210,9 +215,9 @@ show_status(unsigned short row, unsigned short col)
     put_num(o, col + 1);
   }
   n = strlen(t);
-  if(n > sizeof(statustext)) {
+  if(n > STATUS_W) {
     /* keep the end: the position and the end of the name */
-    memcpy(statustext, t + n - sizeof(statustext), sizeof(statustext));
+    memcpy(statustext, t + n - STATUS_W, STATUS_W);
   } else {
     memcpy(statustext, t, n);
   }
@@ -330,13 +335,13 @@ show(void)
       unsigned char y, wx = window.x + 1, wy = window.y + 3;
       if(top > drawn_top) {
         ctk_gfx_scroll(wx, wx + TW, wy, wy + TH, (signed char)k);
-        memmove(shown[0], shown[k], (TH - k) * TW);
+        memmove(shown[0], shown[k], (TH - k) * MAXW);
         for(y = 0; y + k < TH; ++y) {
           linelabels[y].w = linelabels[y + k].w;
         }
       } else {
         ctk_gfx_scroll(wx, wx + TW, wy, wy + TH, -(signed char)k);
-        memmove(shown[k], shown[0], (TH - k) * TW);
+        memmove(shown[k], shown[0], (TH - k) * MAXW);
         for(y = TH; y-- > k; ) {
           linelabels[y].w = linelabels[y - k].w;
         }
@@ -755,6 +760,9 @@ LOADER_INIT_FUNC(edit_init, arg)
   static const unsigned short sizes[] = {61440U, 32768U, 16384U, 4096U};
   unsigned char i;
   if(id == EK_ID_NONE) {
+    tw = ctk_draw_width() - 2;
+    th = ctk_draw_height() - 5;
+    statuslabel.w = STATUS_W;
     for(i = 0; i < sizeof(sizes) / sizeof(sizes[0]) && buf == NULL; ++i) {
       buf = fmemalloc(sizes[i]);
       bufsize = sizes[i];

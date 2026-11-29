@@ -50,11 +50,16 @@ the data and the desktop's addresses moved. Calls between the program and
 the desktop go through `ldr.S`: the program calls desktop functions
 through stubs, and the desktop calls the program's functions through
 slots, near addresses it can keep in its own structures. All the
-programs are loaded this way: the calculator and About in one file for
-every screen (`/lib/ctk/calc.prg`, `about.prg`), the editor, the file
-manager, the shell and the web browser in one file per text grid, as
-they size their windows and buffers to it (`/lib/ctk/80x25/edit.prg`;
-grids 40x25, 80x25, 80x30, 90x24). A program the desktop must know about
+programs are loaded this way, each in one file for every screen: the
+editor, the file manager, the shell and the browser read the screen's
+size when they start, their arrays sized for the largest (90 by 30). The
+programs are packed (LZSA1, decoded by the kernel's own decoder,
+`elks/fs/lzsa1dec.S`: the code straight into its segment, the data and
+the fixes in place in a buffer) and kept together in `/lib/ctk/any.lib`
+(`tools/mklib.py`), one inode and one directory lookup for all; a
+program also loads from its own file (`/lib/ctk/calc.prg`). A program
+can keep its own copy of C library code the desktop would otherwise hold
+for it alone (`PRIVATE_www`: the name lookup). A program the desktop must know about
 adds a hook (`desk.h`): the editor asks the quit question about a text
 not saved, the shell gets time when the desktop is idle and is stopped
 when it quits. A program opened while loaded is started again in place.
@@ -66,7 +71,8 @@ and the desktop reads the program from disk again if its code is gone.
 Kept programs also make room, least recently opened first, when a
 program being loaded needs the desktop's heap or call slots.
 Each desktop's heap, where the open programs keep their data, is what
-its data segment leaves, at most 28 KB (`tools/setheap.py`).
+its data segment leaves, at most 32 KB (`tools/setheap.py`; 21 KB on
+VGA, whose icons take room in the data segment).
 
 Web browser (2026-11-29): Contiki's own browser (`www.c` and its HTML
 parser, BSD licence, Adam Dunkels) in the menu as "Web browser", on
@@ -77,7 +83,7 @@ becomes readable) and `net-elks.c` (names through `in_gethostbyname`).
 Strings stay ASCII (`WITH_ASCII`: the PETSCII conversion is off). One
 screen of page at a time, as on the C64: Down fetches the page again and
 shows the next screen; links and Back work. It is loaded from disk
-(`www.prg`, 11.5 KB) when opened.
+(`www.prg`, 10.5 KB packed) when opened.
 
 The T1200 shows the CGA 640x200 mode on its LCD, but its pixels are 0.68
 as wide as tall (0.42 on a CRT, `alci/docs/screens.md`) and a pixel set

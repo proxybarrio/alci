@@ -27,6 +27,8 @@ extern const struct ldr_builtin ldr_builtin[];          /* main.c */
 extern void * const ldr_exports[];                      /* exports.c */
 extern const unsigned ldr_exports_hash;
 extern void ldr_slots(void), ldr_back(void), ldr_out(void);    /* ldr.S */
+unsigned int lzsa1_decompress(unsigned src_seg, unsigned dst_seg,  /* elks/fs */
+                              unsigned src_len, unsigned dst_len);
 
 /* used by ldr.S and by the programs */
 unsigned ldr_slottab[2 * NSLOTS];       /* offset, segment of each slot */
@@ -131,23 +133,44 @@ static unsigned char
 load(unsigned char m, int fd)
 {
   struct hdr h;
-  unsigned off, v, *w, n;
-  unsigned char *code, *f, err, o;
+  unsigned off, v, *w, n, total, start, clen, ctext, ds;
+  unsigned char *code, *buf, *fixes, *f, err, o, infar;
+  unsigned __far *fw;
 
-  if(read(fd, &h, sizeof(h)) != sizeof(h) || h.magic[0] != 'C' || h.magic[1] != 'M') {
+  if(read(fd, &h, sizeof(h)) != sizeof(h) || h.magic[0] != 'C' ||
+     (h.magic[1] != 'M' && h.magic[1] != 'Z')) {
     return LOADER_ERR_HDR;
   }
   if(h.hash != ldr_exports_hash) {
     return LOADER_ERR_VERSION;
   }
   n = h.nfix * 4;
+  total = h.data + n;
+  clen = ctext = 0;
+  start = 0;
+  if(h.magic[1] == 'Z') {
+    /* packed: the code in one LZSA1 block, decoded into its segment; the
+       data and the fixes in another, read near the top of the buffer and
+       decoded in place, as exec does (elks/fs/exec.c) */
+    if(read(fd, &ctext, 2) != 2 || read(fd, &clen, 2) != 2) {
+      return LOADER_ERR_HDR;
+    }
+    if(total + (clen >> 8) + 32 > clen) {
+      start = (total + (clen >> 8) + 32 - clen + 15) & ~15;
+    }
+    v = start + clen > ctext ? start + clen : ctext;
+    buf = malloc(v + 15);
+  } else {
+    buf = malloc(h.text + n + 15);
+  }
   mods[m].data = malloc(h.data + h.bss);
-  code = malloc(h.text + n);
-  if(mods[m].data == NULL || code == NULL ||
-     _fmemalloc((h.text + 15) >> 4, &mods[m].seg) != 0) {
-    free(code);
+  /* 32 bytes more: the decoder may write a little past the end */
+  if(mods[m].data == NULL || buf == NULL ||
+     _fmemalloc((h.text + 32 + 15) >> 4, &mods[m].seg) != 0) {
+    free(buf);
     return LOADER_ERR_MEM;
   }
+  code = (unsigned char *)(((unsigned)buf + 15) & ~15);   /* a paragraph */
   /* a closed program whose code the kernel freed may have had this segment */
   for(o = 0; o < NMODS; ++o) {
     if(o != m && mods[o].closed && mods[o].seg == mods[m].seg) {
@@ -156,18 +179,43 @@ load(unsigned char m, int fd)
     }
   }
   err = LOADER_ERR_READ;
-  if(read(fd, code, h.text) != (int)h.text ||
-     read(fd, mods[m].data, h.data) != (int)h.data ||
-     read(fd, code + h.text, n) != (int)n) {
-    goto out;
+  if(clen) {
+    __asm__ volatile ("movw %%ds, %0" : "=r" (ds));
+    ds += (unsigned)code >> 4;
+    if(read(fd, code, ctext) != (int)ctext ||
+       lzsa1_decompress(ds, mods[m].seg, ctext, h.text) != h.text ||
+       read(fd, code + start, clen) != (int)clen ||
+       lzsa1_decompress(ds + (start >> 4), ds, clen, total) != total) {
+      goto out;
+    }
+    memcpy(mods[m].data, code, h.data);
+    fixes = code + h.data;
+    infar = 1;
+  } else {
+    if(read(fd, code, h.text) != (int)h.text ||
+       read(fd, mods[m].data, h.data) != (int)h.data ||
+       read(fd, code + h.text, n) != (int)n) {
+      goto out;
+    }
+    fixes = code + h.text;
+    infar = 0;
   }
   memset(mods[m].data + h.data, 0, h.bss);
   /* the fixes: data addresses, program functions, desktop symbols */
   err = LOADER_ERR_MEM;
-  for(f = code + h.text; f < code + h.text + n; f += 4) {
+  for(f = fixes; f < fixes + n; f += 4) {
     off = f[0] | f[1] << 8;
-    w = (unsigned *)((f[2] ? (unsigned char *)mods[m].data : code) + off);
-    v = *w;
+    if(f[2]) {
+      w = (unsigned *)(mods[m].data + off);
+      v = *w;
+    } else if(infar) {                  /* the code, already in its segment */
+      fw = (unsigned __far *)((unsigned char __far *)
+                              ((unsigned long)mods[m].seg << 16) + off);
+      v = *fw;
+    } else {
+      w = (unsigned *)(code + off);
+      v = *w;
+    }
     if(f[3] == 0) {
       v += (unsigned)mods[m].data;
     } else if(f[3] == 1) {
@@ -178,9 +226,15 @@ load(unsigned char m, int fd)
     } else {
       v = (unsigned)ldr_exports[(v - 0xC000) >> 1];
     }
-    *w = v;
+    if(!f[2] && infar) {
+      *fw = v;
+    } else {
+      *w = v;
+    }
   }
-  copy_far(mods[m].seg, code, h.text);
+  if(!infar) {
+    copy_far(mods[m].seg, code, h.text);
+  }
   mods[m].text = h.text;
   mods[m].datalen = h.data;
   mods[m].bss = h.bss;
@@ -194,8 +248,49 @@ load(unsigned char m, int fd)
   entry = slot_for(m, h.entry);
   err = entry ? LOADER_OK : LOADER_ERR_MEM;
 out:
-  free(code);
+  free(buf);
   return err;
+}
+
+/* A program, "80x25/edit.prg": in the file of its grid, /lib/ctk/80x25.lib
+   (/lib/ctk/any.lib for "calc.prg"), positioned at its module, else on
+   its own as /lib/ctk/80x25/edit.prg. */
+static int
+open_module(const char *name, char *path)
+{
+  static struct {
+    char magic[2];
+    unsigned n;
+    struct { char name[14]; unsigned off; } e[8];
+  } lib;
+  const char *base = strchr(name, '/');
+  unsigned char i;
+  int fd;
+
+  strcpy(path, MODDIR);
+  if(base != NULL) {
+    strncat(path, name, base - name);
+    ++base;
+  } else {
+    strcat(path, "any");
+    base = name;
+  }
+  strcat(path, ".lib");
+  fd = open(path, O_RDONLY);
+  if(fd >= 0) {
+    if(read(fd, &lib, sizeof(lib)) >= 4 && lib.magic[0] == 'C' && lib.magic[1] == 'L') {
+      for(i = 0; i < lib.n && i < 8; ++i) {
+        if(strncmp(lib.e[i].name, base, sizeof(lib.e[i].name)) == 0) {
+          lseek(fd, lib.e[i].off, SEEK_SET);
+          return fd;
+        }
+      }
+    }
+    close(fd);
+  }
+  strcpy(path, MODDIR);
+  strcat(path, name);
+  return open(path, O_RDONLY);
 }
 
 unsigned char
@@ -235,8 +330,6 @@ loader_arch_load(const char *name, char *arg)
   if(strlen(name) >= sizeof(mods[0].name)) {
     return LOADER_ERR_OPEN;
   }
-  strcpy(path, MODDIR);
-  strcat(path, name);
   __asm__ volatile ("movw %%cs, %0" : "=r" (cs));
   ldr_core_back[0] = (unsigned)ldr_back;
   ldr_core_back[1] = cs;
@@ -251,7 +344,7 @@ loader_arch_load(const char *name, char *arg)
       }
       return LOADER_ERR_MEM;
     }
-    fd = open(path, O_RDONLY);
+    fd = open_module(name, path);
     if(fd < 0) {
       return LOADER_ERR_OPEN;
     }

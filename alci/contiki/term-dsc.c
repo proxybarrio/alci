@@ -5,6 +5,6 @@
 
 extern struct ctk_icon term_icon;
 
-DSC(term_dsc, "Shell", GFX_GEOM "/term.prg", term_init, &term_icon);
+DSC(term_dsc, "Shell", "term.prg", term_init, &term_icon);
 
 struct ctk_icon term_icon = {CTK_ICON("Shell", NULL, NULL)};

@@ -468,3 +468,7 @@
   kernel when another allocation needs it (after the text cache). The
   desktop keeps its closed programs' code this way: no limit, and commands
   started from the shell get that memory when they need it.
+- Desktop programs sized at run time: one file each for every screen,
+  packed with LZSA1, together in `/lib/ctk/any.lib`. Release images
+  checked locally: the same desktops fit as before; desktop start from the
+  720K floppy 4.6 s (6.6 s in the released 0.2-preview).

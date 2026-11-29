@@ -6,6 +6,6 @@
 
 extern struct ctk_icon www_icon;
 
-DSC(www_dsc, "The Contiki web browser", GFX_GEOM "/www.prg", www_init, &www_icon);
+DSC(www_dsc, "The Contiki web browser", "www.prg", www_init, &www_icon);
 
 struct ctk_icon www_icon = {CTK_ICON("Web", NULL, NULL)};

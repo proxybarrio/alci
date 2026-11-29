@@ -15,34 +15,30 @@ CFLAGS = -DWITH_ASCII -melks-libc -mtune=i8086 -mcmodel=small -mno-segment-reloc
 	-I elks -I net -I . -I$(TOPDIR)/include -I$(TOPDIR)/libc/include -I$(TOPDIR)/elks/include \
 	-I$(CONTIKI)/ek -I$(CONTIKI)/ctk -I$(CONTIKI)/lib -I$(CONTIKI)/apps
 LDFLAGS = -melks-libc -mtune=i8086 -mcmodel=small -mno-segment-relocation-stuff -maout-heap=0x3000 -maout-stack=0x1000
-VPATH = $(CONTIKI)/ctk $(CONTIKI)/ek $(CONTIKI)/lib $(CONTIKI)/apps
+VPATH = $(CONTIKI)/ctk $(CONTIKI)/ek $(CONTIKI)/lib $(CONTIKI)/apps $(TOPDIR)/elks/fs
 COMMON = main.c ctk.c ek.c arg.c timer.c program-handler.c mouse.c net-elks.c \
 	about-dsc.c calc-dsc.c edit-dsc.c term-dsc.c files-dsc.c www-dsc.c \
-	loader-elks.c ldr.S exports.c
+	loader-elks.c ldr.S exports.c lzsa1dec.S
 # The programs, loaded from /lib/ctk when opened (loader-elks.c,
-# tools/mkmod.py). Those that do not depend on the screen: one file for all.
-MODS = calc about
+# tools/mkmod.py): one file each for every screen, sized at run time.
+MODS = calc about edit files term www
 SRC_calc = calc.c
 SRC_about = about.c
-# Those sized for the text grid: one file per grid, in /lib/ctk/<grid>.
-GMODS = edit files term www
 SRC_edit = edit.c filedlg.c
 SRC_files = files.c
 SRC_term = term.c
 SRC_www = www.c htmlparser.c html-strings.c http-strings.c \
-	http-user-agent-string.c webclient-elks.c
-# the grids of the screen types, each compiled as one of them
-GRIDS = 40x25 80x25 80x30 90x24
-GRIDT_40x25 = CGA4
-GRIDT_80x25 = CGA
-GRIDT_80x30 = VGA
-GRIDT_90x24 = HERC
+	http-user-agent-string.c webclient-elks.c resolv-elks.c
+# C library code a program keeps for itself (tools/mkmod.py, PRIVATE)
+PRIVATE_www = in_gethostbyname.o in_resolv.o in_aton.o
 MODCFLAGS = $(CFLAGS) -DWITH_LOADER_ARCH -fno-jump-tables
-# the heap, where the open programs keep their data: 28 KB, or what the
+# the heap, where the open programs keep their data: 32 KB, or what the
 # data segment has left (the data segment as large as before the loader)
-HEAP = 0x7000
-PRGS = $(MODS:%=lib/%.prg) $(foreach g,$(GRIDS),$(GMODS:%=lib/$(g)/%.prg))
-IMPS = $(MODS:%=obj-mod/%.imp) $(foreach g,$(GRIDS),$(GMODS:%=obj-mod-$(g)/%.imp))
+HEAP = 0x8000
+PRGS = $(MODS:%=lib/%.prg)
+# on the disks: the programs in one file
+LIBS = lib/any.lib
+IMPS = $(MODS:%=obj-mod/%.imp)
 SRCS_col = $(COMMON) ctk-gfx.c
 # icons built into the desktop
 ICONS = directory editor shell calculator about
@@ -52,28 +48,24 @@ ICONS_vga = directory editor shell calculator
 TARGETS = cga cga4 ega vga mcga
 PROGS = desk ctk ctk-cga4 ctk-ega ctk-vga ctk-mcga ctk-tandy ctk-tandy4 ctk-herc ctk-att ctk-ega2 ctk-vga2 ctk-t1200
 
-all: $(PROGS) $(PRGS)
+all: $(PROGS) $(PRGS) $(LIBS)
+
+lib/any.lib: $(MODS:%=lib/%.prg) tools/mklib.py
+	python3 tools/mklib.py $@ $(MODS:%=lib/%.prg)
 
 HDRS = elks/ctk-conf.h elks/ctk-arch.h elks/www-conf.h gfx.h desk.h mouse.h filedlg.h watch.h
 obj-mod/%.o: %.c $(HDRS)
 	mkdir -p obj-mod
 	$(CC) $(MODCFLAGS) -c -o $@ $<
-define grid
-obj-mod-$(1)/%.o: %.c $(HDRS)
-	mkdir -p obj-mod-$(1)
-	$(CC) $(MODCFLAGS) -DGFX_$(GRIDT_$(1)) -include gfx.h -c -o $$@ $$<
-endef
-$(foreach g,$(GRIDS),$(eval $(call grid,$(g))))
 # mod <name> <object directory> <file>
 define mod
 $(2)/$(1).imp: $(SRC_$(1):%.c=$(2)/%.o) tools/mkmod.py
-	python3 tools/mkmod.py imports $$@ $$(filter %.o,$$^)
+	PRIVATE="$(PRIVATE_$(1))" python3 tools/mkmod.py imports $$@ $$(filter %.o,$$^)
 $(3): $(SRC_$(1):%.c=$(2)/%.o) exports.list tools/mkmod.py tools/module.ld tools/ldrhead.S
 	mkdir -p $$(dir $$@)
-	python3 tools/mkmod.py module $$@ exports.list $$(filter %.o,$$^)
+	PRIVATE="$(PRIVATE_$(1))" python3 tools/mkmod.py module $$@ exports.list $$(filter %.o,$$^)
 endef
 $(foreach m,$(MODS),$(eval $(call mod,$(m),obj-mod,lib/$(m).prg)))
-$(foreach g,$(GRIDS),$(foreach m,$(GMODS),$(eval $(call mod,$(m),obj-mod-$(g),lib/$(g)/$(m).prg))))
 exports.list: $(IMPS)
 	sort -u $^ > $@
 exports.c: exports.list tools/mkexports.py
@@ -142,6 +134,8 @@ fetch:
 	git -C contiki-1.x apply ../patches/htmlparser-body.patch
 	# a program still in memory (loader-elks.c) opens without the loading dialog
 	git -C contiki-1.x apply ../patches/program-handler-kept.patch
+	# the browser sized from the screen when it starts: one program for all
+	git -C contiki-1.x apply ../patches/www-size.patch
 
 clean:
 	rm -rf $(PROGS) obj-* lib exports.list exports.c

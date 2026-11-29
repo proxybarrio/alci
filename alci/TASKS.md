@@ -514,10 +514,12 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   Done: the loader, then every program as a module (the calculator and
   About for all screens, editor, files, shell and browser per text grid),
   the browser on EGA and VGA; sizes and timings in `RESULTS.md`. Closed programs
-  stay in memory until it is needed (done 2026-11-29). Next: the program
-  descriptions and icons from files (with the item below). To consider:
-  the editor, files and shell sized at run time, one file for every grid;
-  the programs packed on disk (LZSA1) for a faster first opening.
+  stay in memory until it is needed, the kernel taking it back when
+  others need it (fmemkeep). One file for every screen, packed, in
+  /lib/ctk/any.lib; the release images hold the same desktops as before
+  (all done 2026-11-29). Next: the program descriptions and icons from
+  files (with the item below), which also gives the VGA heap room for the
+  browser.
   Icon pictures from a file (added 2026-11-29, after the browser): load
   the icon drawings at start from a file instead of keeping them in the
   program; `ctk-vga` then gets the About picture back (it has the title

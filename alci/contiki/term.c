@@ -33,20 +33,25 @@
 #include "ctk.h"
 #include "loader.h"
 #include "arg.h"
-#include "gfx.h"
+#include "ctk-draw.h"
 #include "watch.h"
 #include "mouse.h"
 #include "clock.h"
 #include "desk.h"
 
-#define TW (GFX_SW - 2)                 /* a window: columns */
-#define TH (GFX_SH - 4)                 /* and lines */
+/* a window: columns and lines, from the screen when the program starts,
+   so that one program serves every screen; arrays for the largest (90x30) */
+static unsigned char tw, th;
+#define TW tw
+#define TH th
+#define MAXW (90 - 2)
+#define MAXH (30 - 4)
 #define NTERM 3                         /* windows at once */
 #define DRAW_EVERY 200                  /* ms between drawings of a busy window */
 
 struct term {
   struct ctk_window window;
-  struct ctk_label labels[TH];
+  struct ctk_label labels[MAXH];
   char title[8];                        /* "Shell 1" */
   char __far *screen;                   /* the text, TH lines of TW */
   char *shown;                          /* the lines as drawn, cursor included */
@@ -219,7 +224,7 @@ static void
 show(struct term *t)
 {
   unsigned char y, x;
-  char line[TW];
+  char line[MAXW];
   t->pending = 0;
   ++term_reads;
   t->drawn = clock_time();
@@ -467,6 +472,8 @@ LOADER_INIT_FUNC(term_init, arg)
     return;
   }
   t = &terms[i];
+  tw = ctk_draw_width() - 2;
+  th = ctk_draw_height() - 4;
   t->screen = fmemalloc(TH * TW);
   t->shown = malloc(TH * TW);
   if(t->screen == NULL || t->shown == NULL) {

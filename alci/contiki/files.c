@@ -30,12 +30,17 @@
 #include "ctk-mouse.h"
 #include "loader.h"
 #include "arg.h"
-#include "gfx.h"
+#include "ctk-draw.h"
 #include "filedlg.h"
 
-#define TW (GFX_SW - 2)                 /* the window: columns */
-#define TH (GFX_SH - 4)                 /* and lines */
+/* the window: columns and lines, from the screen when the program starts,
+   so that one program serves every screen; arrays for the largest (90x30) */
+static unsigned char tw, th;
+#define TW tw
+#define TH th
 #define NL (TH - 2)                     /* lines of the list */
+#define MAXW (90 - 2)
+#define MAXNL (30 - 4 - 2)
 #define MAXN 200                        /* entries kept */
 #define NAMEW 31                        /* a name's characters */
 #define SIZEW (TW >= 40 ? 9 : 7)        /* the size column */
@@ -56,10 +61,10 @@ static struct ctk_button copybutton = {CTK_BUTTON(7, 0, 4, "Copy")};
 static struct ctk_button renbutton = {CTK_BUTTON(14, 0, 3, "Ren")};
 static struct ctk_button delbutton = {CTK_BUTTON(20, 0, 3, "Del")};
 static struct ctk_button mkdirbutton = {CTK_BUTTON(26, 0, 5, "Mkdir")};
-static char pathtext[TW];
-static struct ctk_label pathlabel = {CTK_LABEL(0, 1, TW, 1, pathtext)};
-static char rows[NL][TW];
-static struct ctk_label rowlabels[NL];
+static char pathtext[MAXW];
+static struct ctk_label pathlabel = {CTK_LABEL(0, 1, 1, 1, pathtext)};
+static char rows[MAXNL][MAXW];
+static struct ctk_label rowlabels[MAXNL];
 
 /* the question for a name (copy, rename, new directory) or for deleting */
 static struct ctk_window ask;
@@ -179,7 +184,7 @@ put_size(char *o, unsigned long v)
 static void
 show(void)
 {
-  char line[TW];
+  char line[MAXW];
   unsigned char r, k, n;
   /* the path, or a message for once */
   memset(line, ' ', TW);
@@ -282,11 +287,11 @@ open_sel(void)
     enter(n);
     return;
   }
-  if(loader_arch_running(GFX_GEOM "/edit.prg")) {
+  if(loader_arch_running("edit.prg")) {
     message = "The editor is open: close it first";
   } else {
     full(p2, n);
-    LOADER_LOAD(GFX_GEOM "/edit.prg", p2);
+    LOADER_LOAD("edit.prg", p2);
   }
   show();
 }
@@ -556,8 +561,13 @@ EK_EVENTHANDLER(files_eventhandler, ev, data)
 LOADER_INIT_FUNC(files_init, arg)
 {
   if(id == EK_ID_NONE) {
+    tw = ctk_draw_width() - 2;
+    th = ctk_draw_height() - 4;
+    pathlabel.w = TW;
     ents = fmemalloc((unsigned long)MAXN * sizeof(struct entry));
-    if(ents != NULL) {
+    if(ents == NULL) {
+      LOADER_UNLOAD();                  /* no memory: no window */
+    } else {
       if(arg != NULL) {
         strncpy(path, arg, FILEDLG_PATHLEN);
         path[FILEDLG_PATHLEN] = 0;

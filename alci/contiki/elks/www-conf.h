@@ -1,10 +1,17 @@
 /* Web browser settings for Alci: the page as wide as the screen allows
- * (GFX_SW columns less the window frame), as tall as fits under the
- * buttons, address and status rows. */
+ * (the screen's columns less the window frame), as tall as fits under the
+ * buttons, address and status rows. Read from the screen when the browser
+ * starts (patches/www-size.patch), so that one program serves every
+ * screen; the arrays are sized for the largest, 90 by 30. */
 #ifndef __WWW_CONF_H__
 #define __WWW_CONF_H__
-#define WWW_CONF_WEBPAGE_WIDTH  (GFX_SW - 4)
-#define WWW_CONF_WEBPAGE_HEIGHT (GFX_SH - 9)
+extern unsigned char www_w, www_h;
+#define WWW_CONF_WEBPAGE_WIDTH  www_w
+#define WWW_CONF_WEBPAGE_HEIGHT www_h
+#define WWW_CONF_WEBPAGE_MAXW   (90 - 4)
+#define WWW_CONF_WEBPAGE_MAXH   (30 - 9)
+#define WWW_CONF_SET_SIZE() \
+  (www_w = ctk_draw_width() - 4, www_h = ctk_draw_height() - 9)
 #define WWW_CONF_HISTORY_SIZE 8
 #define WWW_CONF_MAX_URLLEN 100
 #define WWW_CONF_MAX_NUMPAGEWIDGETS 40
@@ -13,6 +20,6 @@
 #define WWW_CONF_MAX_FORMACTIONLEN  60
 #define WWW_CONF_MAX_FORMNAMELEN    20
 #define WWW_CONF_MAX_INPUTNAMELEN   20
-#define WWW_CONF_MAX_INPUTVALUELEN  (WWW_CONF_WEBPAGE_WIDTH - 1)
+#define WWW_CONF_MAX_INPUTVALUELEN  40      /* the text of a form field */
 #define WWW_CONF_HOMEPAGE "http://10.0.2.2/"
 #endif

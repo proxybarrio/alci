@@ -1814,6 +1814,31 @@ works; a kept program not taken back opens in 0.28 s as before. Kernel
 with the change: `functional.txt` 34/34 (QEMU, hd32) and
 `functional-fd.txt` 34/34 (QEMU, fd720 with the second disk).
 
+## Desktop programs: one file for every screen, packed, on the release disks (2026-11-29)
+
+The editor, the file manager, the shell and the browser read the screen's
+size when they start (arrays for the largest, 90 by 30), so each program
+is one file for all screens; the programs are packed with LZSA1 and kept
+in one file, `/lib/ctk/any.lib` (29 KB for the six), which takes one inode:
+per-grid files had used up the inodes of the 1.44M image. The browser keeps
+its own copy of the name lookup code, 1.1 KB less in every desktop.
+
+Release images (`mkrelease.sh`, built locally with `NOBOBCAT=1`): the same
+desktops as before fit: 720K disk 1 `desk`, `ctk` and `ctk-cga4` (7 KB
+free); 1.2M and 1.44M `desk`, `ctk` and `ctk-ega`; the hard disk all. On
+86Box's IBM XT from the 720K disk 1, `desk` (CGA) and `DESK=cga4 desk`:
+calculator, editor, shell (`meminfo`: 222 KB free, closed programs shown
+as kept), browser and the calculator opened again all work. Desktop start
+and quit (`-q`) from the floppy: `ctk` 4.60 s, `ctk-cga4` 4.84 s (6.6 s in
+0.2-preview as released); from the cache 0.65 and 0.71 s.
+
+Opening from the cache (86Box `pcxt`, `ctk-cga4 -b`/`-Be`, ms): calculator
+drawn 410 (390 unpacked in its own file), About 80-90, editor 1550 (1470);
+keys and scrolling as before. On VGA (heap 21 KB) the browser does not
+open while a shell window is open and the editor and calculator were
+used: "Out of memory"; the icons from files (next task) will give the VGA
+desktop's heap more room.
+
 ## Emulator updates
 
 Merges of upstream MartyPC (`dbalsom/martypc` into `elks-bench`) and 86Box
