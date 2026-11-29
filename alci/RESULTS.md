@@ -1842,7 +1842,7 @@ desktop's heap more room.
 ## Desktop icons read from files (2026-11-29)
 
 The icons' drawings left the desktops' data segments: each screen type has
-its file, `/lib/ctk/icons-<screen>.bin` (LZSA1, 0.75 KB for CGA in four
+its file, `/lib/ctk/icons-<screen>.bin` (later an entry of `any.lib`; LZSA1, 0.75 KB for CGA in four
 colours, 2.7 KB for EGA, 8.2 KB for VGA with About and the browser's
 icon), read at start into far memory, where the drawing code reads them a
 cell or a row at a time. Data + bss: `ctk-vga` 39.5 -> 19.3 KB, `ctk-ega`
@@ -1858,6 +1858,43 @@ open after the editor and the calculator were used; EGA the same. From the
 every program; desktop start and quit from the floppy `ctk` 5.04 s,
 `ctk-cga4` 5.88 s (the icon file is one more file to read; 4.6 and 4.8 s
 without it).
+
+## Web browsers: Contiki's against ELKSWeb 0.7, task E6b (86Box, 2026-11-29)
+
+IBM XT on 86Box (8088 at 4.77 MHz, VGA 640x480, 640 KB, WD8003 on the
+emulator's network, `ktcp` and `telnetd` running), the 720K floppy, the
+same pages from the same host server: a small page (`index.html`, 339
+bytes) and a long one (`big.html`, 12 KB, about five screens). ELKSWeb 0.7
+(commit `ea49d56` of github.com/l00nix/elksweb) built here with the flags
+of its `toolchain/build-app.sh`, its scripts not run. Emulated seconds,
+from the key that starts the action to the screen settled.
+
+| | ELKSWeb 0.7 | Contiki browser on the desktop |
+| --- | --- | --- |
+| Program on disk | 102 KB, one file | VGA desktop 46.9 KB, browser 13 KB in `any.lib` |
+| Memory in use, a page open | about 182 KB (code 80, data 62.5, far 39) | about 141 KB, the desktop included (desktop 44 + 56.5, browser and page 41) |
+| From the command to a page shown | 72 s (its start page, with the logo) | 18 s (desktop 11.4, browser 6.5) |
+| Small page | 29.5 s | 4.9 s |
+| 12 KB page | 98.9 s, then it scrolls without loading | first screen in a few seconds, whole page kept in 9.3 s; Down and Up 2.5 s |
+| What it shows | proportional fonts, bold, colours, GIF pictures, tables, forms | one monospaced font, links, forms, no pictures |
+
+ELKSWeb keeps the page source in a file in `/tmp`, here on the floppy:
+most of its time goes there and into its layout; from a hard disk it is
+faster. Its far memory (24 KB of text and 14 KB of layout for a page)
+needs blocks in one piece: in a first run, with two extra shells of the
+measuring script running, it found 69 KB free but no 24 KB block and
+showed "Not enough memory for document"; with only the login shell
+running it shows its pages with 64 buffers. The Contiki browser before
+this round fetched the page again for every Down (7.4 s, then 10.2 s,
+growing down the page) and showed `&quot;`, `&#x27;` and UTF-8 letters as
+nothing; now it keeps the page in far memory and shows them as the
+nearest ASCII character.
+
+Also checked on the Contiki browser: a 301 to a directory, a 307 to
+another port, a relative `Location`, a move to `https:` and a redirect
+loop (told on the status line), `../` links, an unknown host (the old
+page cleared), a 404 page (shown), plain text (line by line), a GIF (not
+a page: its type on the status line).
 
 ## Emulator updates
 

@@ -682,8 +682,20 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   Progress (2026-11-29): the Contiki browser runs on the desktop (menu
   "Web browser", every screen since the loader) through ELKS sockets; first timings on
   the 86Box XT in `RESULTS.md`. Done since: the desktop icon, the port in
-  the URL, a clear message without a network (2026-11-29). Left: ELKSWeb
-  on the same pages, forms and tables, peak memory, MartyPC.
+  the URL, a clear message without a network (2026-11-29). ELKSWeb on the
+  same pages, memory and disk (2026-11-29, `RESULTS.md`); the Contiki
+  browser then got the page kept in far memory, entities and UTF-8,
+  plain text, all redirects. ELKSWeb is on the hard disk image. Left:
+  forms and tables compared, MartyPC with CGA, Bobcat on the same pages.
+- [ ] E6c `TODO` HTTPS and pictures for the Contiki browser (added
+  2026-11-29), the plan of E6 applied to it: (1) a line in a
+  configuration file with a reader service (FrogFind's `read.php?a=`)
+  offered when a page moves to `https:`; (2) a proxy of the user's own
+  (WebOne or similar) set in the same file, through which every address
+  goes, `https:` included; (3) pictures through that proxy, shrunk and
+  dithered by it to the screen's size and colours, shown in a window
+  of their own or in place of `[img]` (CTK bitmap widget, far memory);
+  (4) E5 when it exists. Measure each on the XT and the T1200.
 
 - [ ] E8 `TODO` SSH client (decided 2026-11-19: wanted). ELKS has none.
   First a study, no code: existing small clients and their licences, the

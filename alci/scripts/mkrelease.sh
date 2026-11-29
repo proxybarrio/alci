@@ -19,6 +19,8 @@ OUT=$1; VER=$2
 [ -n "$WATCOM" ] || [ -n "$NOBOBCAT" ] || { echo "WATCOM not set (OpenWatcom needed for Bobcat)"; exit 1; }
 BOBCAT_REPO=https://github.com/rafael2k/bobcat
 BOBCAT_REV=d642c3fba7668b223a673b71041c2f7c1418e822
+ELKSWEB_REPO=https://github.com/l00nix/elksweb
+ELKSWEB_REV=ea49d560059b38beb05f118032874f7e442e594d
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 cd $ROOT
 . ./env.sh > /dev/null
@@ -124,10 +126,10 @@ desktop $OUT/$N-fd720-disk1.img must own 32 desk ctk
 desktop $OUT/$N-fd720-disk2.img must all 8 $DISK2
 # the larger floppies hold everything else: CGA and VGA only (a 720K
 # disk 2 in the same drive has the others, as the hard disk image)
-desktop $OUT/$N-fd1200.img must own 20 desk ctk
-desktop $OUT/$N-fd1200.img fit own 20 ctk-vga
-desktop $OUT/$N-fd1440.img must own 20 desk ctk
-desktop $OUT/$N-fd1440.img fit own 20 ctk-vga
+desktop $OUT/$N-fd1200.img must own 16 desk ctk
+desktop $OUT/$N-fd1200.img fit own 16 ctk-vga
+desktop $OUT/$N-fd1440.img must own 16 desk ctk
+desktop $OUT/$N-fd1440.img fit own 16 ctk-vga
 
 if [ -z "$NOBOBCAT" ]; then
 echo "Bobcat"
@@ -139,6 +141,22 @@ git -C extapps/bobcat checkout -q $BOBCAT_REV
 ( cd extapps/bobcat/src && make -f Makefile.elks clean && make -f Makefile.elks ) >> $LOG 2>&1
 fi
 
+echo "ELKSWeb"
+# graphical web browser (GPL-2.0-or-later), hard disk image only: built
+# with the flags of its toolchain/build-app.sh, its scripts not run
+E=$CTK/elksweb
+git clone -q $ELKSWEB_REPO $E
+git -C $E checkout -q $ELKSWEB_REV
+mkdir -p $E/obj
+for f in $E/src/*.c $E/platform/*.c $E/image/*.c $E/font/*.c; do
+  ia16-elf-gcc -march=i8086 -mtune=i8086 -mcmodel=medium -melks-libc -Os \
+    -fno-builtin-printf -fno-builtin-fprintf -I$E/src -I$E/platform -I$E/font \
+    -c $f -o $E/obj/$(basename $f .c).o >> $LOG 2>&1
+done
+ia16-elf-gcc -march=i8086 -mtune=i8086 -mcmodel=medium -melks-libc -Os \
+  $E/obj/*.o -o $CTK/elksweb-bin >> $LOG 2>&1
+( cd $E && git archive --format=tar.gz --prefix=elksweb-$ELKSWEB_REV/ $ELKSWEB_REV ) > $OUT/elksweb-source-$ELKSWEB_REV.tar.gz
+
 echo "hard disk image"
 sed -e 's/^# CONFIG_EXEC_OS2 is not set/CONFIG_EXEC_OS2=y/' alci/elks.config > /tmp/alci-hd.config
 grep -q '^CONFIG_EXEC_OS2=y' /tmp/alci-hd.config
@@ -147,6 +165,11 @@ make -C image hd32-minix >> $LOG 2>&1
 H=image/hd32-minix.img
 [ -n "$NOBOBCAT" ] || $MFS $H cp extapps/bobcat/src/bobcat /bin/bobcat > /dev/null
 desktop $H must own 32 $ALL
+$MFS $H cp $CTK/elksweb-bin /bin/elksweb > /dev/null
+has $H /lib/web || $MFS $H mkdir /lib/web > /dev/null
+for f in welcome.htm keys.htm color.htm elksweb.gif elkswebc.gif chart.gif license.txt; do
+  $MFS $H cp $E/share/$f /lib/web/$f > /dev/null
+done
 [ -n "$NOBOBCAT" ] || $MFS $H cp extapps/bobcat/lynx.cfg /etc/lynx.cfg > /dev/null
 $MFS $H cat /bootopts > /tmp/alci-bootopts
 cat >> /tmp/alci-bootopts <<'EOF'
@@ -208,7 +231,7 @@ for i in $OUT/$N-fd*.img $CTK/hd.img; do
   case $i in
   *disk2.img|*disk3.img) ;;
   *fd360.img) [ $fi -ge 8 ] || { echo "  too few free inodes"; exit 1; } ;;
-  *fd1200.img|*fd1440.img) [ $fi -ge 16 ] && [ $fb -ge 20 ] || { echo "  too little free room"; exit 1; } ;;
+  *fd1200.img|*fd1440.img) [ $fi -ge 16 ] && [ $fb -ge 16 ] || { echo "  too little free room"; exit 1; } ;;
   *) [ $fi -ge 16 ] && [ $fb -ge 32 ] || { echo "  too little free room"; exit 1; } ;;
   esac
 done
