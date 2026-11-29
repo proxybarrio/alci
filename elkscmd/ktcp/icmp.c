@@ -175,13 +175,18 @@ void icmp_process(struct iphdr_s *iph, unsigned char *packet)
 	dpip = (struct iphdr_s *)dp->iphdr;
 	len = 4 * IP_HLEN(dpip);
 	dptcp = (struct tcphdr_s *)(dp->iphdr + len);
-	printf("icmp: destination unreachable code %d from %s\n",
+	/* (ALCI) on the console only when it ends a connection: the
+	 * replies to SNTP queries without internet came once a second,
+	 * over the login prompt */
+	debug_ip("icmp: destination unreachable code %d from %s\n",
 		dp->code, in_ntoa(iph->saddr));
 	debug_ip("icmp: src %s:%u ", in_ntoa(dpip->saddr), ntohs(dptcp->sport));
 	debug_ip("dst %s:%u\n", in_ntoa(dpip->daddr), ntohs(dptcp->dport));
 	cbnode = tcpcb_find(dpip->daddr, ntohs(dptcp->sport), ntohs(dptcp->dport));
 	if (cbnode) {
 	    struct tcpcb_s *cb = &cbnode->tcpcb;
+	    printf("icmp: destination unreachable code %d from %s\n",
+		dp->code, in_ntoa(iph->saddr));
 	    int err = (dp->code == 1)? -EHOSTUNREACH :
 		      (dp->code >= 9)? -ECONNREFUSED : -ENETUNREACH;
 

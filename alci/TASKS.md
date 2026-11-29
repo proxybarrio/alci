@@ -278,6 +278,15 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   window instead of the MTU (another fork recovers about 9 KB with a few
   lines); measure with the network up, since Bobcat (E6) and the GUI
   candidates need that memory.
+  Tried 2026-11-29 (C10, dropped): the programs that stay (started while
+  booting or by init) placed at the top of memory, fork copies too, the
+  others lowest first. On the 86Box XT with the network up (ktcp,
+  telnetd) the largest block a program gets after login went from 144 KB
+  (233 KB free, 8 pieces) to 110 KB (11 pieces): the short-lived
+  programs of the boot (the rc shell and its commands) also went to the
+  top and left holes above the daemons. `alci/tests/bigblk.c` measures
+  it. ELKSWeb 0.7 runs with 64 buffers and the network up when the shell
+  has nothing else running.
 - [ ] B2 `TODO` Elastic disk cache: reads only, writes go to disk at once,
   flushed on mount/umount and media change, at most 64 KB of conventional
   memory and given back to programs on demand; in EMS or extended memory

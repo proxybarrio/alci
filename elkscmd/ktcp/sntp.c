@@ -118,7 +118,7 @@ void sntp_timer(void)
     if (++sntp_tries >= SNTP_TRIES) {
 	sntp_tries = 0;
 	if (++sntp_cur >= sntp_nservers) {
-	    printf("sntp: no answer\n");
+	    printf("sntp: no time server answered, clock not set\n");
 	    sntp_stop();
 	    return;
 	}
