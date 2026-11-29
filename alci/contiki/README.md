@@ -58,6 +58,10 @@ grids 40x25, 80x25, 80x30, 90x24). A program the desktop must know about
 adds a hook (`desk.h`): the editor asks the quit question about a text
 not saved, the shell gets time when the desktop is idle and is stopped
 when it quits. A program opened while loaded is started again in place.
+A program that quits stays in memory, its data put back as loaded when
+it is opened again (no disk read, no loading dialog); kept programs are
+freed, the least recently opened first, beyond 24 KB of their code or
+when a program being loaded needs the memory or the call slots.
 Each desktop's heap, where the open programs keep their data, is what
 its data segment leaves, at most 28 KB (`tools/setheap.py`).
 

@@ -140,6 +140,8 @@ fetch:
 	git -C contiki-1.x apply ../patches/ctk-window-move.patch
 	# the browser drops the last word of <head> (the end of the title) too
 	git -C contiki-1.x apply ../patches/htmlparser-body.patch
+	# a program still in memory (loader-elks.c) opens without the loading dialog
+	git -C contiki-1.x apply ../patches/program-handler-kept.patch
 
 clean:
 	rm -rf $(PROGS) obj-* lib exports.list exports.c

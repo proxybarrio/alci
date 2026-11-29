@@ -17,6 +17,7 @@
 #define NSLOTS  48              /* as in ldr.S */
 #define NMODS   8
 #define MODDIR  "/lib/ctk/"
+#define KEEP    24576U          /* code of closed programs kept, at most */
 
 
 struct ldr_builtin {
@@ -39,9 +40,14 @@ static struct mod {
   unsigned short seg;                   /* code, 0 when free */
   char *data;                           /* data and bss */
   unsigned char dying;                  /* unloaded, freed after its call */
+  unsigned char closed;                 /* quit, kept to be opened again */
   unsigned entry;                       /* slot of loader_appinit */
+  unsigned text, datalen, bss;          /* sizes */
+  char *initdata;                       /* the data as loaded, fixes made */
+  unsigned used;                        /* when last opened */
   char name[24];                        /* as asked for, "80x25/edit.prg" */
 } mods[NMODS];
+static unsigned uses;
 
 static unsigned entry;                  /* slot of the program just loaded */
 
@@ -86,7 +92,26 @@ free_mod(unsigned char m)
     _fmemfree(mods[m].seg);
   }
   free(mods[m].data);
+  free(mods[m].initdata);
   memset(&mods[m], 0, sizeof(mods[m]));
+}
+
+/* Frees the closed program opened least recently; 0 if there is none. */
+static unsigned char
+drop_closed(void)
+{
+  unsigned char m, old = NMODS;
+
+  for(m = 0; m < NMODS; ++m) {
+    if(mods[m].closed && (old == NMODS || mods[m].used < mods[old].used)) {
+      old = m;
+    }
+  }
+  if(old == NMODS) {
+    return 0;
+  }
+  free_mod(old);
+  return 1;
 }
 
 /* n bytes from src to the start of segment seg */
@@ -148,6 +173,15 @@ load(unsigned char m, int fd)
     *w = v;
   }
   copy_far(mods[m].seg, code, h.text);
+  mods[m].text = h.text;
+  mods[m].datalen = h.data;
+  mods[m].bss = h.bss;
+  /* a copy of the data to start from when opened again; without one the
+     program is freed when it quits */
+  mods[m].initdata = malloc(h.data);
+  if(mods[m].initdata != NULL) {
+    memcpy(mods[m].initdata, mods[m].data, h.data);
+  }
   /* the entry, loader_appinit, through a slot */
   entry = slot_for(m, h.entry);
   err = entry ? LOADER_OK : LOADER_ERR_MEM;
@@ -171,39 +205,56 @@ loader_arch_load(const char *name, char *arg)
       return LOADER_OK;
     }
   }
-  /* already loaded: started again, as a program built in would be */
+  /* already loaded: started again, as a program built in would be; quit
+     and kept: its data as loaded, then started */
   for(m = 0; m < NMODS; ++m) {
     if(mods[m].seg && !mods[m].dying && strcmp(mods[m].name, name) == 0) {
+      if(mods[m].closed) {
+        memcpy(mods[m].data, mods[m].initdata, mods[m].datalen);
+        memset(mods[m].data + mods[m].datalen, 0, mods[m].bss);
+        mods[m].closed = 0;
+      }
+      mods[m].used = ++uses;
       ((void (*)(char *))mods[m].entry)(arg);
       return LOADER_OK;
     }
   }
-  for(m = 0; m < NMODS && (mods[m].seg || mods[m].data); ++m) ;
-  if(m == NMODS) {
-    return LOADER_ERR_MEM;
-  }
-  if(strlen(name) >= sizeof(mods[m].name)) {
+  if(strlen(name) >= sizeof(mods[0].name)) {
     return LOADER_ERR_OPEN;
   }
   strcpy(path, MODDIR);
   strcat(path, name);
-  fd = open(path, O_RDONLY);
-  if(fd < 0) {
-    return LOADER_ERR_OPEN;
-  }
   __asm__ volatile ("movw %%cs, %0" : "=r" (cs));
   ldr_core_back[0] = (unsigned)ldr_back;
   ldr_core_back[1] = cs;
   ldr_core_out[0] = (unsigned)ldr_out;
   ldr_core_out[1] = cs;
-  err = load(m, fd);
-  close(fd);
-  if(err != LOADER_OK) {
+  /* short of memory or of slots: the closed programs make room */
+  for(;;) {
+    for(m = 0; m < NMODS && (mods[m].seg || mods[m].data); ++m) ;
+    if(m == NMODS) {
+      if(drop_closed()) {
+        continue;
+      }
+      return LOADER_ERR_MEM;
+    }
+    fd = open(path, O_RDONLY);
+    if(fd < 0) {
+      return LOADER_ERR_OPEN;
+    }
+    err = load(m, fd);
+    close(fd);
+    if(err == LOADER_OK) {
+      break;
+    }
     free_mod(m);
-    return err;
+    if(err != LOADER_ERR_MEM || !drop_closed()) {
+      return err;
+    }
   }
   strcpy(mods[m].name, name);
   mods[m].entry = entry;
+  mods[m].used = ++uses;
   ((void (*)(char *))entry)(arg);
   return LOADER_OK;
 }
@@ -211,6 +262,21 @@ loader_arch_load(const char *name, char *arg)
 /* A program loaded and not quitting. */
 unsigned char
 loader_arch_running(const char *name)
+{
+  unsigned char m;
+
+  for(m = 0; m < NMODS; ++m) {
+    if(mods[m].seg && !mods[m].dying && !mods[m].closed &&
+       strcmp(mods[m].name, name) == 0) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+/* A program in memory, open or kept after it quit. */
+unsigned char
+loader_arch_kept(const char *name)
 {
   unsigned char m;
 
@@ -236,15 +302,37 @@ loader_arch_unload(void)
   }
 }
 
-/* From the desktop's main loop. */
+/* From the desktop's main loop: the programs that quit are kept, as many
+   as KEEP bytes of code allow, the least recently opened freed first. */
 void
 loader_arch_free(void)
 {
   unsigned char m;
+  unsigned kept;
 
   for(m = 0; m < NMODS; ++m) {
     if(mods[m].dying) {
-      free_mod(m);
+      unsigned char o;
+      mods[m].dying = 0;
+      for(o = 0; o < NMODS; ++o) {      /* opened again meanwhile: one copy */
+        if(o != m && mods[o].seg && !mods[o].closed &&
+           strcmp(mods[o].name, mods[m].name) == 0) {
+          break;
+        }
+      }
+      if(mods[m].initdata != NULL && o == NMODS) {
+        mods[m].closed = 1;
+      } else {
+        free_mod(m);
+      }
     }
   }
+  do {
+    kept = 0;
+    for(m = 0; m < NMODS; ++m) {
+      if(mods[m].closed) {
+        kept += mods[m].text;
+      }
+    }
+  } while(kept > KEEP && drop_closed());
 }

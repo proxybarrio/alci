@@ -1,0 +1,16 @@
+diff --git a/contiki/apps/program-handler.c b/contiki/apps/program-handler.c
+index 9d15e23..78cc89d 100644
+--- a/contiki/apps/program-handler.c
++++ b/contiki/apps/program-handler.c
+@@ -246,6 +246,11 @@ program_handler_load(char *name, char *arg)
+ #ifdef WITH_LOADER_ARCH
+   struct pnarg *pnarg;
+   
++  /* a program still in memory starts at once, without the dialog */
++  if(loader_arch_kept(name)) {
++    LOADER_LOAD(name, arg);
++    return;
++  }
+   pnarg = pnarg_copy(name, arg);
+   if(pnarg != NULL) {
+     ek_post(id, LOADER_EVENT_DISPLAY_NAME, pnarg);

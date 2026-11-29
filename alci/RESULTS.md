@@ -1774,6 +1774,27 @@ EGA and VGA (checked on 86Box's XT with each card, WD8003E network): the
 same pages, links and Down. Memory with the shell and the editor open
 (488 KB machine with the network daemons): 56 KB free, 48 KB before.
 
+## Closed desktop programs kept in memory (86Box, 2026-11-29)
+
+A program that quits stays loaded: opened again, its data is put back as
+loaded (a copy kept for it, 270 bytes for the calculator, 1.5 KB for the
+browser) and it starts without reading the disk or showing Contiki's
+loading dialog. Kept programs are freed, least recently opened first,
+beyond 24 KB of code or when a program being loaded needs the memory.
+`ctk-cga4 -b` on 86Box `pcxt`, the calculator opened until the desktop has
+drawn it (`settle`), ms:
+
+| | Built in (before the loader) | Loaded from the cache | Kept in memory |
+| --- | ---: | ---: | ---: |
+| calculator opened | 310 | 390 | 280 |
+
+Opened from the menu three times each, the calculator, the editor, the
+browser and the file manager come back fresh (the editor empty, the
+calculator at 0) and work; the browser loads pages and the shell runs
+commands after being opened again. The shell's pty event is now one
+event of the desktop (`desk_watch_event`): a program opened again would
+have taken a new event each time.
+
 ## Emulator updates
 
 Merges of upstream MartyPC (`dbalsom/martypc` into `elks-bench`) and 86Box

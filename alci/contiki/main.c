@@ -210,6 +210,10 @@ clock_time(void)
   return (clock_time_t)tv.tv_sec * 1000 + tv.tv_usec / 1000;
 }
 /*---------------------------------------------------------------------------*/
+/* for the programs' descriptors watched by the loop (watch.h): allocated
+   once, as a program loaded again would take a new event each time */
+ek_event_t desk_watch_event;
+
 /* the programs' hooks (desk.h) */
 static struct desk_hook *hooks;
 
@@ -591,6 +595,7 @@ main(int argc, char **argv)
   tcsetattr(0, TCSANOW, &t);
 
   ek_init();
+  desk_watch_event = ek_alloc_event();
   net_init();
   ctk_init();
   program_handler_init();
@@ -613,19 +618,31 @@ main(int argc, char **argv)
 
   if(argc > 1 && strcmp(argv[1], "-b") == 0) {
     /* Benchmark: timings in ms, printed after going back to text mode. */
-    clock_time_t t[8];
+    clock_time_t t[8], again, keys_end;
     const char *keys = "2*21=";
     t[0] = clock_time();                /* desktop drawn by ctk_init */
     while(ek_run()) ;
     t[1] = clock_time();
     LOADER_LOAD("calc.prg", NULL);      /* load and open the calculator */
-    while(ek_run()) ;
+    settle();
     t[2] = clock_time();
     while(*keys) {                      /* five keys into the calculator */
       push((unsigned char)*keys++);
       while(ek_run() || khead != ktail) ;
     }
     t[3] = clock_time();
+    {                                   /* closed and opened again (kept) */
+      clock_time_t c;
+      push(CH_CLOSEWIN);
+      settle();
+      loader_arch_free();
+      c = clock_time();
+      LOADER_LOAD("calc.prg", NULL);
+      settle();
+      again = clock_time() - c;
+    }
+    keys_end = t[3];
+    t[3] = clock_time();                /* the About time from here */
     LOADER_LOAD("about.prg", NULL);     /* open the About dialog */
     while(ek_run()) ;
     t[4] = clock_time();
@@ -637,7 +654,8 @@ main(int argc, char **argv)
     t[7] = clock_time();
     ctk_cga_exit();
     tcsetattr(0, TCSANOW, &saved);
-    printf("ctk ms: settle %lu calc %lu keys %lu\n", t[1] - t[0], t[2] - t[1], t[3] - t[2]);
+    printf("ctk ms: settle %lu calc %lu keys %lu again %lu\n", t[1] - t[0], t[2] - t[1],
+           keys_end - t[2], again);
     printf("ctk ms: dialog %lu background %lu\n", t[4] - t[3], t[5] - t[4]);
     printf("ctk ms: rows %lu status %lu\n", t[6] - t[5], t[7] - t[6]);
     return 0;

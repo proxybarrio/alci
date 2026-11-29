@@ -10,6 +10,7 @@ unsigned char loader_arch_load(const char *name, char *arg);
 void loader_arch_unload(void);
 void loader_arch_free(void);
 unsigned char loader_arch_running(const char *name);
+unsigned char loader_arch_kept(const char *name);
 
 #define LOADER_LOAD(name, arg) loader_arch_load(name, arg)
 #define LOADER_UNLOAD()        loader_arch_unload()

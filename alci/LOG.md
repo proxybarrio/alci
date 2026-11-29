@@ -461,3 +461,6 @@
   code 59.4 -> 40.5 KB (`ctk-cga4`), start from the floppy 7.2 -> 5.0 s;
   the browser runs on EGA and VGA. Programs open 0.06-0.2 s later from
   the cache and run as fast as before.
+- Desktop programs that quit stay in memory (24 KB of code at most, freed
+  when needed): opened again in 0.28 s with drawing, 0.31 s when built in
+  before, 0.39 s from the file in the cache.

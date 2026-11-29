@@ -70,7 +70,8 @@ EK_PROCESS(p0, "Shell", EK_PRIO_NORMAL, term_eventhandler, NULL, &terms[0]);
 EK_PROCESS(p1, "Shell", EK_PRIO_NORMAL, term_eventhandler, NULL, &terms[1]);
 EK_PROCESS(p2, "Shell", EK_PRIO_NORMAL, term_eventhandler, NULL, &terms[2]);
 static struct ek_proc * const procs[NTERM] = {&p0, &p1, &p2};
-static ek_event_t ev_data;              /* a pty has something to read */
+extern ek_event_t desk_watch_event;     /* a pty has something to read (main.c) */
+#define ev_data desk_watch_event
 unsigned short term_reads;              /* reads and drawings so far (main.c's -B) */
 unsigned char term_running(void);
 void term_stop_all(void);
@@ -481,9 +482,6 @@ LOADER_INIT_FUNC(term_init, arg)
       LOADER_UNLOAD();                  /* no window: the program goes */
     }
     return;
-  }
-  if(ev_data == 0) {
-    ev_data = ek_alloc_event();
   }
   if(envcols[0] == 0) {
     char *o;
