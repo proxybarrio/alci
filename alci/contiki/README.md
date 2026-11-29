@@ -71,8 +71,14 @@ and the desktop reads the program from disk again if its code is gone.
 Kept programs also make room, least recently opened first, when a
 program being loaded needs the desktop's heap or call slots.
 Each desktop's heap, where the open programs keep their data, is what
-its data segment leaves, at most 32 KB (`tools/setheap.py`; 21 KB on
-VGA, whose icons take room in the data segment).
+its data segment leaves, at most 32 KB (`tools/setheap.py`). The icons'
+drawings are read at start from the file of the screen type,
+`/lib/ctk/icons-vga.bin` and so on (`icons/tools/mkgfx.py --bin`, packed
+with LZSA1), into far memory, where the drawing code reads them: the
+data segment no longer holds them (20 KB on VGA, which now has About's
+drawing too); without the file the icons show their titles only. The
+benchmarks report with a small function of their own instead of
+`printf`, 2 KB less in every desktop.
 
 Web browser (2026-11-29): Contiki's own browser (`www.c` and its HTML
 parser, BSD licence, Adam Dunkels) in the menu as "Web browser", on

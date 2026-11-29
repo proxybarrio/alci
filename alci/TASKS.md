@@ -517,14 +517,16 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   stay in memory until it is needed, the kernel taking it back when
   others need it (fmemkeep). One file for every screen, packed, in
   /lib/ctk/any.lib; the release images hold the same desktops as before
-  (all done 2026-11-29). Next: the program descriptions and icons from
-  files (with the item below), which also gives the VGA heap room for the
-  browser.
+  (all done 2026-11-29). The icons' drawings are read from a file
+  per screen type (done 2026-11-29, with the item below); the program
+  descriptions (names, menu) are still built in.
   Icon pictures from a file (added 2026-11-29, after the browser): load
   the icon drawings at start from a file instead of keeping them in the
   program; `ctk-vga` then gets the About picture back (it has the title
   only, the five VGA pictures did not fit in 64 KB of data), and the
   same file format serves the per-screen icon sets downloadable later.
+  Done 2026-11-29: `/lib/ctk/icons-<screen>.bin`, About's picture is back
+  on VGA (`RESULTS.md`).
 - [ ] D3 `TODO` Design the kernel loader for discardable code segments:
   document first, then a prototype.
 - [ ] D4 `TODO` Alci desktop: improve the base chosen after D2, I2 and D7

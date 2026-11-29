@@ -40,15 +40,13 @@ PRGS = $(MODS:%=lib/%.prg)
 LIBS = lib/any.lib
 IMPS = $(MODS:%=obj-mod/%.imp)
 SRCS_col = $(COMMON) ctk-gfx.c
-# icons built into the desktop
-ICONS = directory editor shell calculator about
-# VGA: its icons take 2 KB each and the program's 64 KB data segment has
-# no room for a fifth, so About shows its title only
-ICONS_vga = directory editor shell calculator
+# the desktop icons, read at start from /lib/ctk/icons-<screen>.bin
+ICONS = directory editor shell calculator about www
 TARGETS = cga cga4 ega vga mcga
 PROGS = desk ctk ctk-cga4 ctk-ega ctk-vga ctk-mcga ctk-tandy ctk-tandy4 ctk-herc ctk-att ctk-ega2 ctk-vga2 ctk-t1200
 
-all: $(PROGS) $(PRGS) $(LIBS)
+ICONFILES = $(patsubst %,lib/icons-%.bin,cga cga4 ega vga mcga tandy tandy4 herc att ega2 vga2 t1200)
+all: $(PROGS) $(PRGS) $(LIBS) $(ICONFILES)
 
 lib/any.lib: $(MODS:%=lib/%.prg) tools/mklib.py
 	python3 tools/mklib.py $@ $(MODS:%=lib/%.prg)
@@ -72,11 +70,11 @@ exports.c: exports.list tools/mkexports.py
 	python3 tools/mkexports.py $< $@
 
 define target
-obj-$(1)/gfx-icons.h: icons/tools/mkgfx.py
-	mkdir -p obj-$(1)
-	python3 icons/tools/mkgfx.py $(1) $$@ $(or $(ICONS_$(1)),$(ICONS))
+obj-$(1)/gfx-icons.h lib/icons-$(1).bin: icons/tools/mkgfx.py
+	mkdir -p obj-$(1) lib
+	ALCI_TOP=$(abspath $(TOPDIR)) python3 icons/tools/mkgfx.py --bin lib/icons-$(1).bin $(1) obj-$(1)/gfx-icons.h $(ICONS)
 obj-$(1)/%.o: %.c obj-$(1)/gfx-icons.h $(HDRS)
-	$(CC) $(CFLAGS) -DGFX_$(shell echo $(1) | tr a-z A-Z) -DHAVE_WWW -DWITH_LOADER_ARCH -I obj-$(1) -include gfx.h -c -o $$@ $$<
+	$(CC) $(CFLAGS) -DGFX_$(shell echo $(1) | tr a-z A-Z) -DGFX_NAME='"$(1)"' -DHAVE_WWW -DWITH_LOADER_ARCH -I obj-$(1) -include gfx.h -c -o $$@ $$<
 obj-$(1)/%.o: %.S
 	mkdir -p obj-$(1)
 	$(CC) $(CFLAGS) -c -o $$@ $$<

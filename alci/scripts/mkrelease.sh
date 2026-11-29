@@ -72,6 +72,9 @@ desktop() {   # desktop <image> <program>...: copy while they fit, keep 8 KB fre
     free=$($MFS $img stat | sed -n 's/.*blocks inuse [0-9]*, free \([0-9]*\).*/\1/p')
     need=$(( $(kbytes $CTK/$f) + 8 ))
     [ "$f" = desk ] || has $img /lib/ctk/any.lib || need=$(( need + $(kbytes alci/contiki/lib/any.lib) + 1 ))
+    # its icons: /lib/ctk/icons-<screen>.bin, ctk being the CGA one
+    t=${f#ctk-}; [ "$f" = ctk ] && t=cga
+    [ "$f" = desk ] || need=$(( need + $(kbytes alci/contiki/lib/icons-$t.bin) ))
     if [ "$free" -lt "$need" ]; then
       echo "  $(basename $img): no room for $f"
       continue
@@ -81,6 +84,7 @@ desktop() {   # desktop <image> <program>...: copy while they fit, keep 8 KB fre
       $MFS $img mkdir /lib/ctk > /dev/null
       $MFS $img cp alci/contiki/lib/any.lib /lib/ctk/any.lib > /dev/null
     fi
+    [ "$f" = desk ] || $MFS $img cp alci/contiki/lib/icons-$t.bin /lib/ctk/icons-$t.bin > /dev/null
     $MFS $img cp $CTK/$f /bin/$f > /dev/null; echo "  $(basename $img): $f"
   done
 }

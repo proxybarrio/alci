@@ -3,9 +3,12 @@
  * Main loop, keyboard, mouse and clock for ELKS. Ctrl-Q quits.
  */
 #include <stdio.h>
+#include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <fcntl.h>
+#include <malloc.h>
 #include <termios.h>
 #include <sys/time.h>
 #include <sys/types.h>
@@ -28,7 +31,6 @@
 #include "tcpip.h"
 #include "desk.h"
 #include "gfx.h"
-#include "gfx-icons.h"            /* Alci icons of this screen type (icons/tools/mkgfx.py) */
 #include "ctk-mouse.h"
 #include "mouse.h"
 
@@ -50,6 +52,102 @@ const struct ldr_builtin ldr_builtin[] = {
   {NULL, NULL}
 };
 
+/* The benchmarks' reports: %u and %lu only, without printf's 2 KB of
+   code in the desktop (the programs do not use it either). */
+static void
+say(int fd, const char *f, ...)
+{
+  char b[100], d[12], *o = b, *q;
+  unsigned long v;
+  va_list ap;
+
+  va_start(ap, f);
+  for(; *f && o < b + sizeof(b) - 12; ++f) {
+    if(*f != '%') {
+      *o++ = *f;
+      continue;
+    }
+    if(*++f == 'l') {
+      ++f;
+      v = va_arg(ap, unsigned long);
+    } else {
+      v = va_arg(ap, unsigned);
+    }
+    q = d + sizeof(d);
+    do {
+      *--q = '0' + v % 10;
+    } while((v /= 10) != 0);
+    while(q < d + sizeof(d)) {
+      *o++ = *q++;
+    }
+  }
+  va_end(ap);
+  write(fd, b, o - b);
+}
+
+/* The Alci drawings of the desktop icons, read at start from the file of
+   this screen type (icons/tools/mkgfx.py --bin) into far memory, as the C64
+   read its programs' descriptions from disk; without it the icons show
+   their titles only. */
+#define NICONS 8
+static struct gfx_icon icons[NICONS];
+static char iconnames[NICONS][12];
+static unsigned char nicons;
+unsigned int lzsa1_decompress(unsigned src_seg, unsigned dst_seg,  /* elks/fs */
+                              unsigned src_len, unsigned dst_len);
+
+static void
+load_icons(void)
+{
+  static unsigned char buf[256];
+  struct { char magic[2]; unsigned n, dlen, clen; } h;
+  struct { char name[12]; unsigned w, h, off; } e[NICONS];
+  unsigned short seg;
+  unsigned start = 0, size, left, at, k, i;
+  unsigned char __far *d;
+  int fd = open("/lib/ctk/icons-" GFX_NAME ".bin", O_RDONLY);
+
+  if(fd < 0) {
+    return;
+  }
+  if(read(fd, &h, sizeof(h)) != sizeof(h) || h.magic[0] != 'C' || h.magic[1] != 'I' ||
+     h.n > NICONS || read(fd, e, h.n * sizeof(e[0])) != (int)(h.n * sizeof(e[0]))) {
+    goto out;
+  }
+  /* packed: read near the top and decoded in place, as exec does */
+  if(h.clen && h.dlen + (h.clen >> 8) + 32 > h.clen) {
+    start = (h.dlen + (h.clen >> 8) + 32 - h.clen + 15) & ~15;
+  }
+  size = (h.clen ? start + h.clen : h.dlen) + 32;
+  if(_fmemalloc((size + 15) >> 4, &seg) != 0) {
+    goto out;
+  }
+  d = (unsigned char __far *)((unsigned long)seg << 16);
+  for(left = h.clen ? h.clen : h.dlen, at = start; left > 0; left -= k, at += k) {
+    k = left < sizeof(buf) ? left : sizeof(buf);
+    if(read(fd, buf, k) != (int)k) {
+      _fmemfree(seg);
+      goto out;
+    }
+    for(i = 0; i < k; ++i) {
+      d[at + i] = buf[i];
+    }
+  }
+  if(h.clen && lzsa1_decompress(seg + (start >> 4), seg, h.clen, h.dlen) != h.dlen) {
+    _fmemfree(seg);
+    goto out;
+  }
+  for(i = 0; i < h.n; ++i) {
+    memcpy(iconnames[i], e[i].name, sizeof(iconnames[i]));
+    icons[i].w = e[i].w;
+    icons[i].h = e[i].h;
+    icons[i].px = d + e[i].off;
+  }
+  nicons = h.n;
+out:
+  close(fd);
+}
+
 /* Give a program's desktop icon the Alci drawing of the same name. */
 static void
 set_icon(struct ctk_icon *icon, const char *name)
@@ -59,9 +157,9 @@ set_icon(struct ctk_icon *icon, const char *name)
      under them (CTK counts both ends) */
   icon->w = GFX_ICON_CW - 1;
   icon->h = GFX_ICON_RH;
-  for(i = 0; i < GFX_ICON_COUNT; ++i) {
-    if(strcmp(gfx_icon_names[i], name) == 0) {
-      icon->bitmap = (unsigned char *)&gfx_icons[i];
+  for(i = 0; i < nicons; ++i) {
+    if(strncmp(iconnames[i], name, sizeof(iconnames[i])) == 0) {
+      icon->bitmap = (unsigned char *)&icons[i];
       return;
     }
   }
@@ -580,7 +678,7 @@ main(int argc, char **argv)
     if(wp != NULL) {
       unsigned char n = ctk_cga_wallpaper_find(wp);
       if(n == 255) {
-        fprintf(stderr, "ctk: unknown wallpaper\n");
+        say(2, "ctk: unknown wallpaper\n");
         return 1;
       }
       ctk_cga_wallpaper = n;
@@ -599,6 +697,7 @@ main(int argc, char **argv)
   net_init();
   ctk_init();
   program_handler_init();
+  load_icons();
   set_icon(&files_icon, "directory");
   set_icon(&edit_icon, "editor");
   set_icon(&term_icon, "shell");
@@ -654,10 +753,10 @@ main(int argc, char **argv)
     t[7] = clock_time();
     ctk_cga_exit();
     tcsetattr(0, TCSANOW, &saved);
-    printf("ctk ms: settle %lu calc %lu keys %lu again %lu\n", t[1] - t[0], t[2] - t[1],
+    say(1, "ctk ms: settle %lu calc %lu keys %lu again %lu\n", t[1] - t[0], t[2] - t[1],
            keys_end - t[2], again);
-    printf("ctk ms: dialog %lu background %lu\n", t[4] - t[3], t[5] - t[4]);
-    printf("ctk ms: rows %lu status %lu\n", t[6] - t[5], t[7] - t[6]);
+    say(1, "ctk ms: dialog %lu background %lu\n", t[4] - t[3], t[5] - t[4]);
+    say(1, "ctk ms: rows %lu status %lu\n", t[6] - t[5], t[7] - t[6]);
     return 0;
   }
   if(argc > 1 && strcmp(argv[1], "-G") == 0) {
@@ -739,10 +838,10 @@ main(int argc, char **argv)
     }
     ctk_cga_exit();
     tcsetattr(0, TCSANOW, &saved);
-    printf("guibench ctk %ux%u: screen %lu open %lu close %lu move %lu\n",
+    say(1, "guibench ctk %ux%u: screen %lu open %lu close %lu move %lu\n",
            ctk_draw_width(), ctk_draw_height(), ts / GN, to / GN, tc / GN,
            tm / GN);
-    printf("guibench ctk: line %lu full %lu (%u rows) char %lu menu %lu\n",
+    say(1, "guibench ctk: line %lu full %lu (%u rows) char %lu menu %lu\n",
            tl / GN, tf / GN, h, tk / GN, tn / GN);
     return 0;
   }
@@ -812,10 +911,10 @@ main(int argc, char **argv)
     ctk_cga_exit();
     tcsetattr(0, TCSANOW, &saved);
     if(part != 't')
-    printf("ctk ms: edit open %lu key %lu down %lu page %lu scroll %lu\n", t[1] - t[0],
+    say(1, "ctk ms: edit open %lu key %lu down %lu page %lu scroll %lu\n", t[1] - t[0],
            (t[2] - t[1]) / 10, (t[3] - t[2]) / 10, (t[4] - t[3]) / 3, t[10] / 10);
     if(part != 'e')
-    printf("ctk ms: shell prompt %lu cat %lu cat again %lu\n", t[5] - t[11],
+    say(1, "ctk ms: shell prompt %lu cat %lu cat again %lu\n", t[5] - t[11],
            t[7] - t[6], t[9] - t[8]);
     return 0;
   }

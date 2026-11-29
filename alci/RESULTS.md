@@ -1839,6 +1839,26 @@ open while a shell window is open and the editor and calculator were
 used: "Out of memory"; the icons from files (next task) will give the VGA
 desktop's heap more room.
 
+## Desktop icons read from files (2026-11-29)
+
+The icons' drawings left the desktops' data segments: each screen type has
+its file, `/lib/ctk/icons-<screen>.bin` (LZSA1, 0.75 KB for CGA in four
+colours, 2.7 KB for EGA, 8.2 KB for VGA with About and the browser's
+icon), read at start into far memory, where the drawing code reads them a
+cell or a row at a time. Data + bss: `ctk-vga` 39.5 -> 19.3 KB, `ctk-ega`
+26.6 -> 17.8 KB; every desktop's heap is now 32 KB. With `printf` gone from
+the desktop (the benchmarks use a small function of their own) `ctk-cga4`
+is 2 KB smaller on disk, and the 720K disk 1 holds `desk`, `ctk` and
+`ctk-cga4` again (8 KB free).
+
+86Box: the VGA desktop shows About's drawing (missing until now for lack
+of room) and the browser opens and loads the test page with a shell window
+open after the editor and the calculator were used; EGA the same. From the
+720K release disk on the IBM XT both CGA desktops show their icons and run
+every program; desktop start and quit from the floppy `ctk` 5.04 s,
+`ctk-cga4` 5.88 s (the icon file is one more file to read; 4.6 and 4.8 s
+without it).
+
 ## Emulator updates
 
 Merges of upstream MartyPC (`dbalsom/martypc` into `elks-bench`) and 86Box

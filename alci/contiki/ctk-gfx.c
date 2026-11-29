@@ -4576,10 +4576,20 @@ static const char * const short_titles[][2] = {
   {"Web server", "WebSv"}, {"Web browser", "WWW"}
 };
 #endif
+/* n bytes of an icon's picture, in far memory, to a buffer */
+static void
+icon_bytes(unsigned char *dst, const unsigned char __far *src, unsigned short n)
+{
+  while(n-- > 0) {
+    *dst++ = *src++;
+  }
+}
+
 static void
 icon(struct ctk_widget *w, unsigned char xpos, unsigned char ypos,
      unsigned char clipy1, unsigned char clipy2, unsigned char sel)
 {
+  static unsigned char rowbuf[128];     /* a cell or a row of the picture */
   const struct gfx_icon *ic = (const struct gfx_icon *)w->widget.icon.bitmap;
   const char *title;
   unsigned char i, j, r, c, len;
@@ -4599,12 +4609,13 @@ icon(struct ctk_widget *w, unsigned char xpos, unsigned char ypos,
 #if defined(MONO)
         /* two colours: the icon is stored as cells, ready to copy */
         (void)d0; (void)Y0;
-        blit_bytes(xpos + i, cy, ic->px + ((unsigned short)j * GFX_ICON_CW + i) * CH);
+        icon_bytes(rowbuf, ic->px + ((unsigned short)j * GFX_ICON_CW + i) * CH, CH);
+        blit_bytes(xpos + i, cy, rowbuf);
         continue;
 #elif (defined(GFX_CGA4) || defined(GFX_TANDY)) && defined(GFX_ICON_PACKED4)
         /* cells packed as in video memory, over the desktop colour */
         (void)d0; (void)Y0;
-        memcpy(cb4, ic->px + ((unsigned short)j * GFX_ICON_CW + i) * sizeof(cb4), sizeof(cb4));
+        icon_bytes((unsigned char *)cb4, ic->px + ((unsigned short)j * GFX_ICON_CW + i) * sizeof(cb4), sizeof(cb4));
         write4(xpos + i, cy);
         continue;
 #elif defined(GFX_ICON_PLANES16)
@@ -4613,11 +4624,12 @@ icon(struct ctk_widget *w, unsigned char xpos, unsigned char ypos,
           /* each row: the desktop's plane bytes (never the line, out of
              the way of the icons) where the mask has no bits, the icon's
              where it has */
-          const unsigned char *s = ic->px + ((unsigned short)j * GFX_ICON_CW + i) * (5 * CH);
+          const unsigned char *s = rowbuf;
           const unsigned char *q = deskrow[Y0];
           unsigned char *o = cb4;
           unsigned short n = CH;
           (void)d0;
+          icon_bytes(rowbuf, ic->px + ((unsigned short)j * GFX_ICON_CW + i) * (5 * CH), 5 * CH);
           __asm__ volatile ("cld\n"
                             "1:\tlodsb\n\tnot %%al\n\tmov %%al,%%ah\n\t"
                             "mov (%%bx),%%al\n\tand %%ah,%%al\n\tor (%%si),%%al\n\tmov %%al,(%%di)\n\t"
@@ -4635,8 +4647,9 @@ icon(struct ctk_widget *w, unsigned char xpos, unsigned char ypos,
         for(r = 0; r < CH; ++r) {
           unsigned short Y = Y0 + r;
           const unsigned char *row = NULL;
-          if(Y >= oy && Y < oy + ic->h) {
-            row = ic->px + (Y - oy) * ic->w;
+          if(Y >= oy && Y < oy + ic->h && ic->w <= sizeof(rowbuf)) {
+            icon_bytes(rowbuf, ic->px + (Y - oy) * ic->w, ic->w);
+            row = rowbuf;
           }
 #if defined(MONO)
           {

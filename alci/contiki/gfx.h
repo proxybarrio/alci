@@ -139,7 +139,8 @@
 
 struct gfx_icon {
   unsigned short w, h;          /* pixels */
-  const unsigned char *px;      /* rows, one palette index per pixel, 255 = desktop shows through */
+  const unsigned char __far *px;  /* rows, one palette index per pixel, 255 = desktop shows through;
+                                   read from /lib/ctk/icons-<screen>.bin (main.c) */
 };
 
 #endif

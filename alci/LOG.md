@@ -472,3 +472,6 @@
   packed with LZSA1, together in `/lib/ctk/any.lib`. Release images
   checked locally: the same desktops fit as before; desktop start from the
   720K floppy 4.6 s (6.6 s in the released 0.2-preview).
+- Desktop icons read at start from `/lib/ctk/icons-<screen>.bin` into far
+  memory: VGA data 39.5 -> 19.3 KB, About's drawing back on VGA, the
+  browser opens there with other programs open; heap 32 KB everywhere.

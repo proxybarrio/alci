@@ -1,4 +1,10 @@
 """Write the icon header for one desktop build: python3 mkgfx.py TARGET OUT.h name...
+With --bin FILE first, the pictures go to FILE (read by the desktop from
+/lib/ctk at start, main.c) and the header holds only how they are stored:
+"CI", count, size of the pictures, size packed (0: not packed); per icon
+its name (12 bytes, NUL padded), width, height, offset of its picture;
+the pictures, packed as one raw LZSA1 block decodable in place if that
+takes less room.
 
 TARGET is cga, cga4, ega, vga or mcga. Each icon is stored as plain rows, one
 byte per pixel, holding the colour index of the target's palette; 255 marks the
@@ -33,8 +39,43 @@ def outer_paper(idx, paper):
     return np.isin(lab, list(border))
 
 
+def write_bin(path, entries):
+    """the icon file: see the description at the top"""
+    import struct, subprocess, tempfile, importlib.util
+    top = os.environ.get('ALCI_TOP') or os.path.join(HERE, '..', '..', '..', '..')
+    data, table = b'', b''
+    for n, w, h, px in entries:
+        nm = n.encode()
+        assert len(nm) <= 12, n
+        table += struct.pack('<12sHHH', nm, w, h, len(data))
+        data += px
+    packed = b''
+    with tempfile.TemporaryDirectory() as t:
+        a, b = os.path.join(t, 'i.raw'), os.path.join(t, 'i.lz')
+        open(a, 'wb').write(data)
+        lzsa = os.environ.get('LZSA', os.path.join(top, 'elks', 'tools', 'bin', 'lzsa'))
+        if subprocess.run([lzsa, '-f1', '-r', a, b], capture_output=True).returncode == 0:
+            sys.dont_write_bytecode = True
+            spec = importlib.util.spec_from_file_location(
+                'elks_pack', os.path.join(top, 'elks', 'tools', 'elks-compress', 'elks-pack.py'))
+            ep = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(ep)
+            c = open(b, 'rb').read()
+            if len(c) + 2 < len(data) and ep.lzsa1_inplace_ok(c, len(data)):
+                packed = c
+    with open(path, 'wb') as f:
+        f.write(struct.pack('<2sHHH', b'CI', len(entries), len(data), len(packed)))
+        f.write(table)
+        f.write(packed or data)
+
+
 def main():
+    binout = None
+    if sys.argv[1] == '--bin':
+        binout = sys.argv[2]
+        del sys.argv[1:3]
     target, out, names = sys.argv[1], sys.argv[2], sys.argv[3:]
+    entries = []
     d = os.path.join(PNG, SETS[target])
     icons, pal = [], None
     if target == 'mcga' and SETS['mcga'] != 'modern-64':
@@ -132,7 +173,6 @@ def main():
                             row = a[cy * ch + r, cx * 8:cx * 8 + 8]
                             cells.append(int(''.join(str(int(v)) for v in row), 2))
                 flat = np.array(cells)
-                f.write('static const unsigned char gfx_icon_%s_px[%d] = {\n' % (n, len(flat)))
             elif target == 'tandy' and packed4:
                 # Tandy 320x200 in 16 colours: cells of 8x8, four bytes a
                 # pixel row, two 4-bit pixels a byte, the left one high, as
@@ -147,7 +187,6 @@ def main():
                             for k in range(0, 8, 2):
                                 cells.append((int(row[k]) << 4) | int(row[k + 1]))
                 flat = np.array(cells)
-                f.write('static const unsigned char gfx_icon_%s_px[%d] = {\n' % (n, len(flat)))
             elif target == 'tandy4' and packed4:
                 # Tandy 640x200 in four colours: cells of 8x8, two bytes a
                 # pixel row, the low bit of the eight pixels then the high
@@ -164,7 +203,6 @@ def main():
                                     v = (v << 1) | (1 if int(x) & bit else 0)
                                 cells.append(v)
                 flat = np.array(cells)
-                f.write('static const unsigned char gfx_icon_%s_px[%d] = {\n' % (n, len(flat)))
             elif target == 'cga4' and packed4:
                 # four colours: cells of 8x8 as the video memory has them,
                 # two bytes a pixel row, four 2-bit pixels a byte, leftmost
@@ -181,7 +219,6 @@ def main():
                                     v = (v << 2) | int(x)
                                 cells.append(v)
                 flat = np.array(cells)
-                f.write('static const unsigned char gfx_icon_%s_px[%d] = {\n' % (n, len(flat)))
             elif planes16:
                 ch = planes16[0]
                 cells = []
@@ -194,13 +231,23 @@ def main():
                             for k in range(4):
                                 cells.append(bits(lambda v, k=k: v != 255 and (v >> k) & 1))
                 flat = np.array(cells)
-                f.write('static const unsigned char gfx_icon_%s_px[%d] = {\n' % (n, len(flat)))
             else:
-                f.write('static const unsigned char gfx_icon_%s_px[%d] = {\n' % (n, w * h))
                 flat = a.flatten()
+            if binout:
+                entries.append((n, w, h, bytes(int(v) for v in flat)))
+                continue
+            f.write('static const unsigned char gfx_icon_%s_px[%d] = {\n' % (n, len(flat)))
             for i in range(0, len(flat), 24):
                 f.write('  ' + ','.join(str(v) for v in flat[i:i + 24]) + ',\n')
             f.write('};\n')
+        if binout:
+            write_bin(binout, entries)
+            f.write('#define GFX_ICONS_FILE 1   /* the pictures in /lib/ctk */\n#endif\n')
+            if pal:
+                f.write('#define GFX_ICON_PAL_BASE %d\n#define GFX_ICON_PAL_N %d\n' % (MCGA_BASE, len(pal)))
+                f.write('static const unsigned char gfx_icon_pal[%d][3] = {%s};\n'
+                        % (len(pal), ','.join('{%d,%d,%d}' % c for c in pal)))
+            return
         f.write('#define GFX_ICON_COUNT %d\n' % len(names))
         f.write('static const struct gfx_icon gfx_icons[GFX_ICON_COUNT] = {\n')
         for n, a in zip(names, icons):
