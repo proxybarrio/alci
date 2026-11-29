@@ -36,11 +36,12 @@ MODCFLAGS = $(CFLAGS) -DWITH_LOADER_ARCH -fno-jump-tables
 # data segment has left (the data segment as large as before the loader)
 HEAP = 0x8000
 PRGS = $(MODS:%=lib/%.prg)
-# on the disks: the programs in one file
+# on the disks: the programs and the icons of every screen in one file
+# (the release images get one with the icons of their desktops only)
 LIBS = lib/any.lib
 IMPS = $(MODS:%=obj-mod/%.imp)
 SRCS_col = $(COMMON) ctk-gfx.c
-# the desktop icons, read at start from /lib/ctk/icons-<screen>.bin
+# the desktop icons, read at start from icons-<screen>.bin in any.lib
 ICONS = directory editor shell calculator about www
 TARGETS = cga cga4 ega vga mcga
 PROGS = desk ctk ctk-cga4 ctk-ega ctk-vga ctk-mcga ctk-tandy ctk-tandy4 ctk-herc ctk-att ctk-ega2 ctk-vga2 ctk-t1200
@@ -48,8 +49,8 @@ PROGS = desk ctk ctk-cga4 ctk-ega ctk-vga ctk-mcga ctk-tandy ctk-tandy4 ctk-herc
 ICONFILES = $(patsubst %,lib/icons-%.bin,cga cga4 ega vga mcga tandy tandy4 herc att ega2 vga2 t1200)
 all: $(PROGS) $(PRGS) $(LIBS) $(ICONFILES)
 
-lib/any.lib: $(MODS:%=lib/%.prg) tools/mklib.py
-	python3 tools/mklib.py $@ $(MODS:%=lib/%.prg)
+lib/any.lib: $(MODS:%=lib/%.prg) $(ICONFILES) tools/mklib.py
+	python3 tools/mklib.py $@ $(MODS:%=lib/%.prg) $(ICONFILES)
 
 HDRS = elks/ctk-conf.h elks/ctk-arch.h elks/www-conf.h gfx.h desk.h mouse.h filedlg.h watch.h
 obj-mod/%.o: %.c $(HDRS)

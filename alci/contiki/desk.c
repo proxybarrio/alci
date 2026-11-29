@@ -142,14 +142,15 @@ detect(void)
 static void
 run(const char *t, char **argv)        /* returns only if it cannot run */
 {
-  static char path[32];
-  strcpy(path, "/bin/ctk");
+  static char name[16];
+  strcpy(name, "ctk");
   if(strcmp(t, "cga") != 0) {
-    strcat(path, "-");
-    strcat(path, t);
+    strcat(name, "-");
+    strcat(name, t);
   }
-  argv[0] = path;
-  execv(path, argv);
+  /* on the PATH: /bin, or /mnt/bin with the second floppy set up */
+  argv[0] = name;
+  execvp(name, argv);
 }
 
 int
@@ -176,7 +177,7 @@ main(int argc, char **argv)
     run("cga", argv);
   }
   {
-    static const char m[] = "desk: no desktop program for this screen in /bin\n";
+    static const char m[] = "desk: no desktop program for this screen on the PATH\n";
     write(2, m, sizeof m - 1);
   }
   return 1;

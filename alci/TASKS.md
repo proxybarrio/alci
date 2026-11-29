@@ -802,7 +802,7 @@ Rules for the floppy set (decided 2026-11-19):
 - [x] F0a `DONE 2026-11-22` Disk 2 of the 720K set, first version, for
   the 0.1 preview: every file of the 1.44M image that is not on disk 1
   (72 programs, about 620 KB, already compressed; 19 KB free), built by
-  `alci/scripts/mkdisk2.sh`, with `alci/disk2/` (README, `setup` for a
+  `alci/scripts/mkdisk2.sh` (now `mkextra.sh`, disks 2 and 3), with `alci/disk2/` (README, `setup` for a
   second drive: PATH and links for `/lib`; `install-hd` to copy it onto a
   hard-disk system). Disk 1 unchanged. Not bootable: usable with two
   drives or for a hard disk; with one drive only after F5 (safe swap).

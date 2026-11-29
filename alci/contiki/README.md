@@ -56,8 +56,12 @@ size when they start, their arrays sized for the largest (90 by 30). The
 programs are packed (LZSA1, decoded by the kernel's own decoder,
 `elks/fs/lzsa1dec.S`: the code straight into its segment, the data and
 the fixes in place in a buffer) and kept together in `/lib/ctk/any.lib`
-(`tools/mklib.py`), one inode and one directory lookup for all; a
-program also loads from its own file (`/lib/ctk/calc.prg`). A program
+(`tools/mklib.py`), one inode and one directory lookup for all, with
+the icons of the screens; a program also loads from its own file
+(`/lib/ctk/calc.prg`). The directory comes from the desktop's own name:
+`/mnt/bin/ctk-vga` (720K disk 2 in the second drive) reads
+`/mnt/lib/ctk/any.lib`, a name found on the `PATH` likewise; `desk`
+looks for the desktops on the `PATH`. A program
 can keep its own copy of C library code the desktop would otherwise hold
 for it alone (`PRIVATE_www`: the name lookup). A program the desktop must know about
 adds a hook (`desk.h`): the editor asks the quit question about a text
@@ -72,9 +76,10 @@ Kept programs also make room, least recently opened first, when a
 program being loaded needs the desktop's heap or call slots.
 Each desktop's heap, where the open programs keep their data, is what
 its data segment leaves, at most 32 KB (`tools/setheap.py`). The icons'
-drawings are read at start from the file of the screen type,
-`/lib/ctk/icons-vga.bin` and so on (`icons/tools/mkgfx.py --bin`, packed
-with LZSA1), into far memory, where the drawing code reads them: the
+drawings are read at start from the entry of the screen type in
+`any.lib`, `icons-vga.bin` and so on (`icons/tools/mkgfx.py --bin`,
+packed with LZSA1; the release images hold only the entries of the
+desktops on them), into far memory, where the drawing code reads them: the
 data segment no longer holds them (20 KB on VGA, which now has About's
 drawing too); without the file the icons show their titles only. The
 benchmarks report with a small function of their own instead of

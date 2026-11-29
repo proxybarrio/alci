@@ -1,9 +1,10 @@
 #!/bin/bash
 # mkrelease.sh <output dir> <version>    e.g. mkrelease.sh /tmp/rel 0.1-preview
 # Builds the Alci release images from the current tree:
-#   floppies (360K, 720K disk 1 and 2, 1.2M, 1.44M) with alci/elks.config;
+#   floppies (360K, 720K disks 1 to 3, 1.2M, 1.44M) with alci/elks.config;
 #   the Contiki desktop (desk and one program per screen type, packed
-#   with LZSA1) on every image but the 360K, as many as fit;
+#   with LZSA1) on every image but the 360K: the CGA one on 720K disk 1,
+#   the others on disk 2, as many as fit on the larger floppies;
 #   720K for 256 KB machines (alci/elks.config without sockets, network
 #   drivers and FAT, with CONFIG_EXEC_LOWMEM; kilo started with exec);
 #   32 MB hard disk (MBR) with alci/elks.config plus CONFIG_EXEC_OS2 and
@@ -42,8 +43,6 @@ cp image/fd360-minix.img  $OUT/$N-fd360.img
 cp image/fd720-minix.img  $OUT/$N-fd720-disk1.img
 cp image/fd1200-minix.img $OUT/$N-fd1200.img
 cp image/fd1440-minix.img $OUT/$N-fd1440.img
-alci/scripts/mkdisk2.sh $OUT/$N-fd720-disk1.img $OUT/$N-fd1440.img $OUT/$N-fd720-disk2.img >> $LOG
-
 echo "Contiki desktop"
 make -C alci/contiki fetch >> $LOG 2>&1
 make -C alci/contiki >> $LOG 2>&1
@@ -63,36 +62,72 @@ kbytes() {    # kbytes <file>...: 1 KB blocks they take
   for f in "$@"; do n=$(( n + ($(stat -c %s $f) + 1023) / 1024 )); done
   echo $n
 }
-desktop() {   # desktop <image> <program>...: copy while they fit, keep 8 KB free
-  local img=$1; shift
-  local f g free need
-  # each desktop with the programs it loads when opened (alci/contiki/
-  # loader-elks.c), all in /lib/ctk/any.lib, copied with the first
+screen() {    # screen <desktop>: its screen, as in icons-<screen>.bin
+  if [ "$1" = ctk ]; then echo cga; else echo ${1#ctk-}; fi
+}
+ALL="desk ctk ctk-ega ctk-cga4 ctk-vga ctk-mcga ctk-herc ctk-t1200 ctk-tandy ctk-tandy4 ctk-att ctk-ega2 ctk-vga2"
+SCREENS=$(for f in $ALL; do [ $f = desk ] || screen $f; done)
+mklib() {     # mklib <out> <screen>...: the desktop's programs and these icons
+  local o=$1 t i=""; shift
+  for t in "$@"; do i="$i alci/contiki/lib/icons-$t.bin"; done
+  python3 alci/contiki/tools/mklib.py $o $(ls alci/contiki/lib/*.prg) $i > /dev/null
+}
+mklib $CTK/full.lib $SCREENS
+desktop() {   # desktop <image> <must|fit> <own|all> <KB kept free> <program>...
+  # copies the programs while they fit, keeping that room free; with them
+  # /lib/ctk/any.lib holding the icons of their screens (own) or of every
+  # screen (all: disk 2, whose any.lib replaces disk 1's on a hard disk);
+  # must: a program that does not fit stops the release
+  local img=$1 must=$2 icons=$3 keep=$4 f free need put="" scr=""
+  shift 4
+  free=$($MFS $img stat | sed -n 's/.*blocks inuse [0-9]*, free \([0-9]*\).*/\1/p')
+  # a second call: the desktops already there keep their icons, and the
+  # any.lib there is replaced
+  for f in $ALL; do
+    [ $f = desk ] || ! has $img /bin/$f || scr="$scr $(screen $f)"
+  done
+  if has $img /lib/ctk/any.lib; then
+    free=$(( free + ($($MFS $img ls -l /lib/ctk/any.lib | awk '{print $6}') + 1023) / 1024 ))
+  fi
+  local had="$scr"
+  # any.lib: the programs, then the icons of each desktop that fits (all
+  # of them on disk 2)
+  if [ $icons = own ]; then mklib $CTK/any.lib $had; else mklib $CTK/any.lib $SCREENS; fi
+  free=$(( free - $(kbytes $CTK/any.lib) - 1 - keep ))
   for f in "$@"; do
-    free=$($MFS $img stat | sed -n 's/.*blocks inuse [0-9]*, free \([0-9]*\).*/\1/p')
-    need=$(( $(kbytes $CTK/$f) + 8 ))
-    [ "$f" = desk ] || has $img /lib/ctk/any.lib || need=$(( need + $(kbytes alci/contiki/lib/any.lib) + 1 ))
-    # its icons: /lib/ctk/icons-<screen>.bin, ctk being the CGA one
-    t=${f#ctk-}; [ "$f" = ctk ] && t=cga
-    [ "$f" = desk ] || need=$(( need + $(kbytes alci/contiki/lib/icons-$t.bin) ))
-    if [ "$free" -lt "$need" ]; then
+    need=$(kbytes $CTK/$f)
+    [ $f = desk ] || [ $icons != own ] || need=$(( need + $(kbytes alci/contiki/lib/icons-$(screen $f).bin) ))
+    if [ $need -gt $free ]; then
       echo "  $(basename $img): no room for $f"
+      [ $must = fit ] || { echo "  $f must fit on $(basename $img)"; exit 1; }
       continue
     fi
-    if [ "$f" != desk ] && ! has $img /lib/ctk/any.lib; then
-      has $img /lib || $MFS $img mkdir /lib > /dev/null
-      $MFS $img mkdir /lib/ctk > /dev/null
-      $MFS $img cp alci/contiki/lib/any.lib /lib/ctk/any.lib > /dev/null
-    fi
-    [ "$f" = desk ] || $MFS $img cp alci/contiki/lib/icons-$t.bin /lib/ctk/icons-$t.bin > /dev/null
+    free=$(( free - need )); put="$put $f"
+    [ $f = desk ] || scr="$scr $(screen $f)"
+  done
+  [ $icons = own ] || scr=$SCREENS
+  if [ -n "$scr" ]; then
+    mklib $CTK/any.lib $scr
+    has $img /lib || $MFS $img mkdir /lib > /dev/null
+    has $img /lib/ctk || $MFS $img mkdir /lib/ctk > /dev/null
+    $MFS $img cp $CTK/any.lib /lib/ctk/any.lib > /dev/null
+  fi
+  for f in $put; do
     $MFS $img cp $CTK/$f /bin/$f > /dev/null; echo "  $(basename $img): $f"
   done
 }
-ALL="desk ctk ctk-ega ctk-cga4 ctk-vga ctk-mcga ctk-herc ctk-t1200 ctk-tandy ctk-tandy4 ctk-att ctk-ega2 ctk-vga2"
-desktop $OUT/$N-fd720-disk1.img desk ctk ctk-cga4
-desktop $OUT/$N-fd720-disk2.img ctk-t1200 ctk-herc ctk-ega ctk-vga ctk-mcga ctk-tandy ctk-tandy4 ctk-att ctk-ega2 ctk-vga2
-desktop $OUT/$N-fd1200.img $ALL
-desktop $OUT/$N-fd1440.img $ALL
+DISK2="ctk-t1200 ctk-cga4 ctk-ega ctk-vga ctk-herc ctk-mcga ctk-tandy ctk-tandy4 ctk-att ctk-ega2 ctk-vga2"
+alci/scripts/mkextra.sh $OUT/$N-fd720-disk1.img $OUT/$N-fd1440.img \
+  $OUT/$N-fd720-disk2.img $OUT/$N-fd720-disk3.img \
+  $(( $(cd $CTK && kbytes $DISK2) + $(kbytes $CTK/full.lib) + 2 ))
+desktop $OUT/$N-fd720-disk1.img must own 32 desk ctk
+desktop $OUT/$N-fd720-disk2.img must all 8 $DISK2
+# the larger floppies hold everything else: CGA and VGA only (a 720K
+# disk 2 in the same drive has the others, as the hard disk image)
+desktop $OUT/$N-fd1200.img must own 20 desk ctk
+desktop $OUT/$N-fd1200.img fit own 20 ctk-vga
+desktop $OUT/$N-fd1440.img must own 20 desk ctk
+desktop $OUT/$N-fd1440.img fit own 20 ctk-vga
 
 if [ -z "$NOBOBCAT" ]; then
 echo "Bobcat"
@@ -111,7 +146,7 @@ kernel /tmp/alci-hd.config
 make -C image hd32-minix >> $LOG 2>&1
 H=image/hd32-minix.img
 [ -n "$NOBOBCAT" ] || $MFS $H cp extapps/bobcat/src/bobcat /bin/bobcat > /dev/null
-desktop $H $ALL
+desktop $H must own 32 $ALL
 [ -n "$NOBOBCAT" ] || $MFS $H cp extapps/bobcat/lynx.cfg /etc/lynx.cfg > /dev/null
 $MFS $H cat /bootopts > /tmp/alci-bootopts
 cat >> /tmp/alci-bootopts <<'EOF'
@@ -157,6 +192,26 @@ kilo() { exec /bin/kilo "$@"; }
 EOF
 $MFS $I rm /etc/profile > /dev/null
 $MFS $I cp /tmp/alci-profile /etc/profile > /dev/null
+
+echo "free room"
+# every image: a clean filesystem; the bootable ones keep inodes and
+# blocks for /tmp and the user's files (the editor, sort and vi write
+# there); the extra disks only need to be clean
+dd if=$OUT/$N-hd32.img of=$CTK/hd.img bs=512 skip=63 2>/dev/null
+for i in $OUT/$N-fd*.img $CTK/hd.img; do
+  st=$($MFS $i stat)
+  fi=$(echo "$st" | sed -n 's/^inodes inuse [0-9]*, free \([0-9]*\).*/\1/p')
+  fb=$(echo "$st" | sed -n 's/^blocks inuse [0-9]*, free \([0-9]*\).*/\1/p')
+  echo "  $(basename $i): $fi inodes, $fb KB free"
+  $ROOT/elks/tools/bin/mfsck $i > $CTK/fsck.txt 2>&1 || { cat $CTK/fsck.txt; exit 1; }
+  ! grep -qi 'marked\|error\|mode = 0\|counted' $CTK/fsck.txt || { cat $CTK/fsck.txt; exit 1; }
+  case $i in
+  *disk2.img|*disk3.img) ;;
+  *fd360.img) [ $fi -ge 8 ] || { echo "  too few free inodes"; exit 1; } ;;
+  *fd1200.img|*fd1440.img) [ $fi -ge 16 ] && [ $fb -ge 20 ] || { echo "  too little free room"; exit 1; } ;;
+  *) [ $fi -ge 16 ] && [ $fb -ge 32 ] || { echo "  too little free room"; exit 1; } ;;
+  esac
+done
 
 trap - ERR
 restore

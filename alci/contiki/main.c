@@ -93,6 +93,8 @@ say(int fd, const char *f, ...)
 static struct gfx_icon icons[NICONS];
 static char iconnames[NICONS][12];
 static unsigned char nicons;
+int ldr_open(const char *name);                         /* loader-elks.c */
+void ldr_set_dir(const char *argv0);
 unsigned int lzsa1_decompress(unsigned src_seg, unsigned dst_seg,  /* elks/fs */
                               unsigned src_len, unsigned dst_len);
 
@@ -105,7 +107,7 @@ load_icons(void)
   unsigned short seg;
   unsigned start = 0, size, left, at, k, i;
   unsigned char __far *d;
-  int fd = open("/lib/ctk/icons-" GFX_NAME ".bin", O_RDONLY);
+  int fd = ldr_open("icons-" GFX_NAME ".bin");
 
   if(fd < 0) {
     return;
@@ -666,6 +668,7 @@ main(int argc, char **argv)
 {
   struct termios t;
 
+  ldr_set_dir(argv[0]);
   {
     /* wallpaper: ctk -w dots|pairs|slash|none, or CTK_WALLPAPER in the
        environment; dots by default, none on Hercules */

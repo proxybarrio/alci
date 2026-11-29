@@ -16,7 +16,9 @@
 
 #define NSLOTS  48              /* as in ldr.S */
 #define NMODS   8
-#define MODDIR  "/lib/ctk/"
+/* where the desktop's programs and icons are: /lib/ctk/, or next to the
+   desktop that runs (ldr_set_dir) */
+static char ldr_dir[40] = "/lib/ctk/";
 
 
 struct ldr_builtin {
@@ -46,7 +48,7 @@ static struct mod {
   unsigned text, datalen, bss;          /* sizes */
   char *initdata;                       /* the data as loaded, fixes made */
   unsigned used;                        /* when last opened */
-  char name[24];                        /* as asked for, "80x25/edit.prg" */
+  char name[24];                        /* as asked for, "edit.prg" */
 } mods[NMODS];
 static unsigned uses;
 
@@ -252,43 +254,93 @@ out:
   return err;
 }
 
-/* A program, "80x25/edit.prg": in the file of its grid, /lib/ctk/80x25.lib
-   (/lib/ctk/any.lib for "calc.prg"), positioned at its module, else on
-   its own as /lib/ctk/80x25/edit.prg. */
-static int
-open_module(const char *name, char *path)
+/* The directory of the programs from the desktop's own name: /bin/ctk-vga
+   uses /lib/ctk/, /mnt/bin/ctk-vga (a second floppy) /mnt/lib/ctk/; a
+   name without a directory is looked up on the PATH. Kept as it is if
+   that directory has no any.lib. */
+void
+ldr_set_dir(const char *argv0)
 {
-  static struct {
-    char magic[2];
-    unsigned n;
-    struct { char name[14]; unsigned off; } e[8];
-  } lib;
-  const char *base = strchr(name, '/');
-  unsigned char i;
+  static char p[sizeof(ldr_dir) + 16];
+  const char *path = getenv("PATH"), *e;
+  char *s;
+  unsigned n;
+
+  if(strchr(argv0, '/') == NULL) {
+    while(path != NULL && *path) {
+      e = strchr(path, ':');
+      n = e != NULL ? (unsigned)(e - path) : strlen(path);
+      if(n && n + strlen(argv0) + 2 <= sizeof(p)) {
+        memcpy(p, path, n);
+        p[n] = '/';
+        strcpy(p + n + 1, argv0);
+        if(access(p, X_OK) == 0) {
+          break;
+        }
+      }
+      path = e != NULL ? e + 1 : NULL;
+    }
+    if(path == NULL || *path == 0) {
+      return;
+    }
+  } else if(strlen(argv0) < sizeof(p)) {
+    strcpy(p, argv0);
+  } else {
+    return;
+  }
+  /* "/mnt/bin/ctk-vga": drop the name, then "bin" */
+  if((s = strrchr(p, '/')) == NULL) {
+    return;
+  }
+  *s = 0;
+  if((s = strrchr(p, '/')) == NULL) {
+    return;
+  }
+  strcpy(s, "/lib/ctk/");
+  if(strlen(p) + 8 > sizeof(ldr_dir)) {
+    return;
+  }
+  strcpy(p + strlen(p), "any.lib");
+  if(access(p, R_OK) == 0) {
+    p[strlen(p) - 7] = 0;
+    strcpy(ldr_dir, p);
+  }
+}
+
+/* A file of the desktop, a program ("edit.prg") or the icons of a screen
+   ("icons-vga.bin"): in the library any.lib, the file positioned at it,
+   else on its own in the same directory. Library: "CB", the number of
+   entries, then per entry its name (16 bytes, NUL padded) and its offset
+   (32 bits), then the files (tools/mklib.py). */
+int
+ldr_open(const char *name)
+{
+  static char path[sizeof(ldr_dir) + 16];
+  struct { char m[2]; unsigned n; } h;
+  struct { char name[16]; unsigned long off; } e[8];
+  unsigned i, k, left;
   int fd;
 
-  strcpy(path, MODDIR);
-  if(base != NULL) {
-    strncat(path, name, base - name);
-    ++base;
-  } else {
-    strcat(path, "any");
-    base = name;
-  }
-  strcat(path, ".lib");
-  fd = open(path, O_RDONLY);
-  if(fd >= 0) {
-    if(read(fd, &lib, sizeof(lib)) >= 4 && lib.magic[0] == 'C' && lib.magic[1] == 'L') {
-      for(i = 0; i < lib.n && i < 8; ++i) {
-        if(strncmp(lib.e[i].name, base, sizeof(lib.e[i].name)) == 0) {
-          lseek(fd, lib.e[i].off, SEEK_SET);
-          return fd;
+  strcpy(path, ldr_dir);
+  strcat(path, "any.lib");
+  if((fd = open(path, O_RDONLY)) >= 0) {
+    if(read(fd, &h, sizeof(h)) == sizeof(h) && h.m[0] == 'C' && h.m[1] == 'B') {
+      for(left = h.n; left > 0; left -= k) {
+        k = left < 8 ? left : 8;
+        if(read(fd, e, k * sizeof(e[0])) != (int)(k * sizeof(e[0]))) {
+          break;
+        }
+        for(i = 0; i < k; ++i) {
+          if(strncmp(e[i].name, name, sizeof(e[i].name)) == 0) {
+            lseek(fd, e[i].off, SEEK_SET);
+            return fd;
+          }
         }
       }
     }
     close(fd);
   }
-  strcpy(path, MODDIR);
+  strcpy(path, ldr_dir);
   strcat(path, name);
   return open(path, O_RDONLY);
 }
@@ -296,7 +348,6 @@ open_module(const char *name, char *path)
 unsigned char
 loader_arch_load(const char *name, char *arg)
 {
-  static char path[sizeof(MODDIR) + 24];
   const struct ldr_builtin *b;
   unsigned char m, err;
   unsigned cs;
@@ -344,7 +395,7 @@ loader_arch_load(const char *name, char *arg)
       }
       return LOADER_ERR_MEM;
     }
-    fd = open_module(name, path);
+    fd = ldr_open(name);
     if(fd < 0) {
       return LOADER_ERR_OPEN;
     }

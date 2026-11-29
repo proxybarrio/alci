@@ -6,7 +6,7 @@
 
 ## New in 0.2
 
-- **Graphical desktop.** The [Contiki 1.x](https://github.com/adamdunkels/contiki-1.x) CTK desktop, ported to Alci and redrawn: windows with title bars and close boxes, menus, dialogs and icons; a file manager, a text editor, up to three shell windows, a calculator, a web browser and an About box. As in Contiki on the Commodore 64, the programs are read from disk when opened (`/lib/ctk/any.lib`, one file for every screen) and their memory is given back when closed; a closed program stays in memory, ready to open again at once, until another program needs that memory. Type `desk` at the shell prompt: it asks the video BIOS which screen there is and starts the matching program (`ctk` for CGA, `ctk-cga4`, `ctk-ega`, `ctk-vga`, `ctk-mcga`, `ctk-herc`, `ctk-tandy`, `ctk-tandy4`, `ctk-att`, `ctk-t1200`, `ctk-ega2` and `ctk-vga2` for monochrome monitors). `DESK=cga4 desk` chooses one by hand. Alt+F4 on the empty desktop, then Quit, goes back to the shell.
+- **Graphical desktop.** The [Contiki 1.x](https://github.com/adamdunkels/contiki-1.x) CTK desktop, ported to Alci and redrawn: windows with title bars and close boxes, menus, dialogs and icons; a file manager, a text editor, up to three shell windows, a calculator, a web browser and an About box. As in Contiki on the Commodore 64, the programs are read from disk when opened (`/lib/ctk/any.lib`, one file for every screen, with the icons) and their memory is given back when closed; a closed program stays in memory, ready to open again at once, until another program needs that memory. Type `desk` at the shell prompt: it asks the video BIOS which screen there is and starts the matching program (`ctk` for CGA, `ctk-cga4`, `ctk-ega`, `ctk-vga`, `ctk-mcga`, `ctk-herc`, `ctk-tandy`, `ctk-tandy4`, `ctk-att`, `ctk-t1200`, `ctk-ega2` and `ctk-vga2` for monochrome monitors). `DESK=cga4 desk` chooses one by hand. Alt+F4 on the empty desktop, then Quit, goes back to the shell.
 - **Mouse and keyboard as on Windows and Xfce.** Microsoft serial mouse on COM1 (`MOUSE_PORT=/dev/ttyS1` for COM2), or the pointer from the keyboard. Alt+Tab (hold Alt to see the open windows), Alt+Esc, Alt+F4, Alt+Space for the window menu (move with the arrow keys), the Windows key or F1 for the main menu. A click on a title bar picks the window up, the next click puts it down.
 - **Fast on the 8088.** On the XT a quick Alt+Tab to the full-screen editor takes 0.16 s on CGA and 0.32 s on EGA (1.48 s and 3.42 s with the original CTK drawing); the desktop starts in 5.0 s from the 720K floppy. Boot from the 720K floppy to `login:` takes 37 s on the XT (59 s with ELKS), BIOS memory test included. Measurements against Nano-X and GEM in [`alci/RESULTS.md`](https://github.com/proxybarrio/alci/blob/alci/alci/RESULTS.md#gui-benchmark-task-d2-martypc-2026-11-27).
 - **Web browser.** Contiki's own browser on the desktop, through the ELKS network (`ktcp`): HTTP pages, links, forms, one screen of page at a time (Down shows the next).
@@ -17,16 +17,17 @@
 | File | For | Desktop programs on it |
 | --- | --- | --- |
 | `alci-0.2-preview-fd360.img` | 5.25" 360K drives (PC, XT) | none (no room) |
-| `alci-0.2-preview-fd720-disk1.img` | 3.5" 720K drives (XT, Toshiba T1200, laptops) | `desk`, CGA two and four colours |
-| `alci-0.2-preview-fd720-disk2.img` | Second 720K disk | none (no room); the other programs of the 1.44M image, not bootable, see below |
+| `alci-0.2-preview-fd720-disk1.img` | 3.5" 720K drives (XT, Toshiba T1200, laptops) | `desk`, CGA |
+| `alci-0.2-preview-fd720-disk2.img` | Second 720K disk, not bootable, see below | every other screen type (T1200, CGA four colours, EGA, VGA, MCGA, Hercules, Tandy, AT&T, monochrome EGA and VGA); the smaller programs of the 1.44M image that are not on disk 1 |
+| `alci-0.2-preview-fd720-disk3.img` | Third 720K disk, not bootable | the other programs of the 1.44M image |
 | `alci-0.2-preview-fd720-256k.img` | 720K for machines with 256-320 KB of memory: a kernel without networking and FAT; the editor is `kilo` (runs in place of the shell: after Ctrl-Q, log in again) | none |
-| `alci-0.2-preview-fd1200.img` | 5.25" 1.2M drives (AT) | `desk`, CGA, EGA |
-| `alci-0.2-preview-fd1440.img` | 3.5" 1.44M drives | `desk`, CGA, EGA |
+| `alci-0.2-preview-fd1200.img` | 5.25" 1.2M drives (AT) | `desk`, CGA |
+| `alci-0.2-preview-fd1440.img` | 3.5" 1.44M drives | `desk`, CGA, VGA |
 | `alci-0.2-preview-hd32.img` | Hard disk, CF card, XT-IDE, emulators | `desk` and every screen type; also the Bobcat web browser |
 
-When the program for the screen is not on the disk, `desk` starts one the card can also show (EGA on VGA, CGA on the other colour screens); on the floppies the Toshiba T1200, MCGA, Tandy and AT&T run the CGA build. The desktop programs are packed like the other programs on the disks (LZSA1, decoded as they load): the desktop starts in 5.0 s from the 720K floppy on the XT. The icons are read at start from a file for the screen (`/lib/ctk/icons-<screen>.bin`), as Contiki on the C64 read its programs' descriptions. All images boot the same system on 8088, 8086, V20, 286 and 386 machines. Log in as `root` (no password).
+When the program for the screen is not found, `desk` starts one the card can also show (EGA on VGA, CGA on the other colour screens). Every bootable floppy keeps free room for `/tmp` and your files (at least 32 KB and 16 files on 720K disk 1, 20 KB on the 1.2M and 1.44M images). The desktop programs are packed like the other programs on the disks (LZSA1, decoded as they load): the desktop starts in 5.0 s from the 720K floppy on the XT. The icons are read at start from `/lib/ctk/any.lib` too, as Contiki on the C64 read its programs' descriptions from disk. All images boot the same system on 8088, 8086, V20, 286 and 386 machines. Log in as `root` (no password).
 
-**720K disk 2.** With two drives: boot disk 1 in A, put disk 2 in B, then `mount -o ro /dev/fd1 /mnt` and `. /mnt/setup`. On a system installed on a hard disk: `sh /mnt/install-hd` copies its programs there. With a single drive, do not swap disks while the system runs: safe disk swapping comes in a later release.
+**720K disks 2 and 3.** With two drives: boot disk 1 in A, put disk 2 (or 3) in B, then `mount -o ro /dev/fd1 /mnt` and `. /mnt/setup`; after that `desk` finds the desktop for the screen on disk 2 (and the desktop its programs and icons in `/mnt/lib/ctk`). A 1.44M drive reads these disks too. On a system installed on a hard disk: `sh /mnt/install-hd` copies a disk's programs there. With a single drive, do not swap disks while the system runs: safe disk swapping comes in a later release.
 
 **Bobcat** (text web browser derived from Lynx, ported to ELKS by its maintainer), hard disk image only. It needs about 300 KB of free memory: on a 640 KB machine, uncomment `buf=16` in `/bootopts` and start the network without the telnet and FTP servers (`netstart=""` in `/etc/net.cfg`, or just `ktcp -b -p ne0`). HTTP only.
 
@@ -44,7 +45,7 @@ Measured on the same configuration (details in [`alci/RESULTS.md`](https://githu
 
 - Tested on emulators only, at 640 KB. Machines with less memory, unusual video cards or floppy controllers are exactly what we want reports about.
 - The desktop itself is about 90 KB of code and data, with 32 KB of it for the open programs' data; on a 640 KB XT with CGA about 220 KB stay free with it running. On CGA the windows behind keep a copy of up to 32 KB each in that free memory.
-- No safe floppy swapping yet (see disk 2 above).
+- No safe floppy swapping yet (see disks 2 and 3 above).
 
 ## Source and licence
 

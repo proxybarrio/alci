@@ -25,6 +25,7 @@
  */
 #include "minix_fs.h"
 #include "protos.h"
+#include "bitops.h"
 #include <stdlib.h>
 #include <sys/stat.h>
 #include <string.h>
@@ -196,6 +197,26 @@ void cmd_mknode(struct minix_fs_dat *fs,int argc,char **argv) {
   }
 }
 
+/* (ALCI) blocks a file of this size takes: data, then indirect blocks */
+static long file_blocks(long size) {
+  long data = (size + BLOCK_SIZE - 1) / BLOCK_SIZE, n = data;
+  if (data > 7) n++;					/* indirect */
+  if (data > 7 + 512) n += 1 + (data - 7 - 512 + 511) / 512;	/* double indirect */
+  return n;
+}
+
+/* (ALCI) count free inodes and blocks, as cmd_sysinfo does */
+static void fs_free(struct minix_fs_dat *fs, long *inodes, long *blocks) {
+  unsigned long fsize = VERSION_2(fs) ? fs->msb.s_zones : fs->msb.s_nzones;
+  long i;
+  *inodes = *blocks = 0;
+  for (i = MINIX_ROOT_INO; i <= INODES(fs); i++)
+    if (!inode_in_use(fs, i)) (*inodes)++;
+  *inodes -= MINIX_ROOT_INO;
+  for (i = 1; i < (long)fsize; i++)
+    if (!zone_in_use(fs, i)) (*blocks)++;
+}
+
 /**
  * Copy files to an image file
  * @param fs - file system structure
@@ -239,6 +260,20 @@ void cmd_cp(struct minix_fs_dat *fs,int argc,char **argv) {
         inode = find_inode(fs, filename);
 	  }
     }
+  }
+  /* (ALCI) check the room first: running out halfway left a directory
+   * entry pointing to a free inode, and the image damaged */
+  {
+    long fi, fb, old = 0;
+    fs_free(fs, &fi, &fb);
+    if (inode != -1)
+      old = file_blocks(VERSION_2(fs) ? (long)INODE2(fs,inode)->i_size : (long)INODE(fs,inode)->i_size);
+    else if (fi < 1)
+      fatalmsg("%s: no free inode on the image", filename);
+    /* a new name may need one more directory block */
+    if (file_blocks(sb.st_size) + (inode == -1) > fb + old)
+      fatalmsg("%s: no room on the image (%ld blocks needed, %ld free)",
+        filename, file_blocks(sb.st_size), fb + old);
   }
   if (inode != -1) {				/* destination exists*/
     if (VERSION_2(fs)) {
