@@ -40,7 +40,7 @@ void ctk_window_moveto(struct ctk_window *w, unsigned char x, unsigned char y);
 unsigned char ctk_desktop_empty(void);
 
 void ctk_cga_exit(void);
-extern struct ctk_icon about_icon, calc_icon, edit_icon, term_icon, files_icon;
+extern struct ctk_icon about_icon, calc_icon, edit_icon, term_icon, files_icon, www_icon;
 
 /* the programs built into the desktop, started without loading (none
    now: they are all loaded from /lib/ctk when opened, loader-elks.c) */
@@ -703,6 +703,9 @@ main(int argc, char **argv)
   set_icon(&term_icon, "shell");
   set_icon(&calc_icon, "calculator");
   set_icon(&about_icon, "about");
+#ifdef HAVE_WWW
+  set_icon(&www_icon, "www");
+#endif
   /* five icons, placed from the bottom of the column up in the reverse of
      this order: About comes last, so where the column holds four it starts
      a second column (CTK's arrange_icons) and is first in the menu */
@@ -712,7 +715,7 @@ main(int argc, char **argv)
   program_handler_add(&term_dsc, "Shell", 1);
   program_handler_add(&calc_dsc, "Calculator", 1);
 #ifdef HAVE_WWW
-  program_handler_add(&www_dsc, "Web browser", 0);
+  program_handler_add(&www_dsc, "Web browser", 1);
 #endif
 
   if(argc > 1 && strcmp(argv[1], "-b") == 0) {

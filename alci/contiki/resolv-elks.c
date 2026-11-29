@@ -37,9 +37,19 @@ uiplib_ipaddrconv(char *str, unsigned char *addr)
 }
 
 u16_t *
-resolv_lookup(char *name)
+resolv_lookup(char *host)
 {
+  static char name[40];
   ipaddr_t a;
+  char *p;
+
+  /* the host part of a URL may end with ":port" */
+  strncpy(name, host, sizeof(name) - 1);
+  name[sizeof(name) - 1] = 0;
+  p = strchr(name, ':');
+  if(p != NULL) {
+    *p = 0;
+  }
 
   if(strcmp(name, lastname) == 0) {
     return lastaddr;

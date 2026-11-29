@@ -475,3 +475,5 @@
 - Desktop icons read at start from `/lib/ctk/icons-<screen>.bin` into far
   memory: VGA data 39.5 -> 19.3 KB, About's drawing back on VGA, the
   browser opens there with other programs open; heap 32 KB everywhere.
+- Web browser: an icon on the desktop, URLs with a port (kept for the
+  page's links), "No network: is ktcp running?" without ktcp.

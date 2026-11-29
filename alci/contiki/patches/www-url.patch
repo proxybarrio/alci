@@ -1,0 +1,59 @@
+--- a/contiki/apps/www.c
++++ b/contiki/apps/www.c
+@@ -275,6 +275,7 @@
+   char *file;
+   register char *urlptr;
+   static u16_t addr[2];
++  u16_t port;
+ 
+   /* Trim off any spaces in the end of the url. */
+   urlptr = url + strlen(url) - 1;
+@@ -311,9 +312,17 @@
+     ++urlptr;
+   }
+ 
+-  /* XXX: Here we should find the port part of the URL, but this isn't
+-     currently done because of laziness from the programmer's side
+-     :-) */
++  /* The port part of the URL, if any. */
++  port = 80;
++  if(*urlptr == ':') {
++    port = 0;
++    while(*++urlptr >= '0' && *urlptr <= '9') {
++      port = port * 10 + (*urlptr - '0');
++    }
++    if(port == 0) {
++      port = 80;
++    }
++  }
+   
+   /* Find file part of the URL. */
+   while(*urlptr != '/' && *urlptr != 0) {
+@@ -337,8 +346,8 @@
+ 
+   /* The hostname we present in the hostname table, so we send out the
+      initial GET request. */
+-  if(webclient_get(host, 80, file) == 0) {
+-    show_statustext("Out of memory error.");
++  if(webclient_get(host, port, file) == 0) {
++    show_statustext("No network: is ktcp running?");
+   } else {
+     show_statustext("Connecting...");
+   }
+@@ -579,6 +588,16 @@
+     urlptr = url + 7;
+     strcpy(urlptr, host);
+     urlptr += strlen(host);
++    if(port != 80) {                    /* keep the port in the URL */
++      char d[6], *q = d + sizeof(d);
++      *--q = 0;
++      do {
++        *--q = '0' + port % 10;
++      } while((port /= 10) != 0);
++      *urlptr++ = ':';
++      strcpy(urlptr, q);
++      urlptr += strlen(q);
++    }
+     strcpy(urlptr, file);
+   }
+ 

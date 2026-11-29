@@ -81,8 +81,11 @@ benchmarks report with a small function of their own instead of
 `printf`, 2 KB less in every desktop.
 
 Web browser (2026-11-29): Contiki's own browser (`www.c` and its HTML
-parser, BSD licence, Adam Dunkels) in the menu as "Web browser", on
-every screen. It speaks HTTP
+parser, BSD licence, Adam Dunkels) on the desktop and in the menu as
+"Web browser", on every screen. URLs may give a port (`http://host:8080/`,
+kept for the links of the page; Contiki's browser always used 80), and
+without a network it says so ("No network: is ktcp running?",
+`patches/www-url.patch`). It speaks HTTP
 1.0 through ELKS sockets and `ktcp` instead of uIP: `webclient-elks.c`
 (connect, request, the reply read 512 bytes at a time as the socket
 becomes readable) and `net-elks.c` (names through `in_gethostbyname`).

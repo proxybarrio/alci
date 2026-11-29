@@ -672,10 +672,9 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   Output in `RESULTS.md`; which browser Alci ships is decided after.
   Progress (2026-11-29): the Contiki browser runs on the desktop (menu
   "Web browser", every screen since the loader) through ELKS sockets; first timings on
-  the 86Box XT in `RESULTS.md`. Left: ELKSWeb on the same pages, forms
-  and tables, peak memory, MartyPC, an icon, the port in the URL (fixed
-  at 80, as in Contiki), and a clearer message than "Out of memory
-  error." when the network is not running.
+  the 86Box XT in `RESULTS.md`. Done since: the desktop icon, the port in
+  the URL, a clear message without a network (2026-11-29). Left: ELKSWeb
+  on the same pages, forms and tables, peak memory, MartyPC.
 
 - [ ] E8 `TODO` SSH client (decided 2026-11-19: wanted). ELKS has none.
   First a study, no code: existing small clients and their licences, the

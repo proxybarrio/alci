@@ -38,6 +38,7 @@
  */
 
 #include <string.h>
+#include <stdlib.h>
 #include <unistd.h>
 #include <fcntl.h>
 #include <errno.h>
@@ -130,11 +131,24 @@ webclient_get(char *host, u16_t port, char *file)
   u16_t a[2], *ip;
   char *p;
   int n, len;
+  static char name[40];
 
   drop();
+  /* "host:port": Contiki's browser passes the host part of the URL whole
+     and port 80 */
+  strncpy(name, host, sizeof(name) - 1);
+  name[sizeof(name) - 1] = 0;
+  p = strchr(name, ':');
+  if(p != NULL) {
+    *p = 0;
+    port = atoi(p + 1);
+    if(port == 0) {
+      port = 80;
+    }
+  }
   ip = a;
-  if(uiplib_ipaddrconv(host, (unsigned char *)a) == 0) {
-    ip = resolv_lookup(host);
+  if(uiplib_ipaddrconv(name, (unsigned char *)a) == 0) {
+    ip = resolv_lookup(name);
     if(ip == NULL) {
       return 0;
     }

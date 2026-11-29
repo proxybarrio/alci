@@ -134,6 +134,8 @@ fetch:
 	git -C contiki-1.x apply ../patches/program-handler-kept.patch
 	# the browser sized from the screen when it starts: one program for all
 	git -C contiki-1.x apply ../patches/www-size.patch
+	# the browser: the port in the URL; what it says without a network
+	git -C contiki-1.x apply ../patches/www-url.patch
 
 clean:
 	rm -rf $(PROGS) obj-* lib exports.list exports.c
