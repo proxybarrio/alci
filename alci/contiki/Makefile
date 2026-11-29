@@ -63,7 +63,7 @@ $(2)/$(1).imp: $(SRC_$(1):%.c=$(2)/%.o) tools/mkmod.py
 	PRIVATE="$(PRIVATE_$(1))" python3 tools/mkmod.py imports $$@ $$(filter %.o,$$^)
 $(3): $(SRC_$(1):%.c=$(2)/%.o) exports.list tools/mkmod.py tools/module.ld tools/ldrhead.S
 	mkdir -p $$(dir $$@)
-	PRIVATE="$(PRIVATE_$(1))" python3 tools/mkmod.py module $$@ exports.list $$(filter %.o,$$^)
+	ALCI_TOP=$(abspath $(TOPDIR)) PRIVATE="$(PRIVATE_$(1))" python3 tools/mkmod.py module $$@ exports.list $$(filter %.o,$$^)
 endef
 $(foreach m,$(MODS),$(eval $(call mod,$(m),obj-mod,lib/$(m).prg)))
 exports.list: $(IMPS)

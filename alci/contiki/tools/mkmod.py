@@ -113,7 +113,7 @@ def pack(payload, tmp, inplace):
     """payload as a raw LZSA1 block (decodable in place if asked), if it
     saves room"""
     import importlib.util
-    top = os.path.join(HERE, '..', '..', '..')
+    top = os.environ.get('ALCI_TOP') or os.path.join(HERE, '..', '..', '..')
     spec = importlib.util.spec_from_file_location(
         'elks_pack', os.path.join(top, 'elks', 'tools', 'elks-compress', 'elks-pack.py'))
     ep = importlib.util.module_from_spec(spec)
