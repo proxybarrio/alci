@@ -10,15 +10,20 @@ CONTIKI_REV = bfc34cec508399cb34b5da1944cd9d7af7548146
 CONTIKI ?= contiki-1.x/contiki
 TOPDIR ?= ../..
 CC = ia16-elf-gcc
-CFLAGS = -melks-libc -mtune=i8086 -mcmodel=small -mno-segment-relocation-stuff \
+CFLAGS = -DWITH_ASCII -melks-libc -mtune=i8086 -mcmodel=small -mno-segment-relocation-stuff \
 	-Os -fno-inline -Wall -Wno-unused-parameter \
-	-I elks -I . -I$(TOPDIR)/include -I$(TOPDIR)/libc/include -I$(TOPDIR)/elks/include \
+	-I elks -I net -I . -I$(TOPDIR)/include -I$(TOPDIR)/libc/include -I$(TOPDIR)/elks/include \
 	-I$(CONTIKI)/ek -I$(CONTIKI)/ctk -I$(CONTIKI)/lib -I$(CONTIKI)/apps
 LDFLAGS = -melks-libc -mtune=i8086 -mcmodel=small -mno-segment-relocation-stuff -maout-heap=0x3000 -maout-stack=0x1000
 VPATH = $(CONTIKI)/ctk $(CONTIKI)/ek $(CONTIKI)/lib $(CONTIKI)/apps
 COMMON = main.c ctk.c ek.c arg.c timer.c \
-	program-handler.c petsciiconv.c about.c about-dsc.c calc.c calc-dsc.c mouse.c \
-	edit.c edit-dsc.c filedlg.c term.c term-dsc.c files.c files-dsc.c
+	program-handler.c about.c about-dsc.c calc.c calc-dsc.c mouse.c \
+	edit.c edit-dsc.c filedlg.c term.c term-dsc.c files.c files-dsc.c net-elks.c
+# the web browser (Contiki's, on ELKS sockets): not in the VGA
+# build, whose 16-colour pictures leave no room in the 64 KB data segment
+WWW = www.c www-dsc.c htmlparser.c html-strings.c http-strings.c \
+	http-user-agent-string.c webclient-elks.c
+NOWWW_vga = 1
 SRCS_col = $(COMMON) ctk-gfx.c
 # icons built into the desktop
 ICONS = directory editor shell calculator about
@@ -34,9 +39,9 @@ define target
 obj-$(1)/gfx-icons.h: icons/tools/mkgfx.py
 	mkdir -p obj-$(1)
 	python3 icons/tools/mkgfx.py $(1) $$@ $(or $(ICONS_$(1)),$(ICONS))
-obj-$(1)/%.o: %.c obj-$(1)/gfx-icons.h gfx.h elks/ctk-conf.h elks/ctk-arch.h mouse.h filedlg.h watch.h
-	$(CC) $(CFLAGS) -DGFX_$(shell echo $(1) | tr a-z A-Z) -I obj-$(1) -include gfx.h -c -o $$@ $$<
-$(2): $(patsubst %.c,obj-$(1)/%.o,$(SRCS_$(3)))
+obj-$(1)/%.o: %.c obj-$(1)/gfx-icons.h gfx.h elks/ctk-conf.h elks/ctk-arch.h elks/www-conf.h mouse.h filedlg.h watch.h
+	$(CC) $(CFLAGS) -DGFX_$(shell echo $(1) | tr a-z A-Z) $(if $(NOWWW_$(1)),,-DHAVE_WWW) -I obj-$(1) -include gfx.h -c -o $$@ $$<
+$(2): $(patsubst %.c,obj-$(1)/%.o,$(SRCS_$(3)) $(if $(NOWWW_$(1)),,$(WWW)))
 	$(CC) $(LDFLAGS) -o $$@ $$^
 endef
 $(eval $(call target,cga,ctk,col))
@@ -85,6 +90,8 @@ fetch:
 	# title and close buttons where they are drawn; Alt-Tab, Alt-Esc,
 	# Alt-Space and Alt-F4 as on Windows and Xfce
 	git -C contiki-1.x apply ../patches/ctk-window-move.patch
+	# the browser drops the last word of <head> (the end of the title) too
+	git -C contiki-1.x apply ../patches/htmlparser-body.patch
 
 clean:
 	rm -rf $(PROGS) obj-*

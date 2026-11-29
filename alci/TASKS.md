@@ -656,6 +656,12 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   disk. Features compared in a table: HTML elements shown, forms, images,
   mouse and keyboard, screens supported, FrogFind and proxy use (E6).
   Output in `RESULTS.md`; which browser Alci ships is decided after.
+  Progress (2026-11-29): the Contiki browser runs on the desktop (menu
+  "Web browser", not in `ctk-vga`) through ELKS sockets; first timings on
+  the 86Box XT in `RESULTS.md`. Left: ELKSWeb on the same pages, forms
+  and tables, peak memory, MartyPC, an icon, the port in the URL (fixed
+  at 80, as in Contiki), and a clearer message than "Out of memory
+  error." when the network is not running.
 
 - [ ] E8 `TODO` SSH client (decided 2026-11-19: wanted). ELKS has none.
   First a study, no code: existing small clients and their licences, the

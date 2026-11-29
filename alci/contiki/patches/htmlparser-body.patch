@@ -1,0 +1,12 @@
+diff --git a/contiki/apps/htmlparser.c b/contiki/apps/htmlparser.c
+index 1102e6b..16b86a6 100644
+--- a/contiki/apps/htmlparser.c
++++ b/contiki/apps/htmlparser.c
+@@ -399,6 +399,7 @@ parse_tag(void)
+     switch_majorstate(s.lastmajorstate);
+     break;
+   case TAG_BODY:
++    s.wordlen = 0;
+     s.majorstate = s.lastmajorstate = MAJORSTATE_BODY;
+     break;
+   case TAG_FRAME:

@@ -38,6 +38,17 @@ plus its icon).
 `ctk-tandy` and `ctk-tandy4` were checked on 86Box (Tandy 1000 HX),
 `ctk-t1200` (47.6 KB) on 86Box's Toshiba T1200 with its LCD.
 
+Web browser (2026-11-29): Contiki's own browser (`www.c` and its HTML
+parser, BSD licence, Adam Dunkels) in the menu as "Web browser", in all
+builds except `ctk-vga` (its 64 KB data segment is full). It speaks HTTP
+1.0 through ELKS sockets and `ktcp` instead of uIP: `webclient-elks.c`
+(connect, request, the reply read 512 bytes at a time as the socket
+becomes readable) and `net-elks.c` (names through `in_gethostbyname`).
+Strings stay ASCII (`WITH_ASCII`: the PETSCII conversion is off). One
+screen of page at a time, as on the C64: Down fetches the page again and
+shows the next screen; links and Back work. The browser adds about 3 KB
+of code; `ctk-ega` is at 63.3 KB of its 64 KB of code.
+
 The T1200 shows the CGA 640x200 mode on its LCD, but its pixels are 0.68
 as wide as tall (0.42 on a CRT, `alci/docs/screens.md`) and a pixel set
 is dark on the panel, light on a CRT. `ctk-t1200` is the CGA build with

@@ -449,3 +449,6 @@
   segment first when the new program does not fit), on in the 256 KB
   image only, with `kilo` (12 KB heap) started in place of the shell.
   Edit, save and read back checked on the 256 KB XT.
+- E6b: Contiki's web browser on the desktop, over ELKS sockets and `ktcp`
+  (no uIP). On the 86Box XT with CGA a small page shows in 4.0 s from
+  Enter, a link in 2.9 s, the first screen of a 12 KB page in 3.5 s.

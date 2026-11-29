@@ -22,6 +22,10 @@
 #include "edit-dsc.h"
 #include "term-dsc.h"
 #include "files-dsc.h"
+#ifdef HAVE_WWW
+#include "www-dsc.h"
+#endif
+#include "tcpip.h"
 #include "gfx.h"
 #include "gfx-icons.h"            /* Alci icons of this screen type (icons/tools/mkgfx.py) */
 #include "ctk-mouse.h"
@@ -521,6 +525,7 @@ main(int argc, char **argv)
   tcsetattr(0, TCSANOW, &t);
 
   ek_init();
+  net_init();
   ctk_init();
   program_handler_init();
   set_icon(&files_icon, "directory");
@@ -536,6 +541,9 @@ main(int argc, char **argv)
   program_handler_add(&edit_dsc, "Editor", 1);
   program_handler_add(&term_dsc, "Shell", 1);
   program_handler_add(&calc_dsc, "Calculator", 1);
+#ifdef HAVE_WWW
+  program_handler_add(&www_dsc, "Web browser", 0);
+#endif
 
   if(argc > 1 && strcmp(argv[1], "-b") == 0) {
     /* Benchmark: timings in ms, printed after going back to text mode. */

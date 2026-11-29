@@ -1682,6 +1682,33 @@ back. Checked on 86Box: text typed, saved (20 bytes), read back with
 fit even with `exec` (53 KB of code): the session ends and login comes
 back. The full kernel is unchanged (option off: same sizes).
 
+## Contiki web browser on the desktop, task E6b first half (86Box, 2026-11-29)
+
+The Contiki 1.x browser runs on the D7 desktop with ELKS sockets in
+place of uIP (`alci/contiki/README.md`). 86Box `pcxt` (8088, CGA,
+`ctk-cga4`), WD8003E card on slirp, pages from a Python HTTP server on
+the host. Times are emulated, from Enter to the last change of the status
+line, which includes drawing the page:
+
+| Page | Bytes | Result | Time |
+| --- | ---: | --- | ---: |
+| test page, first fetch (ARP, connect) | 339 | Done | 4.0 s |
+| link to a second page | 83 | Done | 2.9 s |
+| long page, first screen | 12037 | Stopped (screen full) | 3.5 s |
+| long page, Down (fetched again) | 12037 | Stopped | 3.5 s |
+
+Found on the way: ELKS needs a local port bound before `connect` (as
+`urlget` does; without it the connect times out); Contiki converts URLs
+from PETSCII, which turned `http` into upper case on ELKS (now
+`WITH_ASCII`); the HTML parser showed the last word of the title at the
+top of every page (Contiki bug, `patches/htmlparser-body.patch`). The
+86Box NE2000 8-bit card got no ARP reply on slirp; the WD8003E works.
+
+Code sizes with the browser: `ctk-cga4` 59.4 KB, `ctk` 60.5 KB,
+`ctk-ega` 63.3 KB (2.2 KB left under 64 KB), `ctk-vga` without the
+browser. Still to do for E6b: the same pages with ELKSWeb, a form, a
+table, peak memory, and the MartyPC timings.
+
 ## Emulator updates
 
 Merges of upstream MartyPC (`dbalsom/martypc` into `elks-bench`) and 86Box
