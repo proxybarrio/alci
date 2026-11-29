@@ -1,0 +1,452 @@
+diff --git a/contiki/apps/www.c b/contiki/apps/www.c
+index 7d88449..45ed915 100644
+--- a/contiki/apps/www.c
++++ b/contiki/apps/www.c
+@@ -34,6 +34,7 @@
+  */
+ 
+ #include <string.h>
++#include <malloc.h>
+ 
+ #include "ek.h"
+ #include "ctk.h"
+@@ -77,6 +78,8 @@ static struct ctk_window mainwindow;
+ 
+ static struct ctk_button backbutton =
+   {CTK_BUTTON(0, 0, 4, "Back")};
++static struct ctk_button upbutton =
++  {CTK_BUTTON(6, 0, 2, "Up")};
+ static struct ctk_button downbutton =
+   {CTK_BUTTON(10, 0, 4, "Down")};
+ static struct ctk_button stopbutton =
+@@ -100,15 +103,6 @@ static struct ctk_label statustext =
+ static struct ctk_separator sep2 =
+   {CTK_SEPARATOR(0, 0, 1)};
+ 
+-static struct ctk_window wgetdialog;
+-static struct ctk_label wgetlabel1 =
+-  {CTK_LABEL(1, 1, 34, 1, "This web page cannot be displayed.")};
+-static struct ctk_label wgetlabel2 =
+-  {CTK_LABEL(1, 3, 35, 1, "Would you like to download instead?")};
+-static struct ctk_button wgetnobutton =
+-  {CTK_BUTTON(1, 5, 6, "Cancel")};
+-static struct ctk_button wgetyesbutton =
+-  {CTK_BUTTON(11, 5, 24, "Close browser & download")};
+ 
+ /* The char arrays that hold the history of visited URLs. */
+ static char history[WWW_CONF_HISTORY_SIZE][WWW_CONF_MAX_URLLEN];
+@@ -154,6 +148,21 @@ static char *webpageptr;
+ static unsigned char x, y;
+ static unsigned char loading;
+ static unsigned short firsty, pagey;
++static unsigned char more;              /* (ALCI) the page goes on below */
++
++/* (ALCI) The page as received, kept in far memory: Down and Up show
++   another part of it without loading it again. A page longer than the
++   memory found for it is loaded again, as Contiki did. */
++static char __far *pagebuf;
++static unsigned pagesize, pagelen;
++#define PAGE_NONE     0
++#define PAGE_LOADING  1
++#define PAGE_KEPT     2                 /* whole, in pagebuf */
++#define PAGE_TOOLONG  3
++static unsigned char pagestate;
++static unsigned char plain;             /* text/plain: lines as they are */
++static char plainword[WWW_CONF_WEBPAGE_MAXW];
++static unsigned char plainlen;
+ 
+ static unsigned char count;
+ static char receivingmsgs[4][23] = {
+@@ -187,6 +196,7 @@ make_window(void)
+ { 
+ 
+   CTK_WIDGET_ADD(&mainwindow, &backbutton);
++  CTK_WIDGET_ADD(&mainwindow, &upbutton);
+   CTK_WIDGET_ADD(&mainwindow, &downbutton);
+   CTK_WIDGET_ADD(&mainwindow, &stopbutton);
+   CTK_WIDGET_ADD(&mainwindow, &gobutton);
+@@ -247,6 +257,7 @@ static void
+ start_loading(void)
+ {
+   loading = 1;
++  more = 0;
+   x = y = 0;
+   pagey = 0;
+   webpageptr = webpage;
+@@ -261,6 +272,90 @@ show_statustext(char *text)
+   CTK_WIDGET_REDRAW(&statustext);
+ }
+ /*-----------------------------------------------------------------------------------*/
++/* (ALCI) Plain text: words as they come, a new line at each line end. */
++static void
++plain_word(void)
++{
++  if(plainlen > 0) {
++    htmlparser_word(plainword, plainlen);
++    plainlen = 0;
++  }
++}
++static void
++plain_parse(char *data, u16_t len)
++{
++  unsigned char c;
++
++  while(len-- > 0 && loading) {
++    c = *data++;
++    if(c == '\n') {
++      plain_word();
++      htmlparser_newline();
++    } else if(c == ' ' || c == '\t') {
++      plain_word();
++    } else if(c >= ' ' && c < 0x7f && plainlen < WWW_CONF_WEBPAGE_WIDTH - 1) {
++      plainword[plainlen++] = c;
++    }
++  }
++}
++static void
++page_parse(char *data, u16_t len)
++{
++  if(plain) {
++    plain_parse(data, len);
++  } else {
++    htmlparser_parse(data, len);
++  }
++}
++/* What has come of the page, kept while it fits. */
++static void
++page_keep(char *data, u16_t len)
++{
++  static const unsigned sizes[] = {49152U, 32768U, 16384U};
++  unsigned char i;
++
++  if(pagestate != PAGE_LOADING) {
++    return;
++  }
++  for(i = 0; pagebuf == NULL && i < sizeof(sizes) / sizeof(sizes[0]); ++i) {
++    pagebuf = fmemalloc(sizes[i]);
++    pagesize = sizes[i];
++  }
++  if(pagebuf == NULL || len > pagesize - pagelen) {
++    pagestate = PAGE_TOOLONG;
++    return;
++  }
++  while(len-- > 0) {
++    pagebuf[pagelen++] = *data++;
++  }
++}
++static void page_done(void);
++/* The part of the kept page from line firsty. */
++static void
++page_show(void)
++{
++  static char chunk[128];
++  unsigned at, n, i;
++
++  start_loading();
++  htmlparser_init();
++  plainlen = 0;
++#if WWW_CONF_RENDERSTATE
++  renderstate = HTMLPARSER_RENDERSTATE_NONE;
++#endif /* WWW_CONF_RENDERSTATE */
++  for(at = 0; at < pagelen && loading; at += n) {
++    n = pagelen - at < sizeof(chunk) ? pagelen - at : sizeof(chunk);
++    for(i = 0; i < n; ++i) {
++      chunk[i] = pagebuf[at + i];
++    }
++    page_parse(chunk, n);
++  }
++  if(plain) {
++    plain_word();
++  }
++  page_done();
++}
++/*-----------------------------------------------------------------------------------*/
+ /* open_url():
+  *
+  * Called when the URL present in the global "url" variable should be
+@@ -348,6 +443,7 @@ open_url(void)
+      initial GET request. */
+   if(webclient_get(host, port, file) == 0) {
+     show_statustext("No network: is ktcp running?");
++    CTK_WIDGET_FOCUS(&mainwindow, &urlentry);
+   } else {
+     show_statustext("Connecting...");
+   }
+@@ -388,10 +484,20 @@ open_link(char *link)
+     /* A fully relative link is found. We find the last slash in the
+        current URL and paste the link there. */
+     
+-    /* XXX: we should really parse any ../ in the link as well. */
++    /* (ALCI) "../" goes up a directory, "./" stays */
++    char *root;
++    for(root = &url[7]; *root != 0 && *root != ISO_slash; ++root);
+     for(urlptr = url + strlen(url);
+-	urlptr != url && *urlptr != ISO_slash;
++	urlptr > root && *urlptr != ISO_slash;
+ 	--urlptr);
++    while(link[0] == '.' && link[1] == '.' && link[2] == ISO_slash) {
++      link += 3;
++      while(urlptr > root && *--urlptr != ISO_slash);
++    }
++    if(link[0] == '.' && link[1] == ISO_slash) {
++      link += 2;
++    }
++    *urlptr = ISO_slash;                /* "http://host" had none */
+     ++urlptr;
+     strncpy(urlptr, link, WWW_CONF_MAX_URLLEN - (urlptr - url));    
+   }
+@@ -424,6 +530,11 @@ log_back(void)
+ static void
+ quit(void)
+ {
++  if(pagebuf != NULL) {                 /* (ALCI) the kept page */
++    fmemfree(pagebuf);
++    pagebuf = NULL;
++  }
++  pagestate = PAGE_NONE;
+   ctk_window_close(&mainwindow);
+   ek_exit();
+   id = EK_ID_NONE;
+@@ -441,7 +552,6 @@ EK_EVENTHANDLER(www_eventhandler, ev, data)
+ {
+   static struct ctk_widget *w;
+   static unsigned char i;
+-  static char *argptr;
+   
+   /*  DISPATCHER_SIGHANDLER_ARGS(s, data);*/
+   EK_EVENTHANDLER_ARGS(ev, data);
+@@ -474,12 +584,6 @@ EK_EVENTHANDLER(www_eventhandler, ev, data)
+ #endif /* WWW_CONF_HOMEPAGE */    
+     CTK_WIDGET_FOCUS(&mainwindow, &urlentry);
+ 
+-    /* Create download dialog.*/
+-    ctk_dialog_new(&wgetdialog, 38, 7);
+-    CTK_WIDGET_ADD(&wgetdialog, &wgetlabel1);
+-    CTK_WIDGET_ADD(&wgetdialog, &wgetlabel2);
+-    CTK_WIDGET_ADD(&wgetdialog, &wgetnobutton);
+-    CTK_WIDGET_ADD(&wgetdialog, &wgetyesbutton);
+ 
+     ctk_window_open(&mainwindow);
+     
+@@ -495,11 +599,28 @@ EK_EVENTHANDLER(www_eventhandler, ev, data)
+       memcpy(url, history[(int)history_last], WWW_CONF_MAX_URLLEN);
+       open_url();
+       CTK_WIDGET_FOCUS(&mainwindow, &backbutton);      
+-    } else if(w == (struct ctk_widget *)&downbutton) {
+-      firsty = pagey + WWW_CONF_WEBPAGE_HEIGHT - 4;
+-      start_loading();
+-      open_url();
+-      CTK_WIDGET_FOCUS(&mainwindow, &downbutton);
++    } else if(w == (struct ctk_widget *)&downbutton ||
++	      w == (struct ctk_widget *)&upbutton) {
++      /* (ALCI) from the kept page, else loaded again (as Contiki did) */
++      if(w == (struct ctk_widget *)&downbutton) {
++	if(!more) {
++	  return;
++	}
++	firsty += WWW_CONF_WEBPAGE_HEIGHT - 4;
++      } else {
++	if(firsty == 0) {
++	  return;
++	}
++	firsty = firsty > WWW_CONF_WEBPAGE_HEIGHT - 4 ?
++	  firsty - (WWW_CONF_WEBPAGE_HEIGHT - 4) : 0;
++      }
++      if(pagestate == PAGE_KEPT) {
++	page_show();
++      } else {
++	start_loading();
++	open_url();
++      }
++      CTK_WIDGET_FOCUS(&mainwindow, w);
+     } else if(w == (struct ctk_widget *)&gobutton ||
+ 	      w == (struct ctk_widget *)&urlentry) {
+       start_loading();
+@@ -512,18 +633,11 @@ EK_EVENTHANDLER(www_eventhandler, ev, data)
+       CTK_WIDGET_FOCUS(&mainwindow, &gobutton);
+     } else if(w == (struct ctk_widget *)&stopbutton) {
+       loading = 0;
++      if(pagestate == PAGE_LOADING) {
++	pagestate = PAGE_TOOLONG;       /* not whole: Down loads again */
++      }
+       webclient_close();
+-    } else if(w == (struct ctk_widget *)&wgetnobutton) {
+-      ctk_dialog_close();
+-    } else if(w == (struct ctk_widget *)&wgetyesbutton) {
+-      ctk_dialog_close();      
+-      quit();
+-      argptr = arg_alloc(WWW_CONF_MAX_URLLEN);
+-      if(argptr != NULL) {
+-	strncpy(argptr, url, WWW_CONF_MAX_URLLEN);
+-      } 
+-      program_handler_load("wget.prg", argptr);
+-      
++
+ #if WWW_CONF_FORMS
+     } else {
+       /* Check form buttons */
+@@ -553,6 +667,8 @@ EK_EVENTHANDLER(www_eventhandler, ev, data)
+ 	      sizeof(statustexturl));
+       petsciiconv_topetscii(statustexturl, sizeof(statustexturl));
+       show_statustext(statustexturl);
++      CTK_WIDGET_FOCUS(&mainwindow, &urlentry);
++      redraw_window();
+     }
+   } else if(ev == resolv_event_found) {
+     /* Either found a hostname, or not. */
+@@ -560,7 +676,11 @@ EK_EVENTHANDLER(www_eventhandler, ev, data)
+        resolv_lookup((char *)data) != NULL) {
+       open_url();
+     } else {
++      loading = 0;
++      clear_page();                     /* (ALCI) not the page before */
+       show_statustext("Host not found.");
++      CTK_WIDGET_FOCUS(&mainwindow, &urlentry);
++      redraw_window();
+     }
+   } else if(ev == ctk_signal_window_close ||
+ 	    ev == EK_EVENT_REQUEST_EXIT) {
+@@ -612,7 +732,25 @@ set_url(char *host, u16_t port, char *file)
+ void
+ webclient_aborted(void)
+ {
++  if(pagestate == PAGE_LOADING) {
++    pagestate = PAGE_TOOLONG;
++  }
+   show_statustext("Connection reset by peer");
++  CTK_WIDGET_FOCUS(&mainwindow, &urlentry);     /* (ALCI) type another */
++  redraw_window();
++}
++/*-----------------------------------------------------------------------------------*/
++/* (ALCI) A move not followed: to an https: address, which this browser
++   cannot open (HTTP only), or one move too many (a loop). */
++void
++webclient_notfollowed(unsigned char https)
++{
++  loading = 0;
++  pagestate = PAGE_NONE;
++  show_statustext(https ? "Moved to an https: page: not supported (HTTP only)" :
++		  "Moved too many times (a loop?)");
++  CTK_WIDGET_FOCUS(&mainwindow, &urlentry);
++  redraw_window();
+ }
+ /*-----------------------------------------------------------------------------------*/
+ /* webclient_timedout():
+@@ -623,7 +761,12 @@ webclient_aborted(void)
+ void
+ webclient_timedout(void)
+ {
++  if(pagestate == PAGE_LOADING) {
++    pagestate = PAGE_TOOLONG;
++  }
+   show_statustext("Connection timed out");
++  CTK_WIDGET_FOCUS(&mainwindow, &urlentry);
++  redraw_window();
+ }
+ /*-----------------------------------------------------------------------------------*/
+ /* webclient_closed():
+@@ -635,7 +778,8 @@ webclient_timedout(void)
+ void
+ webclient_closed(void)
+ {  
+-  show_statustext("Stopped.");
++  /* (ALCI) Stop, or a page longer than the browser keeps */
++  show_statustext(more ? "Stopped: Down loads the page again" : "Stopped.");
+   petsciiconv_topetscii(&webpage[(WWW_CONF_WEBPAGE_HEIGHT - 1) *
+ 				 WWW_CONF_WEBPAGE_WIDTH], WWW_CONF_WEBPAGE_WIDTH);
+   CTK_WIDGET_FOCUS(&mainwindow, &downbutton);
+@@ -656,6 +800,11 @@ webclient_connected(void)
+   
+   show_statustext("Request sent...");
+   set_url(webclient_hostname(), webclient_port(), webclient_filename());
++  /* (ALCI) the page kept from the start, a new copy */
++  pagestate = PAGE_LOADING;
++  pagelen = 0;
++  plainlen = 0;
++  plain = 0;
+ 
+ #if WWW_CONF_RENDERSTATE 
+   renderstate = HTMLPARSER_RENDERSTATE_NONE;
+@@ -671,29 +820,57 @@ webclient_connected(void)
+ void
+ webclient_datahandler(char *data, u16_t len)
+ {
++  char *m = webclient_mimetype();
++
+   if(len > 0) {
+-    if(strcmp(webclient_mimetype(), http_texthtml) == 0) { 
++    /* (ALCI) HTML, also when the server does not say; plain text as
++       lines; anything else is not shown */
++    if(m[0] == 0 || strcmp(m, http_texthtml) == 0 ||
++       (plain = strcmp(m, "text/plain") == 0) != 0) {
+       count = (count + 1) & 3;
+       show_statustext(receivingmsgs[count]);
+-      htmlparser_parse(data, len);
+-      redraw_window();
++      page_keep(data, len);
++      if(loading) {
++	page_parse(data, len);
++	redraw_window();
++      } else if(pagestate != PAGE_LOADING) {
++	webclient_close();              /* nothing more to keep */
++      }
+     } else {
+       uip_abort();
+-      ctk_dialog_open(&wgetdialog);
++      loading = 0;
++      pagestate = PAGE_NONE;
++      strcpy(statustexturl, "Not a web page: ");
++      strncat(statustexturl, m, sizeof(statustexturl) - 17);
++      show_statustext(statustexturl);
+     }
+-  } else {
+-    /* Clear remaining parts of page. */
+-    loading = 0;
+   }
+   
+   if(data == NULL) {
+-    loading = 0;
+-    show_statustext("Done.");
+-    petsciiconv_topetscii(&webpage[(WWW_CONF_WEBPAGE_HEIGHT - 1) *
+-				   WWW_CONF_WEBPAGE_WIDTH], WWW_CONF_WEBPAGE_WIDTH);
++    if(plain && loading) {
++      plain_word();
++    }
++    if(pagestate == PAGE_LOADING) {
++      pagestate = PAGE_KEPT;
++    }
++    page_done();
++  }
++}
++/* The end of the page, or of the part shown. */
++static void
++page_done(void)
++{
++  loading = 0;
++  show_statustext(!more ? "Done." : pagestate == PAGE_KEPT ?
++		  "Done. Down shows more" : "Down shows more");
++  petsciiconv_topetscii(&webpage[(WWW_CONF_WEBPAGE_HEIGHT - 1) *
++				 WWW_CONF_WEBPAGE_WIDTH], WWW_CONF_WEBPAGE_WIDTH);
++  if(more) {
++    CTK_WIDGET_FOCUS(&mainwindow, &downbutton);
++  } else {
+     CTK_WIDGET_FOCUS(&mainwindow, &urlentry);
+-    redraw_window();
+   }
++  redraw_window();
+ }
+ /*-----------------------------------------------------------------------------------*/
+ static void *
+@@ -856,7 +1033,11 @@ htmlparser_newline(void)
+   
+   if(y == WWW_CONF_WEBPAGE_HEIGHT) {
+     loading = 0;
+-    webclient_close();
++    more = 1;
++    /* (ALCI) the rest is still read into pagebuf, if it fits */
++    if(pagestate != PAGE_LOADING) {
++      webclient_close();
++    }
+   }
+ }
+ /*-----------------------------------------------------------------------------------*/

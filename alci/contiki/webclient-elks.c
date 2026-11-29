@@ -81,9 +81,12 @@ struct webclient_state {
   u16_t httpheaderlineptr;
 
   char mimetype[32];
+  u8_t https;                           /* moved to an https: address */
+  u8_t redirects;                       /* followed for this page */
 };
 
 static struct webclient_state s;
+void webclient_notfollowed(unsigned char https);  /* www.c says why */
 static int fd = -1;
 static ek_id_t owner;                   /* the process that asked (the browser) */
 static char buf[512];                   /* request out, data in */
@@ -160,6 +163,7 @@ webclient_get(char *host, u16_t port, char *file)
   s.httpflag = HTTPFLAG_NONE;
   s.httpheaderlineptr = 0;
   s.mimetype[0] = 0;
+  s.https = 0;
   owner = EK_PROC_ID(EK_CURRENT());
 
   fd = socket(AF_INET, SOCK_STREAM, 0);
@@ -234,8 +238,10 @@ parse_statusline(u16_t len)
 	if(strncmp(cptr, http_200, sizeof(http_200) - 1) == 0) {
 	  /* 200 OK */
 	  s.httpflag = HTTPFLAG_OK;
-	} else if(strncmp(cptr, http_301, sizeof(http_301) - 1) == 0 ||
-		  strncmp(cptr, http_302, sizeof(http_302) - 1) == 0) {
+	  s.redirects = 0;
+	} else if(cptr[0] == '3' && cptr[1] == '0' &&
+		  (cptr[2] == '1' || cptr[2] == '2' || cptr[2] == '3' ||
+		   cptr[2] == '7' || cptr[2] == '8')) {
 	  /* 301 Moved permanently or 302 Found. Location: header line
 	     will contain thw new location. */
 	  s.httpflag = HTTPFLAG_MOVED;
@@ -315,25 +321,37 @@ parse_headers(u16_t len)
 		sizeof(http_content_type) - 1, sizeof(s.mimetype));
       } else if(casecmp(s.httpheaderline, http_location,
 			    sizeof(http_location) - 1) == 0) {
-	cptr = s.httpheaderline +
-	  sizeof(http_location) - 1;
-	
-	if(strncmp(cptr, http_http, 7) == 0) {
-	  cptr += 7; 
-	  for(i = 0; i < s.httpheaderlineptr - 7; ++i) {
-	    if(*cptr == 0 ||
-	       *cptr == '/' ||
-	       *cptr == ' ' ||
-	       *cptr == ':') {
-	      s.host[i] = 0;
-	      break;
-	    }
+	/* (ALCI) http://host[:port]/file, /file or file (next to the
+	   current one); https: not followed, the browser says so */
+	cptr = s.httpheaderline + sizeof(http_location) - 1;
+	if(strncmp(cptr, "https:", 6) == 0) {
+	  s.https = 1;
+	} else if(strncmp(cptr, http_http, 7) == 0) {
+	  cptr += 7;
+	  for(i = 0; i < sizeof(s.host) - 1 && *cptr != 0 && *cptr != '/' &&
+		*cptr != ':'; ++i, ++cptr) {
 	    s.host[i] = *cptr;
+	  }
+	  s.host[i] = 0;
+	  s.port = 80;
+	  if(*cptr == ':') {
+	    for(s.port = 0, ++cptr; *cptr >= '0' && *cptr <= '9'; ++cptr) {
+	      s.port = s.port * 10 + (*cptr - '0');
+	    }
+	  }
+	  while(*cptr != 0 && *cptr != '/') {
 	    ++cptr;
 	  }
+	  strncpy(s.file, *cptr ? cptr : "/", sizeof(s.file) - 1);
+	} else if(*cptr == '/') {
+	  strncpy(s.file, cptr, sizeof(s.file) - 1);
+	} else {
+	  char *slash = strrchr(s.file, '/');
+	  i = slash != NULL ? slash - s.file + 1 : 0;
+	  if(i + strlen(cptr) < sizeof(s.file)) {
+	    strcpy(s.file + i, cptr);
+	  }
 	}
-	strncpy(s.file, cptr, sizeof(s.file));
-	/*	s.file[s.httpheaderlineptr - i] = 0;*/
       }
 
 
@@ -387,8 +405,15 @@ webclient_appcall(void *state)
     return;
   }
   if(s.httpflag != HTTPFLAG_MOVED) {
+    s.redirects = 0;
     webclient_datahandler(NULL, 0);     /* the end of the page */
-  } else {
-    webclient_get(s.host, s.port, s.file);
+  } else if(s.https) {
+    s.redirects = 0;
+    webclient_notfollowed(1);
+  } else if(++s.redirects > 5) {        /* a loop */
+    s.redirects = 0;
+    webclient_notfollowed(0);
+  } else if(webclient_get(s.host, s.port, s.file) == 0) {
+    webclient_aborted();
   }
 }

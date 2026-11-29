@@ -1,0 +1,215 @@
+diff --git a/contiki/apps/htmlparser.c b/contiki/apps/htmlparser.c
+index bdb9d49..852f063 100644
+--- a/contiki/apps/htmlparser.c
++++ b/contiki/apps/htmlparser.c
+@@ -158,6 +158,8 @@ struct htmlparser_state {
+ 
+   char word[WWW_CONF_WEBPAGE_MAXW];
+   unsigned char wordlen;  
++  unsigned short utfcp;         /* (ALCI) a UTF-8 character being read */
++  unsigned char utfleft;        /* its bytes still to come */
+   
+ #if WWW_CONF_FORMS
+   char formaction[WWW_CONF_MAX_FORMACTIONLEN];
+@@ -246,6 +248,8 @@ htmlparser_init(void)
+   s.majorstate = s.lastmajorstate = MAJORSTATE_DISCARD;
+   s.minorstate = MINORSTATE_TEXT;
+   s.lastchar = 0;
++  s.wordlen = 0;                        /* (ALCI) nothing of a page before */
++  s.utfleft = 0;
+ }
+ /*-----------------------------------------------------------------------------------*/
+ static char CC_FASTCALL
+@@ -261,12 +265,105 @@ lowercase(char c)
+   }
+ }
+ /*-----------------------------------------------------------------------------------*/
++/* (ALCI) The font has ASCII only: a character beyond it shown as the
++   nearest ASCII one (the letter without its accent, straight quotes). */
++static const char latin1[] =            /* U+00C0 to U+00FF */
++  "AAAAAAACEEEEIIIIDNOOOOOxOUUUUYPsaaaaaaaceeeeiiiidnooooo/ouuuuypy";
++static unsigned char CC_FASTCALL
++ascii_of(unsigned short cp)
++{
++  if(cp < 0x80) {
++    return cp;
++  }
++  if(cp >= 0xc0 && cp <= 0xff) {
++    return latin1[cp - 0xc0];
++  }
++  switch(cp) {
++  case 0xa0: return ' ';                /* no-break space */
++  case 0xab: case 0xbb: case 0x201c: case 0x201d: case 0x201e: return '"';
++  case 0x2018: case 0x2019: case 0x201a: case 0xb4: return '\'';
++  case 0x2010: case 0x2011: case 0x2012: case 0x2013: case 0x2014:
++  case 0x2015: case 0x2212: return '-';
++  case 0xb7: case 0x2026: return '.';
++  case 0x2022: return '*';
++  case 0xa9: return 'c';
++  case 0xd7: return 'x';
++  case 0x20ac: return 'E';
++  }
++  return '?';
++}
++/* A named or numbered character, "&amp;" ("amp" in name): its ASCII
++   character, 0 if unknown. */
++static const char *const entn[] = {
++  "amp", "lt", "gt", "quot", "apos", "nbsp", "copy", "times", "mdash",
++  "ndash", "minus", "hellip", "bull", "middot", "laquo", "raquo", "ldquo",
++  "rdquo", "bdquo", "lsquo", "rsquo", "sbquo", "euro", "szlig", 0};
++static const char entc[] = "&<>\"' cx---.*.\"\"\"\"\"'''Es";
++static const char *accents[] =
++  {"acute", "grave", "circ", "uml", "tilde", "cedil", "ring", "slash", 0};
++static unsigned char
++entity(const char *name)
++{
++  const char *n;
++  unsigned short cp = 0;
++  unsigned char i;
++
++  if(name[0] == '#') {
++    if(name[1] == 'x' || name[1] == 'X') {
++      for(n = name + 2; *n; ++n) {
++        cp = cp * 16 + (*n <= '9' ? *n - '0' : (*n | 0x20) - 'a' + 10);
++      }
++    } else {
++      for(n = name + 1; *n; ++n) {
++        cp = cp * 10 + *n - '0';
++      }
++    }
++    return ascii_of(cp);
++  }
++  for(i = 0; entn[i]; ++i) {
++    if(strcmp(name, entn[i]) == 0) {
++      return entc[i];
++    }
++  }
++  /* &eacute; &Ccedil; ...: the letter */
++  for(i = 0; accents[i]; ++i) {
++    if(name[0] && strcmp(name + 1, accents[i]) == 0) {
++      return name[0];
++    }
++  }
++  return 0;
++}
++/* The entities of an attribute's value (&amp; in a link) replaced. */
++static void
++attr_entities(char *v)
++{
++  char *d = v, *e;
++  unsigned char c;
++
++  while(*v) {
++    if(*v == ISO_ampersand && (e = strchr(v, ISO_semicolon)) != NULL &&
++       e - v < 10) {
++      *e = 0;
++      c = entity(v + 1);
++      *e = ISO_semicolon;
++      if(c) {
++        *d++ = c;
++        v = e + 1;
++        continue;
++      }
++    }
++    *d++ = *v++;
++  }
++  *d = 0;
++}
++/*-----------------------------------------------------------------------------------*/
+ static void 
+ endtagfound(void)
+ {
+   s.tag[s.tagptr] = 0;
+   s.tagattr[s.tagattrptr] = 0;
+   s.tagattrparam[s.tagattrparamptr] = 0;
++  attr_entities(s.tagattrparam);
+ }
+ /*-----------------------------------------------------------------------------------*/
+ static void CC_FASTCALL
+@@ -282,7 +379,36 @@ switch_majorstate(unsigned char newstate)
+ static void CC_FASTCALL
+ add_char(unsigned char c)
+ {
+-  if(s.wordlen < WWW_CONF_WEBPAGE_WIDTH - 1 && c < 0x80) {
++  /* (ALCI) UTF-8 read as such; a byte that does not fit it as Latin-1 */
++  if(c >= 0x80) {
++    if((c & 0xc0) == 0x80 && s.utfleft) {
++      if(s.utfcp != 0xffff) {
++        s.utfcp = (s.utfcp << 6) | (c & 0x3f);
++      }
++      if(--s.utfleft) {
++        return;
++      }
++      c = ascii_of(s.utfcp);
++    } else if((c & 0xe0) == 0xc0) {
++      s.utfcp = c & 0x1f;
++      s.utfleft = 1;
++      return;
++    } else if((c & 0xf0) == 0xe0) {
++      s.utfcp = c & 0x0f;
++      s.utfleft = 2;
++      return;
++    } else if((c & 0xf8) == 0xf0) {
++      s.utfcp = 0xffff;                 /* beyond 16 bits: '?' */
++      s.utfleft = 3;
++      return;
++    } else {
++      s.utfleft = 0;
++      c = ascii_of(c);
++    }
++  } else {
++    s.utfleft = 0;
++  }
++  if(s.wordlen < WWW_CONF_WEBPAGE_WIDTH - 1 && c < 0x80 && c != 0) {
+     s.word[s.wordlen] = c;
+     ++s.wordlen;
+   }
+@@ -576,6 +702,7 @@ parse_word(char *data, u8_t dlen)
+ 	break;
+       } else if(c == ISO_ampersand) {
+ 	s.minorstate = MINORSTATE_EXTCHAR;
++	s.tagptr = 0;
+ 	break;
+       } else {
+ 	add_char(c);
+@@ -583,17 +710,35 @@ parse_word(char *data, u8_t dlen)
+     }
+     break;
+   case MINORSTATE_EXTCHAR:
++    /* (ALCI) "&amp;", "&#233;": the character; anything else as written */
+     for(i = 0; i < len; ++i) {
+       c = data[i];
+-      if(c == ISO_semicolon) {	
++      if(c == ISO_semicolon) {
+ 	s.minorstate = MINORSTATE_TEXT;
+-	add_char(' ');
++	s.tag[s.tagptr] = 0;
++	c = entity(s.tag);
++	add_char(c ? c : '?');
+ 	break;
+-      } else if(iswhitespace(c)) {	
+-	s.minorstate = MINORSTATE_TEXT;
++      } else if(iswhitespace(c) || c == ISO_lt || c == ISO_ampersand ||
++		s.tagptr >= 9) {
++	s.tag[s.tagptr] = 0;
+ 	add_char('&');
+-	add_char(' ');
++	for(s.tagptr = 0; s.tag[s.tagptr]; ++s.tagptr) {
++	  add_char(s.tag[s.tagptr]);
++	}
++	s.tagptr = 0;
++	if(iswhitespace(c)) {
++	  s.minorstate = MINORSTATE_TEXT;
++	  do_word();
++	} else if(c == ISO_lt) {
++	  s.minorstate = MINORSTATE_TAG;
++	} else if(c != ISO_ampersand) {
++	  s.minorstate = MINORSTATE_TEXT;
++	  add_char(c);
++	}
+ 	break;
++      } else {
++	s.tag[s.tagptr++] = c;
+       }
+     }
+     break;

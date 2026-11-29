@@ -137,6 +137,12 @@ fetch:
 	git -C contiki-1.x apply ../patches/www-size.patch
 	# the browser: the port in the URL; what it says without a network
 	git -C contiki-1.x apply ../patches/www-url.patch
+	# the parser: entities (&amp; &#233;) and UTF-8 shown as ASCII, as
+	# the font has it, instead of dropped
+	git -C contiki-1.x apply ../patches/htmlparser-chars.patch
+	# the browser keeps the page in far memory (Up and Down without loading
+	# it again), shows plain text, says why a page is not shown, ../ links
+	git -C contiki-1.x apply ../patches/www-page.patch
 
 clean:
 	rm -rf $(PROGS) obj-* lib exports.list exports.c

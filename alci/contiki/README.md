@@ -95,9 +95,21 @@ without a network it says so ("No network: is ktcp running?",
 (connect, request, the reply read 512 bytes at a time as the socket
 becomes readable) and `net-elks.c` (names through `in_gethostbyname`).
 Strings stay ASCII (`WITH_ASCII`: the PETSCII conversion is off). One
-screen of page at a time, as on the C64: Down fetches the page again and
-shows the next screen; links and Back work. It is loaded from disk
-(`www.prg`, 10.5 KB packed) when opened.
+screen of page at a time, as on the C64, but the page as received is
+kept in far memory (up to 48 KB, less if memory is short): Down and Up
+show the next or the previous screen from it, 2.5 s on the XT instead of
+7 to 10 s fetching it again (a longer page is fetched again, as on the
+C64). Entities (`&amp;`, `&quot;`, `&#233;`, `&eacute;`) and UTF-8 text
+show as the nearest ASCII character, the font having no other
+(`patches/htmlparser-chars.patch`: the C64 browser dropped them); plain
+text shows line by line; a redirect is followed for 301, 302, 303, 307
+and 308, to another host or port or a relative address, up to five
+times; a move to `https:`, a file that is not a page and an unknown host
+are told on the status line, the cursor back in the address
+(`patches/www-page.patch`). Links with `../` go up a directory. The
+home page is FrogFind (`http://frogfind.com/`), the web simplified for
+old computers over HTTP. It is loaded from disk (`www.prg`, 13 KB) when
+opened.
 
 The T1200 shows the CGA 640x200 mode on its LCD, but its pixels are 0.68
 as wide as tall (0.42 on a CRT, `alci/docs/screens.md`) and a pixel set
