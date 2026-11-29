@@ -5,6 +5,6 @@
 
 extern struct ctk_icon edit_icon;
 
-DSC(edit_dsc, "Text editor", "edit.prg", edit_init, &edit_icon);
+DSC(edit_dsc, "Text editor", GFX_GEOM "/edit.prg", edit_init, &edit_icon);
 
 struct ctk_icon edit_icon = {CTK_ICON("Editor", NULL, NULL)};

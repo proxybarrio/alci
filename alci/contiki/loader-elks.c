@@ -39,6 +39,8 @@ static struct mod {
   unsigned short seg;                   /* code, 0 when free */
   char *data;                           /* data and bss */
   unsigned char dying;                  /* unloaded, freed after its call */
+  unsigned entry;                       /* slot of loader_appinit */
+  char name[24];                        /* as asked for, "80x25/edit.prg" */
 } mods[NMODS];
 
 static unsigned entry;                  /* slot of the program just loaded */
@@ -157,7 +159,7 @@ out:
 unsigned char
 loader_arch_load(const char *name, char *arg)
 {
-  static char path[sizeof(MODDIR) + 16];
+  static char path[sizeof(MODDIR) + 24];
   const struct ldr_builtin *b;
   unsigned char m, err;
   unsigned cs;
@@ -169,11 +171,18 @@ loader_arch_load(const char *name, char *arg)
       return LOADER_OK;
     }
   }
+  /* already loaded: started again, as a program built in would be */
+  for(m = 0; m < NMODS; ++m) {
+    if(mods[m].seg && !mods[m].dying && strcmp(mods[m].name, name) == 0) {
+      ((void (*)(char *))mods[m].entry)(arg);
+      return LOADER_OK;
+    }
+  }
   for(m = 0; m < NMODS && (mods[m].seg || mods[m].data); ++m) ;
   if(m == NMODS) {
     return LOADER_ERR_MEM;
   }
-  if(strlen(name) > 15) {
+  if(strlen(name) >= sizeof(mods[m].name)) {
     return LOADER_ERR_OPEN;
   }
   strcpy(path, MODDIR);
@@ -193,8 +202,24 @@ loader_arch_load(const char *name, char *arg)
     free_mod(m);
     return err;
   }
+  strcpy(mods[m].name, name);
+  mods[m].entry = entry;
   ((void (*)(char *))entry)(arg);
   return LOADER_OK;
+}
+
+/* A program loaded and not quitting. */
+unsigned char
+loader_arch_running(const char *name)
+{
+  unsigned char m;
+
+  for(m = 0; m < NMODS; ++m) {
+    if(mods[m].seg && !mods[m].dying && strcmp(mods[m].name, name) == 0) {
+      return 1;
+    }
+  }
+  return 0;
 }
 
 /* Called by a program that quits: freed once its call has returned. */

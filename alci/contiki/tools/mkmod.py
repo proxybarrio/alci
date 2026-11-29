@@ -134,9 +134,10 @@ def main():
             sys.exit('mkmod: a word fixed twice')
         bss = A[1].get('.bss', 0)
         entry = A[2]['loader_appinit'] - 0x10000
-        dis = run('ia16-elf-objdump', '-d', '-j', '.text', os.path.join(tmp, 'mA.elf'))
-        if '%cs:' in dis:
-            sys.exit('mkmod: code reads data through CS')
+        dis = run('ia16-elf-objdump', '-d', '-m', 'i8086', '-j', '.text', os.path.join(tmp, 'mA.elf'))
+        bad = [l for l in dis.splitlines() if '%cs:' in l]
+        if bad:
+            sys.exit('mkmod: code reads data through CS:\n' + '\n'.join(bad[:5]))
         h = zlib.crc32('\n'.join(exports).encode()) & 0xffff
         blob = struct.pack('<2sHHHHHH', b'CM', h, len(text), len(data), bss, entry, len(fixes))
         blob += text + data + b''.join(struct.pack('<HBB', o, p, k) for o, p, k in sorted(fixes))

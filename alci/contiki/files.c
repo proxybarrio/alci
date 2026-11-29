@@ -251,9 +251,6 @@ choose(int n)
 
 /*---------------------------------------------------------------------------*/
 /* The operations */
-void edit_init(char *arg);
-unsigned char edit_unsaved(void);
-unsigned char edit_open(void);
 
 static void
 enter(const char *name)
@@ -285,11 +282,11 @@ open_sel(void)
     enter(n);
     return;
   }
-  if(edit_open()) {
+  if(loader_arch_running(GFX_GEOM "/edit.prg")) {
     message = "The editor is open: close it first";
   } else {
     full(p2, n);
-    edit_init(p2);
+    LOADER_LOAD(GFX_GEOM "/edit.prg", p2);
   }
   show();
 }

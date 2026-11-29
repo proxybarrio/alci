@@ -37,6 +37,7 @@
 #include "watch.h"
 #include "mouse.h"
 #include "clock.h"
+#include "desk.h"
 
 #define TW (GFX_SW - 2)                 /* a window: columns */
 #define TH (GFX_SH - 4)                 /* and lines */
@@ -71,6 +72,13 @@ EK_PROCESS(p2, "Shell", EK_PRIO_NORMAL, term_eventhandler, NULL, &terms[2]);
 static struct ek_proc * const procs[NTERM] = {&p0, &p1, &p2};
 static ek_event_t ev_data;              /* a pty has something to read */
 unsigned short term_reads;              /* reads and drawings so far (main.c's -B) */
+unsigned char term_running(void);
+void term_stop_all(void);
+void term_idle(void);
+/* the desktop asks about running shells, gives them time when idle and
+   stops them when it quits (desk.h) */
+static struct desk_hook hook = {NULL, "A shell is still running.", term_running,
+                                term_idle, term_stop_all, &term_reads};
 static char envcols[12], envlines[10];
 
 unsigned char ctk_window_isfront(struct ctk_window *w);
@@ -396,6 +404,7 @@ key(struct term *t, ctk_arch_key_t c)
 static void
 term_quit(struct term *t)
 {
+  unsigned char i;
   stop(t);
   fmemfree(t->screen);
   free(t->shown);
@@ -403,7 +412,12 @@ term_quit(struct term *t)
   t->shown = NULL;
   t->used = 0;
   ek_exit();
-  LOADER_UNLOAD();
+  for(i = 0; i < NTERM && !terms[i].used; ++i) {
+  }
+  if(i == NTERM) {                      /* the last window: the program goes */
+    desk_hook_remove(&hook);
+    LOADER_UNLOAD();
+  }
 }
 
 EK_EVENTHANDLER(term_eventhandler, ev, data)
@@ -461,6 +475,11 @@ LOADER_INIT_FUNC(term_init, arg)
     free(t->shown);
     t->screen = NULL;
     t->shown = NULL;
+    for(i = 0; i < NTERM && !terms[i].used; ++i) {
+    }
+    if(i == NTERM) {
+      LOADER_UNLOAD();                  /* no window: the program goes */
+    }
     return;
   }
   if(ev_data == 0) {
@@ -485,6 +504,7 @@ LOADER_INIT_FUNC(term_init, arg)
   t->title[6] = '1' + i;
   t->ptyfd = -1;
   t->used = 1;
+  desk_hook_add(&hook);
   ek_start(procs[i]);
 }
 

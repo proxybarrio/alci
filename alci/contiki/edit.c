@@ -34,6 +34,7 @@
 #include "arg.h"
 #include "gfx.h"
 #include "filedlg.h"
+#include "desk.h"
 
 unsigned char ctk_window_isfront(struct ctk_window *w);
 void ctk_gfx_scroll(unsigned char x1, unsigned char x2, unsigned char y1,
@@ -620,9 +621,14 @@ click(void)
   show();
 }
 
+unsigned char edit_unsaved(void);
+/* the quit question asks about a text not saved (desk.h) */
+static struct desk_hook hook = {NULL, "The text is not saved.", edit_unsaved, NULL, NULL, NULL};
+
 static void
 edit_quit(void)
 {
+  desk_hook_remove(&hook);
   fmemfree(buf);
   buf = NULL;
   ek_exit();
@@ -755,6 +761,7 @@ LOADER_INIT_FUNC(edit_init, arg)
     }
     if(buf == NULL) {
       arg_free(arg);
+      LOADER_UNLOAD();
       return;                           /* no memory: no editor */
     }
     filename[0] = 0;
@@ -764,20 +771,14 @@ LOADER_INIT_FUNC(edit_init, arg)
     }
     start_over();
     id = ek_start(&p);
+    desk_hook_add(&hook);
   }
   arg_free(arg);
 }
 
-/* for Ctrl-Q (main.c): the editor is open with a text not saved */
+/* for the quit question (the hook): the editor is open with a text not saved */
 unsigned char
 edit_unsaved(void)
 {
   return id != EK_ID_NONE && modified;
-}
-
-/* for the file manager: the editor is open */
-unsigned char
-edit_open(void)
-{
-  return id != EK_ID_NONE;
 }

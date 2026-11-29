@@ -16,21 +16,33 @@ CFLAGS = -DWITH_ASCII -melks-libc -mtune=i8086 -mcmodel=small -mno-segment-reloc
 	-I$(CONTIKI)/ek -I$(CONTIKI)/ctk -I$(CONTIKI)/lib -I$(CONTIKI)/apps
 LDFLAGS = -melks-libc -mtune=i8086 -mcmodel=small -mno-segment-relocation-stuff -maout-heap=0x3000 -maout-stack=0x1000
 VPATH = $(CONTIKI)/ctk $(CONTIKI)/ek $(CONTIKI)/lib $(CONTIKI)/apps
-COMMON = main.c ctk.c ek.c arg.c timer.c \
-	program-handler.c about.c about-dsc.c calc-dsc.c mouse.c \
-	edit.c edit-dsc.c filedlg.c term.c term-dsc.c files.c files-dsc.c net-elks.c \
+COMMON = main.c ctk.c ek.c arg.c timer.c program-handler.c mouse.c net-elks.c \
+	about-dsc.c calc-dsc.c edit-dsc.c term-dsc.c files-dsc.c www-dsc.c \
 	loader-elks.c ldr.S exports.c
-# programs loaded from /lib/ctk when opened (loader-elks.c, tools/mkmod.py),
-# the same file for every screen type
-MODS = calc
-# programs built into the desktop: started directly, compiled without the loader
-APPS_IN = about.c edit.c term.c files.c www.c
-MODCFLAGS = $(CFLAGS) -DWITH_LOADER_ARCH -fno-jump-tables
-# the web browser (Contiki's, on ELKS sockets): not in the VGA
-# build, whose 16-colour pictures leave no room in the 64 KB data segment
-WWW = www.c www-dsc.c htmlparser.c html-strings.c http-strings.c \
+# The programs, loaded from /lib/ctk when opened (loader-elks.c,
+# tools/mkmod.py). Those that do not depend on the screen: one file for all.
+MODS = calc about
+SRC_calc = calc.c
+SRC_about = about.c
+# Those sized for the text grid: one file per grid, in /lib/ctk/<grid>.
+GMODS = edit files term www
+SRC_edit = edit.c filedlg.c
+SRC_files = files.c
+SRC_term = term.c
+SRC_www = www.c htmlparser.c html-strings.c http-strings.c \
 	http-user-agent-string.c webclient-elks.c
-NOWWW_vga = 1
+# the grids of the screen types, each compiled as one of them
+GRIDS = 40x25 80x25 80x30 90x24
+GRIDT_40x25 = CGA4
+GRIDT_80x25 = CGA
+GRIDT_80x30 = VGA
+GRIDT_90x24 = HERC
+MODCFLAGS = $(CFLAGS) -DWITH_LOADER_ARCH -fno-jump-tables
+# the heap, where the open programs keep their data: 28 KB, or what the
+# data segment has left (the data segment as large as before the loader)
+HEAP = 0x7000
+PRGS = $(MODS:%=lib/%.prg) $(foreach g,$(GRIDS),$(GMODS:%=lib/$(g)/%.prg))
+IMPS = $(MODS:%=obj-mod/%.imp) $(foreach g,$(GRIDS),$(GMODS:%=obj-mod-$(g)/%.imp))
 SRCS_col = $(COMMON) ctk-gfx.c
 # icons built into the desktop
 ICONS = directory editor shell calculator about
@@ -40,31 +52,45 @@ ICONS_vga = directory editor shell calculator
 TARGETS = cga cga4 ega vga mcga
 PROGS = desk ctk ctk-cga4 ctk-ega ctk-vga ctk-mcga ctk-tandy ctk-tandy4 ctk-herc ctk-att ctk-ega2 ctk-vga2 ctk-t1200
 
-all: $(PROGS) $(MODS:%=%.prg)
+all: $(PROGS) $(PRGS)
 
-obj-mod/%.o: %.c elks/ctk-conf.h elks/ctk-arch.h
+HDRS = elks/ctk-conf.h elks/ctk-arch.h elks/www-conf.h gfx.h desk.h mouse.h filedlg.h watch.h
+obj-mod/%.o: %.c $(HDRS)
 	mkdir -p obj-mod
 	$(CC) $(MODCFLAGS) -c -o $@ $<
-obj-mod/%.imp: obj-mod/%.o tools/mkmod.py
-	python3 tools/mkmod.py imports $@ $<
-exports.list: $(MODS:%=obj-mod/%.imp)
+define grid
+obj-mod-$(1)/%.o: %.c $(HDRS)
+	mkdir -p obj-mod-$(1)
+	$(CC) $(MODCFLAGS) -DGFX_$(GRIDT_$(1)) -include gfx.h -c -o $$@ $$<
+endef
+$(foreach g,$(GRIDS),$(eval $(call grid,$(g))))
+# mod <name> <object directory> <file>
+define mod
+$(2)/$(1).imp: $(SRC_$(1):%.c=$(2)/%.o) tools/mkmod.py
+	python3 tools/mkmod.py imports $$@ $$(filter %.o,$$^)
+$(3): $(SRC_$(1):%.c=$(2)/%.o) exports.list tools/mkmod.py tools/module.ld tools/ldrhead.S
+	mkdir -p $$(dir $$@)
+	python3 tools/mkmod.py module $$@ exports.list $$(filter %.o,$$^)
+endef
+$(foreach m,$(MODS),$(eval $(call mod,$(m),obj-mod,lib/$(m).prg)))
+$(foreach g,$(GRIDS),$(foreach m,$(GMODS),$(eval $(call mod,$(m),obj-mod-$(g),lib/$(g)/$(m).prg))))
+exports.list: $(IMPS)
 	sort -u $^ > $@
 exports.c: exports.list tools/mkexports.py
 	python3 tools/mkexports.py $< $@
-%.prg: obj-mod/%.o exports.list tools/mkmod.py tools/module.ld tools/ldrhead.S
-	python3 tools/mkmod.py module $@ exports.list $<
 
 define target
 obj-$(1)/gfx-icons.h: icons/tools/mkgfx.py
 	mkdir -p obj-$(1)
 	python3 icons/tools/mkgfx.py $(1) $$@ $(or $(ICONS_$(1)),$(ICONS))
-obj-$(1)/%.o: %.c obj-$(1)/gfx-icons.h gfx.h elks/ctk-conf.h elks/ctk-arch.h elks/www-conf.h mouse.h filedlg.h watch.h
-	$(CC) $(CFLAGS) -DGFX_$(shell echo $(1) | tr a-z A-Z) $(if $(NOWWW_$(1)),,-DHAVE_WWW) $$(if $$(filter $$(notdir $$<),$(APPS_IN)),,-DWITH_LOADER_ARCH) -I obj-$(1) -include gfx.h -c -o $$@ $$<
+obj-$(1)/%.o: %.c obj-$(1)/gfx-icons.h $(HDRS)
+	$(CC) $(CFLAGS) -DGFX_$(shell echo $(1) | tr a-z A-Z) -DHAVE_WWW -DWITH_LOADER_ARCH -I obj-$(1) -include gfx.h -c -o $$@ $$<
 obj-$(1)/%.o: %.S
 	mkdir -p obj-$(1)
 	$(CC) $(CFLAGS) -c -o $$@ $$<
-$(2): $(patsubst %.S,obj-$(1)/%.o,$(patsubst %.c,obj-$(1)/%.o,$(SRCS_$(3)) $(if $(NOWWW_$(1)),,$(WWW))))
-	$(CC) $(LDFLAGS) -o $$@ $$^
+$(2): $(patsubst %.S,obj-$(1)/%.o,$(patsubst %.c,obj-$(1)/%.o,$(SRCS_$(3)))) tools/setheap.py
+	$(CC) $(LDFLAGS) -o $$@ $$(filter %.o,$$^)
+	python3 tools/setheap.py $$@ $(HEAP)
 endef
 $(eval $(call target,cga,ctk,col))
 $(eval $(call target,cga4,ctk-cga4,col))
@@ -116,4 +142,4 @@ fetch:
 	git -C contiki-1.x apply ../patches/htmlparser-body.patch
 
 clean:
-	rm -rf $(PROGS) obj-* *.prg exports.list exports.c
+	rm -rf $(PROGS) obj-* lib exports.list exports.c

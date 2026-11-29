@@ -1736,6 +1736,44 @@ Desktop sizes (`ctk-cga4`): code 59392 -> 60240 bytes, data 8704 ->
 program handler 0.7 KB) and 0.8 KB of data; the calculator took 1.1 KB of
 code and 0.3 KB of data. Each program moved out from now on is a gain.
 
+## All the desktop programs loaded from disk (86Box, 2026-11-29)
+
+The editor, the file manager, the shell, About and the web browser are
+modules too (`alci/contiki/README.md`). Sizes of the desktop, bytes:
+
+| | Code before | Code now | Data + bss before | Data + bss now |
+| --- | ---: | ---: | ---: | ---: |
+| `ctk` (CGA) | 60464 | 41584 | 31104 | 13040 |
+| `ctk-cga4` | 59392 | 40480 | 27760 | 12096 |
+| `ctk-ega` (with browser) | 63296 | 44416 | 44704 | 26640 |
+| `ctk-vga` (no browser before) | 56144 | 44624 | 48032 | 39456 |
+
+Programs on disk: `calc.prg` 2000, `about.prg` 836; for 40x25
+`edit.prg` 8389, `files.prg` 5513, `term.prg` 4058, `www.prg` 11544
+(the other grids differ by a few bytes). The heap the open programs use
+is sized to what each data segment leaves (28 KB, 21 KB on VGA), so the
+desktop's data segment is no larger than before.
+
+86Box `pcxt` (8088, CGA, `ctk-cga4`), seconds:
+
+| | Before | Programs loaded |
+| --- | ---: | ---: |
+| desktop start and quit (`-q`), from the floppy | 7.23 | 5.02 |
+| the same, from the cache | 1.09 | 0.67 |
+| calculator opened (cache; first time from floppy 1.12) | 0.06 | 0.12 |
+| About opened (cache; first time 0.42) | 0.01 | 0.07 |
+| editor opened (cache; first time 3.80) | 1.26 | 1.47 |
+| shell window to its prompt (cache) | 1.80 | 1.93 |
+| web page, a link, a long page (as in E6b) | 4.0, 2.9, 3.5 | 4.0, 2.9, 3.5 |
+
+Inside the programs nothing changed: calculator keys 0.35 s for five,
+editor key 60 ms, line 30 ms, page 33 ms, scroll 31 ms, shell `cat` the
+same. Opening a program from the cache costs 0.06-0.2 s more, by its size;
+the first time it is read from the floppy. The web browser now runs on
+EGA and VGA (checked on 86Box's XT with each card, WD8003E network): the
+same pages, links and Down. Memory with the shell and the editor open
+(488 KB machine with the network daemons): 56 KB free, 48 KB before.
+
 ## Emulator updates
 
 Merges of upstream MartyPC (`dbalsom/martypc` into `elks-bench`) and 86Box

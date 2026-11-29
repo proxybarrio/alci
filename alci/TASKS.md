@@ -511,12 +511,13 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   Programs loaded from disk (added 2026-11-29, before the rest): Contiki's
   own loader, as on the C64, so that the desktop holds only the programs
   that are open and EGA and VGA get room for the browser and what follows.
-  Done: the loader and the calculator as a module (timings in
-  `RESULTS.md`). Next: the editor, the file manager, the shell, About and
-  the browser as modules, then the program descriptions and icons from
-  files (with the item below), then the desktop sizes and start times
-  compared with before. To consider: keeping a closed program in memory
-  until the memory is needed, so that opening it again costs nothing.
+  Done: the loader, then every program as a module (the calculator and
+  About for all screens, editor, files, shell and browser per text grid),
+  the browser on EGA and VGA; sizes and timings in `RESULTS.md`. Next: the
+  program descriptions and icons from files (with the item below). To
+  consider: keeping a closed program in memory until the memory is
+  needed, so that opening it again costs nothing; the editor, files and
+  shell sized at run time, one file for every grid.
   Icon pictures from a file (added 2026-11-29, after the browser): load
   the icon drawings at start from a file instead of keeping them in the
   program; `ctk-vga` then gets the About picture back (it has the title
@@ -666,7 +667,7 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   mouse and keyboard, screens supported, FrogFind and proxy use (E6).
   Output in `RESULTS.md`; which browser Alci ships is decided after.
   Progress (2026-11-29): the Contiki browser runs on the desktop (menu
-  "Web browser", not in `ctk-vga`) through ELKS sockets; first timings on
+  "Web browser", every screen since the loader) through ELKS sockets; first timings on
   the 86Box XT in `RESULTS.md`. Left: ELKSWeb on the same pages, forms
   and tables, peak memory, MartyPC, an icon, the port in the URL (fixed
   at 80, as in Contiki), and a clearer message than "Out of memory

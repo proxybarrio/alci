@@ -456,3 +456,8 @@
   from `/lib/ctk` when opened, code in a segment of their own, memory given
   back when closed. The calculator is the first: opened in 0.12 s from the
   cache (0.05 s built in), keys as fast as before.
+- Every desktop program is loaded from disk now: calculator and About for
+  all screens, editor, files, shell and browser per text grid. Desktop
+  code 59.4 -> 40.5 KB (`ctk-cga4`), start from the floppy 7.2 -> 5.0 s;
+  the browser runs on EGA and VGA. Programs open 0.06-0.2 s later from
+  the cache and run as fast as before.

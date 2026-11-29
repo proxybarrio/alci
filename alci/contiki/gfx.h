@@ -142,4 +142,10 @@ struct gfx_icon {
   const unsigned char *px;      /* rows, one palette index per pixel, 255 = desktop shows through */
 };
 
+/* the text grid as a name, "80x25": the directory in /lib/ctk of the
+   programs built for it (loader-elks.c) */
+#define GFX_STR2(x) #x
+#define GFX_STR(x) GFX_STR2(x)
+#define GFX_GEOM GFX_STR(GFX_SW) "x" GFX_STR(GFX_SH)
+
 #endif

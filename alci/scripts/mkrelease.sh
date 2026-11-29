@@ -56,10 +56,29 @@ done
 ( cd $CTK && LZSA=$PWD_TOP/elks/tools/bin/lzsa python3 $PWD_TOP/elks/tools/elks-compress/elks-pack.py * ) >> $LOG 2>&1
 desktop() {   # desktop <image> <program>...: copy while they fit, keep 8 KB free
   local img=$1; shift
-  # the programs the desktop loads when opened (alci/contiki/loader-elks.c)
+  # the programs the desktop loads when opened (alci/contiki/loader-elks.c):
+  # those for every screen, then those of the text grid of each desktop
   $MFS $img mkdir /lib > /dev/null 2>&1; $MFS $img mkdir /lib/ctk > /dev/null 2>&1
-  for p in alci/contiki/*.prg; do
-    $MFS $img cp $p /lib/ctk/$(basename $p) > /dev/null; echo "  $(basename $img): $(basename $p)"
+  for p in alci/contiki/lib/*.prg; do
+    $MFS $img cp $p /lib/ctk/$(basename $p) > /dev/null
+  done
+  local grids=""
+  for f in "$@"; do
+    case $f in
+      ctk-cga4|ctk-mcga|ctk-tandy) g=40x25 ;;
+      ctk-vga|ctk-vga2) g=80x30 ;;
+      ctk-herc) g=90x24 ;;
+      desk) continue ;;
+      *) g=80x25 ;;
+    esac
+    case " $grids " in *" $g "*) ;; *) grids="$grids $g" ;; esac
+  done
+  for g in $grids; do
+    $MFS $img mkdir /lib/ctk/$g > /dev/null 2>&1
+    for p in alci/contiki/lib/$g/*.prg; do
+      $MFS $img cp $p /lib/ctk/$g/$(basename $p) > /dev/null
+    done
+    echo "  $(basename $img): /lib/ctk/$g"
   done
   for f in "$@"; do
     free=$($MFS $img stat | sed -n 's/.*blocks inuse [0-9]*, free \([0-9]*\).*/\1/p')

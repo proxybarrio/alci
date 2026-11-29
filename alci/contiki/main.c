@@ -26,6 +26,7 @@
 #include "www-dsc.h"
 #endif
 #include "tcpip.h"
+#include "desk.h"
 #include "gfx.h"
 #include "gfx-icons.h"            /* Alci icons of this screen type (icons/tools/mkgfx.py) */
 #include "ctk-mouse.h"
@@ -37,29 +38,15 @@ void ctk_window_moveto(struct ctk_window *w, unsigned char x, unsigned char y);
 unsigned char ctk_desktop_empty(void);
 
 void ctk_cga_exit(void);
-void about_init(char *arg);
-void edit_init(char *arg);
-void term_init(char *arg);
-void files_init(char *arg);
 extern struct ctk_icon about_icon, calc_icon, edit_icon, term_icon, files_icon;
 
-/* the programs built into the desktop; the others are loaded from
-   /lib/ctk when opened (loader-elks.c) */
+/* the programs built into the desktop, started without loading (none
+   now: they are all loaded from /lib/ctk when opened, loader-elks.c) */
 struct ldr_builtin {
   const char *name;
   void (*init)(char *arg);
 };
-#ifdef HAVE_WWW
-void www_init(char *arg);
-#endif
 const struct ldr_builtin ldr_builtin[] = {
-  {"about.prg", about_init},
-  {"edit.prg", edit_init},
-  {"term.prg", term_init},
-  {"files.prg", files_init},
-#ifdef HAVE_WWW
-  {"www.prg", www_init},
-#endif
   {NULL, NULL}
 };
 
@@ -223,16 +210,75 @@ clock_time(void)
   return (clock_time_t)tv.tv_sec * 1000 + tv.tv_usec / 1000;
 }
 /*---------------------------------------------------------------------------*/
-unsigned char edit_unsaved(void);
-unsigned char term_running(void);
-void term_stop_all(void);
-void term_idle(void);
-extern unsigned short term_reads;
+/* the programs' hooks (desk.h) */
+static struct desk_hook *hooks;
+
+void
+desk_hook_add(struct desk_hook *h)
+{
+  desk_hook_remove(h);
+  h->next = hooks;
+  hooks = h;
+}
+
+void
+desk_hook_remove(struct desk_hook *h)
+{
+  struct desk_hook **p;
+  for(p = &hooks; *p != NULL; p = &(*p)->next) {
+    if(*p == h) {
+      *p = h->next;
+      return;
+    }
+  }
+}
+
+/* a program with work to lose */
+static unsigned char
+desk_busy(void)
+{
+  struct desk_hook *h;
+  for(h = hooks; h != NULL; h = h->next) {
+    if(h->busy != NULL && h->busy()) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+static void
+desk_idle(void)
+{
+  struct desk_hook *h;
+  for(h = hooks; h != NULL; h = h->next) {
+    if(h->idle != NULL) {
+      h->idle();
+    }
+  }
+}
+
+static unsigned short
+desk_activity(void)
+{
+  struct desk_hook *h;
+  unsigned short n = 0;
+  for(h = hooks; h != NULL; h = h->next) {
+    if(h->activity != NULL) {
+      n += *h->activity;
+    }
+  }
+  return n;
+}
 
 static void
 quit(void)
 {
-  term_stop_all();
+  struct desk_hook *h;
+  for(h = hooks; h != NULL; h = h->next) {
+    if(h->stop != NULL) {
+      h->stop();
+    }
+  }
   close_mouse();
   ctk_cga_exit();
   tcsetattr(0, TCSANOW, &saved);
@@ -264,13 +310,13 @@ static void poll_keys(int ms);
 static clock_time_t
 quiet_reads(clock_time_t last)
 {
-  unsigned short r = term_reads;
+  unsigned short r = desk_activity();
   for(;;) {
     while(ek_run()) ;
-    term_idle();
+    desk_idle();
     poll_keys(20);
-    if(term_reads != r) {
-      r = term_reads;
+    if(desk_activity() != r) {
+      r = desk_activity();
       last = clock_time();
     } else if(clock_time() - last > 1500) {
       return last;
@@ -284,8 +330,7 @@ quiet_reads(clock_time_t last)
 static unsigned char quit_wanted, quit_asking;
 static struct ctk_window quitdialog;
 static struct ctk_label quitlabel = {CTK_LABEL(0, 0, 26, 1, "Leave the desktop?")};
-static struct ctk_label editlabel = {CTK_LABEL(0, 1, 26, 1, "The text is not saved.")};
-static struct ctk_label termlabel = {CTK_LABEL(0, 2, 26, 1, "A shell is still running.")};
+static struct ctk_label warnlabels[3];
 static struct ctk_button quitbutton = {CTK_BUTTON(0, 4, 4, "Quit")};
 static struct ctk_button cancelbutton = {CTK_BUTTON(18, 4, 6, "Cancel")};
 EK_EVENTHANDLER(quit_eventhandler, ev, data);
@@ -294,14 +339,16 @@ EK_PROCESS(quitp, "Quit", EK_PRIO_NORMAL, quit_eventhandler, NULL, NULL);
 EK_EVENTHANDLER(quit_eventhandler, ev, data)
 {
   if(ev == EK_EVENT_INIT) {
+    struct desk_hook *h;
+    unsigned char n = 0;
     ctk_dialog_new(&quitdialog, 27, 5);
     CTK_WIDGET_ADD(&quitdialog, &quitlabel);
-    if(edit_unsaved()) {
-      CTK_WIDGET_ADD(&quitdialog, &editlabel);
-    }
-    if(term_running()) {
-      termlabel.y = edit_unsaved() ? 2 : 1;
-      CTK_WIDGET_ADD(&quitdialog, &termlabel);
+    for(h = hooks; h != NULL && n < 2; h = h->next) {
+      if(h->busy != NULL && h->warning != NULL && h->busy()) {
+        CTK_LABEL_NEW(&warnlabels[n], 0, n + 1, 26, 1, (char *)h->warning);
+        CTK_WIDGET_ADD(&quitdialog, &warnlabels[n]);
+        ++n;
+      }
     }
     CTK_WIDGET_ADD(&quitdialog, &quitbutton);
     CTK_WIDGET_ADD(&quitdialog, &cancelbutton);
@@ -399,7 +446,7 @@ poll_keys(int ms)
   for(i = 0; i < n; ++i) {
     unsigned char c = b[i];
     if(c == 0x11) {                      /* Ctrl-Q */
-      if(quit_asking || (!edit_unsaved() && !term_running())) {
+      if(quit_asking || !desk_busy()) {
         quit();                         /* nothing to lose, or asked twice */
       }
       quit_wanted = 1;                  /* the loop opens the question */
@@ -579,7 +626,7 @@ main(int argc, char **argv)
       while(ek_run() || khead != ktail) ;
     }
     t[3] = clock_time();
-    about_init(NULL);                   /* open the About dialog */
+    LOADER_LOAD("about.prg", NULL);     /* open the About dialog */
     while(ek_run()) ;
     t[4] = clock_time();
     ctk_draw_clear(0, ctk_draw_height());   /* repaint the whole background */
@@ -694,7 +741,7 @@ main(int argc, char **argv)
     memset(t, 0, sizeof(t));
     t[0] = clock_time();
     if(part != 't') {
-    edit_init(argc > 2 ? argv[2] : "/bin/long.txt");   /* open, read, draw */
+    LOADER_LOAD(GFX_GEOM "/edit.prg", argc > 2 ? argv[2] : "/bin/long.txt");   /* load, open, read, draw */
     settle();
     t[1] = clock_time();
     for(k = 0; k < 10; ++k) {           /* ten letters typed */
@@ -725,7 +772,7 @@ main(int argc, char **argv)
     }
     if(part != 'e') {
     t[11] = clock_time();
-    term_init(NULL);                    /* a shell, until its prompt */
+    LOADER_LOAD(GFX_GEOM "/term.prg", NULL);   /* a shell, until its prompt */
     t[5] = quiet_reads(t[11]);
     for(k = 0; k < 2; ++k) {            /* the file shown twice: from the disk, then from the cache */
       for(p = cmd; *p; ++p) {
@@ -736,7 +783,14 @@ main(int argc, char **argv)
       t[7 + 2 * k] = quiet_reads(t[6 + 2 * k]);
     }
     }
-    term_stop_all();
+    {
+      struct desk_hook *h;
+      for(h = hooks; h != NULL; h = h->next) {
+        if(h->stop != NULL) {
+          h->stop();
+        }
+      }
+    }
     ctk_cga_exit();
     tcsetattr(0, TCSANOW, &saved);
     if(part != 't')
@@ -755,15 +809,15 @@ main(int argc, char **argv)
   if(argc > 1 && strcmp(argv[1], "-e") == 0) {
     /* the editor open, on a file if one is named */
     while(ek_run()) ;
-    edit_init(argc > 2 ? argv[2] : NULL);
+    LOADER_LOAD(GFX_GEOM "/edit.prg", argc > 2 ? argv[2] : NULL);
   }
   if(argc > 1 && strcmp(argv[1], "-f") == 0) {
     while(ek_run()) ;                   /* the file manager open, on a directory if one is named */
-    files_init(argc > 2 ? argv[2] : NULL);
+    LOADER_LOAD(GFX_GEOM "/files.prg", argc > 2 ? argv[2] : NULL);
   }
   if(argc > 1 && strcmp(argv[1], "-t") == 0) {
     while(ek_run()) ;                   /* a terminal open */
-    term_init(NULL);
+    LOADER_LOAD(GFX_GEOM "/term.prg", NULL);
   }
   if(argc > 1 && strcmp(argv[1], "-q") == 0) {
     while(ek_run()) ;                   /* draw the desktop, then quit */
@@ -783,7 +837,7 @@ main(int argc, char **argv)
     }
     if(ek_run() == 0 && khead == ktail) {
       loader_arch_free();               /* programs that quit */
-      term_idle();
+      desk_idle();
       mouse_sync();
       poll_keys(50);                    /* idle: wait for a key or the mouse, no busy loop */
     }

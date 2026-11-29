@@ -49,21 +49,28 @@ the loader must fix by linking the program four times, with the code,
 the data and the desktop's addresses moved. Calls between the program and
 the desktop go through `ldr.S`: the program calls desktop functions
 through stubs, and the desktop calls the program's functions through
-slots, near addresses it can keep in its own structures. One file serves
-all the screen types. The calculator is the first program out of the
-desktop; the others are built in and started directly (`ldr_builtin` in
-`main.c`).
+slots, near addresses it can keep in its own structures. All the
+programs are loaded this way: the calculator and About in one file for
+every screen (`/lib/ctk/calc.prg`, `about.prg`), the editor, the file
+manager, the shell and the web browser in one file per text grid, as
+they size their windows and buffers to it (`/lib/ctk/80x25/edit.prg`;
+grids 40x25, 80x25, 80x30, 90x24). A program the desktop must know about
+adds a hook (`desk.h`): the editor asks the quit question about a text
+not saved, the shell gets time when the desktop is idle and is stopped
+when it quits. A program opened while loaded is started again in place.
+Each desktop's heap, where the open programs keep their data, is what
+its data segment leaves, at most 28 KB (`tools/setheap.py`).
 
 Web browser (2026-11-29): Contiki's own browser (`www.c` and its HTML
-parser, BSD licence, Adam Dunkels) in the menu as "Web browser", in all
-builds except `ctk-vga` (its 64 KB data segment is full). It speaks HTTP
+parser, BSD licence, Adam Dunkels) in the menu as "Web browser", on
+every screen. It speaks HTTP
 1.0 through ELKS sockets and `ktcp` instead of uIP: `webclient-elks.c`
 (connect, request, the reply read 512 bytes at a time as the socket
 becomes readable) and `net-elks.c` (names through `in_gethostbyname`).
 Strings stay ASCII (`WITH_ASCII`: the PETSCII conversion is off). One
 screen of page at a time, as on the C64: Down fetches the page again and
-shows the next screen; links and Back work. The browser adds about 3 KB
-of code; `ctk-ega` is at 63.3 KB of its 64 KB of code.
+shows the next screen; links and Back work. It is loaded from disk
+(`www.prg`, 11.5 KB) when opened.
 
 The T1200 shows the CGA 640x200 mode on its LCD, but its pixels are 0.68
 as wide as tall (0.42 on a CRT, `alci/docs/screens.md`) and a pixel set

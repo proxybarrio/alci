@@ -5,6 +5,6 @@
 
 extern struct ctk_icon files_icon;
 
-DSC(files_dsc, "Files", "files.prg", files_init, &files_icon);
+DSC(files_dsc, "Files", GFX_GEOM "/files.prg", files_init, &files_icon);
 
 struct ctk_icon files_icon = {CTK_ICON("Files", NULL, NULL)};
