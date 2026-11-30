@@ -694,7 +694,10 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   same pages, memory and disk (2026-11-29, `RESULTS.md`); the Contiki
   browser then got the page kept in far memory, entities and UTF-8,
   plain text, all redirects. ELKSWeb is on the hard disk image. Left:
-  forms and tables compared, MartyPC with CGA, Bobcat on the same pages.
+  forms and tables compared, MartyPC with CGA. Bobcat on the same pages
+  (2026-11-30, `RESULTS.md`): needs `buf=16` and the network daemons
+  stopped, 43.5 s to a page, 1.3 s a screen, lines doubled by its own
+  screen code.
 - [ ] E6c `TODO` HTTPS and pictures for the Contiki browser (added
   2026-11-29), the plan of E6 applied to it: (1) a line in a
   configuration file with a reader service (FrogFind's `read.php?a=`)

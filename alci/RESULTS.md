@@ -1896,6 +1896,34 @@ loop (told on the status line), `../` links, an unknown host (the old
 page cleared), a 404 page (shown), plain text (line by line), a GIF (not
 a page: its type on the status line).
 
+## Web browsers: Bobcat on the same pages, task E6b (86Box, 2026-11-30)
+
+The same IBM XT on 86Box (8088 at 4.77 MHz, VGA, 640 KB, WD8003, the same
+host pages), booted from the release's 32 MB hard disk image on an XTIDE
+card (Bobcat needs the OS/2 loader, which only that image's kernel has).
+Bobcat at commit `d642c3f` of github.com/rafael2k/bobcat, built by
+`mkrelease.sh` with the OpenWatcom snapshot of 2026-11-30. Emulated
+seconds, from the key that starts the action to the screen settled.
+
+| | Bobcat | ELKSWeb 0.7 | Contiki browser on the desktop |
+| --- | --- | --- | --- |
+| Program on disk | 238 KB, one file (OS/2 format) | 102 KB | VGA desktop 46.9 KB, browser 15 KB in `any.lib` |
+| Memory | 215 KB loaded (code 161, data 55), more for the page; starts only with 270 to 285 KB free | about 182 KB | about 141 KB, the desktop included |
+| Runs with the network up | only with `buf=16` in `/bootopts` and `telnetd` and `ftpd` stopped ("not enough memory" otherwise) | yes, 64 buffers | yes, 64 buffers |
+| From the command to the small page | 43.5 s (from the hard disk) | 72 s to its start page, then 29.5 s | 18 s to the browser, then 4.9 s |
+| 12 KB page | 97 s from the command, about 59 s of it the page | 98.9 s | whole page kept in 9.3 s |
+| Next or previous screen | 1.3 s (Space, `b`) | scrolls without loading | 0.6 s CGA, 0.9 to 1.25 s VGA |
+| `https:` | no (Lynx base without SSL) | no | through a reader service (FrogFind) |
+| What it shows | text, links highlighted, keyboard only, Lynx keys | fonts, colours, GIF, tables, forms | one font, links, forms, mouse and keyboard |
+
+Bobcat's own curses (ANSI sequences written one by one) leaves lines
+doubled on the screen: the status line and a highlighted link appear on
+two rows. The same happens with the console of upstream ELKS (Alci's
+fast text path and hardware scrolling turned off: identical screens in
+QEMU), so it is Bobcat's drawing, not the console. Its start time is
+mostly loading 238 KB and starting up; once running, a screen of a kept
+page takes about as long as in the Contiki browser.
+
 ## Emulator updates
 
 Merges of upstream MartyPC (`dbalsom/martypc` into `elks-bench`) and 86Box
