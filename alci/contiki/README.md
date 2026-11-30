@@ -121,7 +121,12 @@ kept in the history and in the links is the page's own (`https://...`);
 only the request goes to the reader, and relative links on such a page
 go through it too. `/etc/www.cfg` sets the first page (`home=`) and the
 reader (`reader=`, another service or none); a link reached with Tab
-keeps the focus, so Enter opens it (`patches/www-reader.patch`). It is
+keeps the focus, so Enter opens it (`patches/www-reader.patch`).
+`proxy=host:port` sends every request, `https:` included, to an HTTP
+proxy with the whole address (`GET https://...`), the reader then unused;
+moves the proxy reports are opened through it again
+(`patches/www-proxy.patch`). `alci/proxy/alciproxy.py` is such a proxy,
+made for this browser (Windows, Linux, macOS); WebOne works too. It is
 loaded from disk (`www.prg`, 15 KB) when opened. Each screen is laid out from a checkpoint just before it (the
 parser's state, saved on the way) instead of from the top, and the screen
 below the one shown is laid out ahead while the desktop is idle; the

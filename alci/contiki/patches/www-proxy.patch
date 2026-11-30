@@ -1,0 +1,73 @@
+diff --git a/contiki/apps/www.c b/contiki/apps/www.c
+index aac47e1..174af21 100644
+--- a/contiki/apps/www.c
++++ b/contiki/apps/www.c
+@@ -83,6 +83,10 @@ unsigned char www_w, www_h;
+    in /etc/www.cfg; empty, https: is not opened. The browser shows and
+    keeps the page's own address; only the request goes to the reader. */
+ static char reader[WWW_CONF_MAX_URLLEN + 1] = WWW_CONF_READER;
++/* (ALCI) "proxy=host:port" in /etc/www.cfg: every request, http: and
++   https:, goes to that HTTP proxy (alciproxy.py, WebOne) with the whole
++   address; the reader is then not used */
++static char proxy[40];
+ static const char http_https[] = "https://";
+ 
+ /* the host part of a URL: after "http://" or "https://" */
+@@ -158,6 +162,8 @@ read_cfg(void)
+       strncpy(editurl, l + 5, WWW_CONF_MAX_URLLEN);
+     } else if(strncmp(l, "reader=", 7) == 0) {
+       strncpy(reader, l + 7, WWW_CONF_MAX_URLLEN);
++    } else if(strncmp(l, "proxy=", 6) == 0) {
++      strncpy(proxy, l + 6, sizeof(proxy) - 1);
+     }
+   }
+   memset(webpage, 0, sizeof(webpage));
+@@ -704,7 +710,17 @@ open_url(void)
+   urlptr = url + strlen(url) - 1;
+ 
+   /* See if the URL starts with http://, otherwise prepend it. */
+-  if(strncmp(url, http_https, 8) == 0) {
++  if(*proxy) {
++    /* (ALCI) the whole address to the proxy, which speaks https: */
++    if(strncmp(url, http_https, 8) != 0 && strncmp(url, http_http, 7) != 0) {
++      while(urlptr >= url) {
++        *(urlptr + 7) = *urlptr;
++        --urlptr;
++      }
++      strncpy(url, http_http, 7);
++    }
++    urlptr = proxy;
++  } else if(strncmp(url, http_https, 8) == 0) {
+     /* (ALCI) https: asked of the reader */
+     if(*reader == 0) {
+       show_statustext("https: pages need a reader= in /etc/www.cfg");
+@@ -757,7 +773,9 @@ open_url(void)
+   while(*urlptr != '/' && *urlptr != 0) {
+     ++urlptr;
+   }
+-  if(*urlptr == '/') {
++  if(*proxy) {
++    file = url;                         /* (ALCI) GET http://... */
++  } else if(*urlptr == '/') {
+     file = urlptr;
+   } else {
+     file = "/";
+@@ -1058,7 +1076,8 @@ set_url(char *host, u16_t port, char *file)
+ 
+   memset(url, 0, WWW_CONF_MAX_URLLEN);
+   
+-  if(strncmp(file, http_http, 7) == 0) {
++  if(strncmp(file, http_http, 7) == 0 ||
++     strncmp(file, http_https, 8) == 0) {   /* (ALCI) through a proxy */
+     strncpy(url, file, sizeof(url));
+   } else {
+     strncpy(url, http_http, 7);
+@@ -1106,7 +1125,7 @@ webclient_aborted(void)
+ void
+ webclient_notfollowed(unsigned char https)
+ {
+-  if(https && *reader) {                /* (ALCI) through the reader */
++  if(https && (*reader || *proxy)) {    /* (ALCI) reader or proxy */
+     strncpy(url, webclient_filename(), WWW_CONF_MAX_URLLEN);
+     show_url();
+     open_url();

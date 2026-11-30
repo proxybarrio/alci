@@ -322,10 +322,14 @@ parse_headers(u16_t len)
       } else if(casecmp(s.httpheaderline, http_location,
 			    sizeof(http_location) - 1) == 0) {
 	/* (ALCI) http://host[:port]/file, /file or file (next to the
-	   current one); https: handed to the browser (its reader) */
+	   current one); https:, and any address when the request went
+	   to a proxy (a whole address in s.file), handed to the browser,
+	   which opens it through its reader or proxy */
 	cptr = s.httpheaderline + sizeof(http_location) - 1;
-	if(strncmp(cptr, "https:", 6) == 0) {
-	  s.https = 1;                  /* www.c opens it through a reader */
+	if(strncmp(cptr, "https:", 6) == 0 ||
+	   (strncmp(s.file, http_http, 4) == 0 &&
+	    strncmp(cptr, http_http, 7) == 0)) {
+	  s.https = 1;
 	  strncpy(s.file, cptr, sizeof(s.file) - 1);
 	} else if(strncmp(cptr, http_http, 7) == 0) {
 	  cptr += 7;
@@ -408,12 +412,11 @@ webclient_appcall(void *state)
   if(s.httpflag != HTTPFLAG_MOVED) {
     s.redirects = 0;
     webclient_datahandler(NULL, 0);     /* the end of the page */
-  } else if(s.https) {
-    s.redirects = 0;
-    webclient_notfollowed(1);
   } else if(++s.redirects > 5) {        /* a loop */
     s.redirects = 0;
     webclient_notfollowed(0);
+  } else if(s.https) {                  /* counted: the browser may loop */
+    webclient_notfollowed(1);
   } else if(webclient_get(s.host, s.port, s.file) == 0) {
     webclient_aborted();
   }

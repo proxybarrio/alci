@@ -153,6 +153,9 @@ fetch:
 	# https: pages through a reader service (FrogFind's), set in
 	# /etc/www.cfg with the first page; a link keeps the focus
 	git -C contiki-1.x apply ../patches/www-reader.patch
+	# every page through an HTTP proxy (alci/proxy/alciproxy.py, WebOne)
+	# with proxy= in /etc/www.cfg
+	git -C contiki-1.x apply ../patches/www-proxy.patch
 
 clean:
 	rm -rf $(PROGS) obj-* lib exports.list exports.c

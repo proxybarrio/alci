@@ -235,6 +235,7 @@ done
 trap - ERR
 restore
 rm -rf $CTK
-( cd $OUT && sha256sum *.img $(ls *.tar.gz 2>/dev/null) > SHA256SUMS )
+cp alci/proxy/alciproxy.py $OUT/
+( cd $OUT && sha256sum *.img alciproxy.py $(ls *.tar.gz 2>/dev/null) > SHA256SUMS )
 cat $OUT/SHA256SUMS
 echo "release $N built from $(git rev-parse --short HEAD)"

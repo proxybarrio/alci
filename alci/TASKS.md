@@ -715,7 +715,7 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   (2026-11-30, `RESULTS.md`): needs `buf=16` and the network daemons
   stopped, 43.5 s to a page, 1.3 s a screen, lines doubled by its own
   screen code.
-- [ ] E6c `TODO` HTTPS and pictures for the Contiki browser (added
+- [ ] E6c `DOING` HTTPS and pictures for the Contiki browser (added
   2026-11-29), the plan of E6 applied to it: (1) a line in a
   configuration file with a reader service (FrogFind's `read.php?a=`)
   offered when a page moves to `https:`; (2) a proxy of the user's own
@@ -730,6 +730,15 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   kept, FrogFind's `/read.php?a=` links stored as the address they lead
   to (shorter, decoded). +0.7 KB of code, no buffer added (the file is
   read into the empty page). Tested on the 86Box XT with a local reader.
+  Step 2 done 2026-11-30: `proxy=host:port` in `/etc/www.cfg` (every
+  request to the proxy with the whole address, redirects handed back to
+  the browser and counted), and `alci/proxy/alciproxy.py`, one Python
+  file for Windows, Linux and macOS, at home or on a server (`--allow`):
+  https: fetched by it, pages cut to `<main>`/`<article>`, ASCII, 40 KB
+  at most, long links shortened (`/l/N`), pictures to 16-colour GIF with
+  Pillow, a home page with search, `read.php?a=` for reader use. The real
+  https://github.com/proxybarrio/alci page on the 86Box XT through it:
+  11.3 s, next screen 0.6 s. Step 3 (pictures shown) next.
 
 - [ ] E8 `TODO` SSH client (decided 2026-11-19: wanted). ELKS has none.
   First a study, no code: existing small clients and their licences, the
