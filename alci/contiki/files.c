@@ -15,8 +15,8 @@
  * delete, Ctrl-C to copy, Ctrl-X to cut, Ctrl-V to paste here, Ctrl-R
  * to rename, Ctrl-N for a new folder.
  * With the mouse a click chooses, a second click opens; an entry dragged
- * onto a folder is moved or copied there (asked); the right button opens
- * a menu of these operations.
+ * onto a folder is moved or copied there (asked), with either button; the
+ * right button clicked opens a menu of these operations.
  *
  * Copyright (c) 2026, the Alci contributors. BSD 3-clause licence, the
  * terms of Contiki 1.x.
@@ -99,7 +99,7 @@ static struct ctk_button m_cancel = {CTK_BUTTON(0, 6, 10, "Cancel")};
 static char clip[FILEDLG_PATHLEN + 1];
 static unsigned char clipcut;
 /* a drag with the mouse: the entry pressed on, and the folder dropped on */
-static unsigned char down = 0xff, downwassel, dropi, buttons;
+static unsigned char down = 0xff, downr = 0xff, downwassel, dropi, buttons;
 
 static char path[FILEDLG_PATHLEN + 1];  /* the directory shown */
 static struct entry __far *ents;        /* the entries, in far memory */
@@ -676,14 +676,35 @@ row_at(void)
 }
 /* the buttons now (CTK says when they change): a press chooses; the
    release on the same entry opens it if it was chosen already (a second
-   click), on a folder asks to move or copy the entry there (a drag); the
-   right button chooses and opens the menu */
+   click), on a folder asks to move or copy the entry there (a drag). The
+   right button as on Windows: released where it was pressed, the menu;
+   dragged onto a folder, the same question as a drag */
 static void
 pointer(unsigned char b)
 {
-  unsigned char i = row_at(), was = buttons;
+  unsigned char i = row_at(), was = buttons, d;
   char n[NAMEW + 1];
   buttons = b;
+  if((b & 2) && !(was & 2)) {           /* the right button down */
+    downr = i;
+    if(i != 0xff) {
+      choose(i);
+    }
+    return;
+  }
+  if(!(b & 2) && (was & 2)) {           /* and up */
+    d = downr;
+    downr = 0xff;
+    if(i == d) {
+      menu();
+    } else if(d != 0xff && i != 0xff && ents[order[i]].dir &&
+              strcmp((far_name(n, d), n), "..") != 0) {
+      sel = d;
+      dropi = i;
+      question('D');
+    }
+    return;
+  }
   if((b & 1) && !(was & 1)) {
     down = i;
     downwassel = i == sel;
@@ -702,11 +723,6 @@ pointer(unsigned char b)
       question('D');
     }
     down = 0xff;
-  } else if((b & 2) && !(was & 2)) {
-    if(i != 0xff) {
-      choose(i);
-    }
-    menu();
   }
 }
 
