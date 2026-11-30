@@ -857,10 +857,15 @@ load_bios_font(void)
 #endif
 
 static unsigned char barfont;   /* 1: bar text (small font on 8-pixel cells) */
+/* (ALCI) a picture's cell drawn as a letter: code 0x80 is these rows */
+static const unsigned char *bitrows;
 
 static const unsigned char *
 glyph(unsigned char c)
 {
+  if(c == 0x80 && bitrows != NULL) {
+    return bitrows;
+  }
   if(c < 32 || c >= 128) {
     c = '?';
   }
@@ -5041,26 +5046,29 @@ draw_widget(struct ctk_widget *w, unsigned char x, unsigned char y,
     break;
   case CTK_WIDGET_BITMAP:
     {
-      /* C64-style bitmap: 8x8 one-bit cells, ink on paper */
-      const unsigned char *bm = w->widget.bitmap.bitmap;
-      unsigned char j, r, c;
+      /* (ALCI) cells of 8 x CH one-bit pixels, ink on paper, in far
+         memory: the web browser's pictures, which alciproxy draws for
+         this cell height (ctk_draw_cellh) */
+      /* each cell drawn as a letter whose rows are the picture's: the
+         fast way text takes on every screen */
+      static unsigned char cell[CH];
+      const unsigned char __far *bm = w->widget.bitmap.bitmap;
+      unsigned char j, r, z;
+      rows_solid(C_PAPER);
+      bitrows = cell;
       for(i = 0; i < w->h; ++i, ++ypos) {
-        for(j = 0; j < w->w; ++j, bm += 8) {
+        for(j = 0; j < w->w; ++j, bm += CH) {
           if(ypos < clipy1 || ypos >= clipy2) {
             continue;
           }
-          rows_solid(C_PAPER);
-          pix_rows();
-          for(r = 0; r < 8; ++r) {
-            for(c = 0; c < 8; ++c) {
-              if(bm[r] & (0x80 >> c)) {
-                pix[r + (CH - 8) / 2][c] = C_INK;
-              }
-            }
+          for(r = z = 0; r < CH; ++r) {
+            z |= cell[r] = bm[r];
           }
-          blit(xpos + j, ypos);
+          comp_text(z ? 0x80 : ' ', C_INK);
+          BLITC(xpos + j, ypos);
         }
       }
+      bitrows = NULL;
     }
     break;
   default:
@@ -5404,6 +5412,13 @@ ctk_draw_menus(struct ctk_menus *menus)
 #endif
 }
 /*---------------------------------------------------------------------------*/
+/* (ALCI) the height of a character cell in pixels, for the pictures of
+   the web browser */
+unsigned char
+ctk_draw_cellh(void)
+{
+  return CH;
+}
 unsigned char
 ctk_draw_height(void)
 {

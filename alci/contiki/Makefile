@@ -156,6 +156,9 @@ fetch:
 	# every page through an HTTP proxy (alci/proxy/alciproxy.py, WebOne)
 	# with proxy= in /etc/www.cfg
 	git -C contiki-1.x apply ../patches/www-proxy.patch
+	# pictures from alciproxy in a window of their own (CTK bitmap
+	# widget in far memory, cells of the screen's height)
+	git -C contiki-1.x apply ../patches/www-pictures.patch
 
 clean:
 	rm -rf $(PROGS) obj-* lib exports.list exports.c

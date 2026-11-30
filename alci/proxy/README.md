@@ -15,9 +15,11 @@ the encryption the old PC cannot afford, and sends them back made for an
 - at most about 40 KB, what the browser keeps;
 - links longer than the browser's 100 characters replaced by short ones
   (`/l/12`) that lead to the same place;
-- pictures shrunk to 320 pixels and 16 colours, as GIF files, when Pillow
-  is installed (the desktop's browser does not show them yet; ELKSWeb and
-  other old browsers do).
+- pictures, when Pillow is installed: for the desktop's browser each
+  picture becomes a link, `[picture: ...]`, which opens it in a window of
+  its own, drawn by the proxy for that screen (black and white, dithered,
+  at most 320 pixels wide; about 4 KB on CGA, 9 KB on VGA); for other
+  browsers, GIF files of 320 pixels and 16 colours.
 
 One file, `alciproxy.py`, nothing to install but Python 3.7 or later.
 

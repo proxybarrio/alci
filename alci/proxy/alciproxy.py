@@ -154,9 +154,10 @@ class Cache:
 class Simplifier(html.parser.HTMLParser):
     """Rebuilds a page with the tags of KEEP only."""
 
-    def __init__(self, base, shorten, limit, only_main):
+    def __init__(self, base, shorten, limit, only_main, pictures=None):
         super().__init__(convert_charrefs=True)
         self.base = base
+        self.pictures = pictures        # url -> link to the picture, Alci
         self.shorten = shorten          # url -> address for the page
         self.limit = limit
         self.only_main = only_main      # inside <main>/<article> only
@@ -208,6 +209,18 @@ class Simplifier(html.parser.HTMLParser):
             self.pre += 1
         if tag == "a" and self.out and self.out[-1] == "</a>":
             self.emit(" ")              # two links side by side
+        if tag == "img" and self.pictures:
+            # Alci's browser: a link to the picture drawn for its screen
+            a = dict(attrs)
+            src = a.get("src") or ""
+            if not src or src.startswith("data:"):
+                return
+            alt = to_ascii(re.sub(r"\s+", " ", a.get("alt") or "").strip())
+            link = self.pictures(urllib.parse.urljoin(self.base, src))
+            self.emit('<a href="%s">[%s]</a> ' % (
+                link, html.escape("picture: " + alt[:40] if alt else
+                                  "picture")))
+            return
         parts = [tag]
         for name, value in attrs:
             if name not in KEEP[tag] or value is None:
@@ -266,12 +279,12 @@ class Simplifier(html.parser.HTMLParser):
         self.emit(html.escape(text, quote=False))
 
 
-def simplify(body, charset, url, shorten, limit, reader):
+def simplify(body, charset, url, shorten, limit, reader, pictures=None):
     text = body.decode(charset or "utf-8", errors="replace")
     only_main = bool(reader and re.search(r"<(main|article)[\s>]", text, re.I))
     # reader: True (only the page's <main> or <article>, if it has one),
     # False (the whole page)
-    p = Simplifier(url, shorten, limit, only_main)
+    p = Simplifier(url, shorten, limit, only_main, pictures)
     p.feed(text)
     p.close()
     title = to_ascii(re.sub(r"\s+", " ", p.title).strip()) or url
@@ -303,6 +316,48 @@ def picture(body, width, colours):
     out = __import__("io").BytesIO()
     im.save(out, "GIF")
     return out.getvalue()
+
+
+def cells(body, cellh, cols, rows, width, height):
+    """A picture as Alci's browser draws it: one-bit cells of 8 pixels by
+    the screen's cell height, at most cols x rows cells, for a screen of
+    width x height cells (its pixels' shape, 4:3 overall). Returns the
+    header "AIMG", columns, rows, cell height, bits (1), then the cells,
+    row by row, each cellh bytes from the top, the leftmost pixel in the
+    high bit, 1 for ink."""
+    import io
+    im = Image.open(io.BytesIO(body))
+    im.load()
+    if im.mode in ("RGBA", "LA", "P", "PA"):
+        im = im.convert("RGBA")
+        bg = Image.new("RGBA", im.size, (255, 255, 255, 255))
+        bg.alpha_composite(im)
+        im = bg
+    im = im.convert("L")
+    # height / width of one screen pixel on a 4:3 screen
+    aspect = 3.0 * width * 8 / (4.0 * height * cellh)
+    iw, ih = im.size
+    maxw, maxh = cols * 8, rows * cellh
+    tw = min(maxw, iw)
+    th = max(1, round(tw * ih / (iw * aspect)))
+    if th > maxh:
+        th = maxh
+        tw = max(1, round(th * aspect * iw / ih))
+    im = im.resize((tw, th), Image.LANCZOS if hasattr(Image, "LANCZOS")
+                   else 1).convert("1")        # Floyd-Steinberg dither
+    cw, ch = (tw + 7) // 8, (th + cellh - 1) // cellh
+    canvas = Image.new("1", (cw * 8, ch * cellh), 1)
+    canvas.paste(im, (0, 0))
+    px = canvas.load()
+    out = bytearray(b"AIMG" + bytes((cw, ch, cellh, 1)))
+    for cy in range(ch):
+        for cx in range(cw):
+            for r in range(cellh):
+                y, b = cy * cellh + r, 0
+                for c in range(8):
+                    b = b << 1 | (px[cx * 8 + c, y] == 0)
+                out.append(b)
+    return bytes(out)
 
 
 class Proxy(BaseHTTPRequestHandler):
@@ -412,6 +467,8 @@ class Proxy(BaseHTTPRequestHandler):
                 self.message(404, "Link expired",
                              "The proxy was restarted: go back and reload "
                              "the page.")
+        elif parts.path.startswith("/p/") and parts.path[3:].isdigit():
+            self.picture(int(parts.path[3:]), q)
         elif parts.path == "/go" and "u" in q:
             url = q["u"][0].strip()
             if not re.match(r"https?://", url):
@@ -424,6 +481,36 @@ class Proxy(BaseHTTPRequestHandler):
             self.home()
         else:
             self.message(404, "Not found", parts.path)
+
+    def picture(self, n, q):
+        url = self.server.pictures.get(n)
+        if not url:
+            self.message(404, "Picture expired",
+                         "The proxy was restarted: reload the page.")
+            return
+        if Image is None:
+            self.message(501, "No pictures",
+                         "Install Pillow on the proxy's computer: "
+                         "pip install pillow")
+            return
+        try:
+            num = {k: int(q[k][0]) for k in "hcrWH"}
+        except (KeyError, ValueError):
+            num = {"h": 8, "c": 40, "r": 20, "W": 80, "H": 25}
+        opts = self.server.opts
+        req = urllib.request.Request(url, headers={
+            "User-Agent": opts.agent, "Accept": "image/*",
+            "Referer": url})
+        try:
+            with self.server.opener.open(req, timeout=opts.timeout) as r:
+                body = r.read(opts.max_fetch + 1)
+            data = cells(body, max(1, min(num["h"], 32)),
+                         max(1, min(num["c"], 80)), max(1, min(num["r"], 60)),
+                         max(1, num["W"]), max(1, num["H"]))
+        except Exception as e:
+            self.message(502, "Cannot show the picture", "%s: %s" % (url, e))
+            return
+        self.send(200, data, "image/x-alci")
 
     def home(self):
         body = ("<html><head><title>alciproxy</title></head><body>"
@@ -497,12 +584,19 @@ class Proxy(BaseHTTPRequestHandler):
                 m = re.search(rb'<meta[^>]+charset=["\']?([\w-]+)', body[:4096],
                               re.I)
                 charset = m.group(1).decode() if m else "utf-8"
+            pictures = None
+            if "Contiki" in self.headers.get("User-Agent", ""):
+                # Alci's desktop browser: pictures as links it can open
+                pictures = lambda u: "http://alciproxy/p/%d" % \
+                    self.server.pictures.short(u)
             try:
                 body = simplify(body, charset, final, self.shortener(),
-                                opts.max_page, reader or not opts.full)
+                                opts.max_page, reader or not opts.full,
+                                pictures)
             except LookupError:
                 body = simplify(body, "utf-8", final, self.shortener(),
-                                opts.max_page, reader or not opts.full)
+                                opts.max_page, reader or not opts.full,
+                                pictures)
             self.send(code, body, "text/html")
         elif ctype.startswith("image/") and Image and not opts.no_pictures:
             try:
@@ -539,6 +633,7 @@ class Server(ThreadingHTTPServer):
         super().__init__((opts.bind, opts.port), Proxy)
         self.opts = opts
         self.links = Links()
+        self.pictures = Links()
         self.cache = Cache()
         self.allow = []
         for a in opts.allow.split(","):

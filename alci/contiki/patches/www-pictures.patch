@@ -1,0 +1,224 @@
+diff --git a/contiki/apps/www.c b/contiki/apps/www.c
+index 174af21..8d28c46 100644
+--- a/contiki/apps/www.c
++++ b/contiki/apps/www.c
+@@ -87,6 +87,19 @@ static char reader[WWW_CONF_MAX_URLLEN + 1] = WWW_CONF_READER;
+    https:, goes to that HTTP proxy (alciproxy.py, WebOne) with the whole
+    address; the reader is then not used */
+ static char proxy[40];
++
++/* (ALCI) Pictures: alciproxy turns each <img> into a link to
++   http://alciproxy/p/N; opening it fetches the picture, drawn by the
++   proxy as one-bit cells of this screen's size ("AIMG", columns, rows,
++   cell height, 1, then the cells), shown in a window of its own; the
++   page stays as it was. */
++#define PIC_HOST    "http://alciproxy/p/"
++unsigned char ctk_draw_cellh(void);    /* ctk-gfx.c */
++static struct ctk_window picwin;
++static struct ctk_bitmap picbmp;
++static unsigned char __far *picbuf;
++static unsigned picsize, piclen;
++static unsigned char pichdr[8], pichdrlen, picload, picopen;
+ static const char http_https[] = "https://";
+ 
+ /* the host part of a URL: after "http://" or "https://" */
+@@ -674,6 +687,119 @@ page_show(void)
+   page_done();
+ }
+ /*-----------------------------------------------------------------------------------*/
++/* (ALCI) The picture window and its memory, given back. */
++static void
++pic_free(void)
++{
++  if(picopen) {
++    ctk_window_close(&picwin);
++    picopen = 0;
++  }
++  if(picbuf != NULL) {
++    fmemfree(picbuf);
++    picbuf = NULL;
++  }
++}
++static char *
++putnum(char *p, unsigned n)
++{
++  char d[6], *q = d + sizeof(d);
++  *--q = 0;
++  do {
++    *--q = '0' + n % 10;
++  } while((n /= 10) != 0);
++  strcpy(p, q);
++  return p + strlen(p);
++}
++/* Ask the proxy for the picture of a link to http://alciproxy/p/N,
++   at most 40 columns and as many rows as the screen leaves. */
++static void
++pic_open(char *link)
++{
++  char *p;
++  unsigned char cols, rows;
++
++  if(*proxy == 0) {
++    show_statustext("Pictures need proxy= in /etc/www.cfg");
++    return;
++  }
++  pic_free();
++  if(loading || pagestate == PAGE_LOADING) {
++    loading = 0;                        /* the page stops here */
++    if(pagestate == PAGE_LOADING) {
++      pagestate = PAGE_TOOLONG;
++    }
++  }
++  cols = ctk_draw_width() - 4;
++  if(cols > 40) {
++    cols = 40;
++  }
++  rows = ctk_draw_height() - 5;
++  strncpy(tmpurl, link, 60);
++  tmpurl[60] = 0;
++  p = tmpurl + strlen(tmpurl);
++  strcpy(p, "?h="); p = putnum(p + 3, ctk_draw_cellh());
++  strcpy(p, "&c="); p = putnum(p + 3, cols);
++  strcpy(p, "&r="); p = putnum(p + 3, rows);
++  strcpy(p, "&W="); p = putnum(p + 3, ctk_draw_width());
++  strcpy(p, "&H="); putnum(p + 3, ctk_draw_height());
++  picload = 1;
++  pichdrlen = 0;
++  piclen = picsize = 0;
++  if(webclient_get(proxy, 80, tmpurl) == 0) {
++    picload = 0;
++    show_statustext("No network: is ktcp running?");
++  } else {
++    show_statustext("Asking for the picture...");
++  }
++}
++/* The picture's bytes as they come. */
++static void
++pic_data(char *data, u16_t len)
++{
++  while(len > 0 && pichdrlen < sizeof(pichdr)) {
++    pichdr[pichdrlen++] = *data++;
++    --len;
++    if(pichdrlen == sizeof(pichdr)) {
++      if(memcmp(pichdr, "AIMG", 4) != 0 || pichdr[6] != ctk_draw_cellh() ||
++         pichdr[4] == 0 || pichdr[5] == 0) {
++        picload = 0;
++        uip_abort();
++        show_statustext("Not a picture for this screen");
++        return;
++      }
++      picsize = (unsigned)pichdr[4] * pichdr[5] * pichdr[6];
++      if((picbuf = fmemalloc(picsize)) == NULL) {
++        picload = 0;
++        uip_abort();
++        show_statustext("Not enough memory for the picture");
++        return;
++      }
++    }
++  }
++  while(len > 0 && piclen < picsize) {
++    picbuf[piclen++] = *data++;
++    --len;
++  }
++}
++/* All of it: the window. */
++static void
++pic_show(void)
++{
++  picload = 0;
++  if(picbuf == NULL || piclen < picsize) {
++    pic_free();
++    show_statustext("The picture did not arrive whole");
++    return;
++  }
++  ctk_window_new(&picwin, pichdr[4], pichdr[5], "Picture");
++  CTK_BITMAP_NEW(&picbmp, 0, 0, pichdr[4], pichdr[5], picbuf);
++  CTK_WIDGET_ADD(&picwin, &picbmp);
++  ctk_window_open(&picwin);
++  picopen = 1;
++  show_statustext("Picture shown: close its window to free its memory");
++}
++/*-----------------------------------------------------------------------------------*/
+ /* open_url():
+  *
+  * Called when the URL present in the global "url" variable should be
+@@ -885,6 +1011,7 @@ log_back(void)
+ static void
+ quit(void)
+ {
++  pic_free();                           /* (ALCI) the picture's window */
+   if(pagebuf != NULL) {                 /* (ALCI) the kept page */
+     fmemfree(pagebuf);
+     pagebuf = NULL;
+@@ -1031,6 +1158,9 @@ EK_EVENTHANDLER(www_eventhandler, ev, data)
+       }
+ #endif /* WWW_CONF_FORMS */
+     }
++  } else if(ev == ctk_signal_hyperlink_activate &&
++	    strncmp(w->widget.hyperlink.url, PIC_HOST, sizeof(PIC_HOST) - 1) == 0) {
++    pic_open(w->widget.hyperlink.url);  /* (ALCI) the page stays */
+   } else if(ev == ctk_signal_hyperlink_activate) {
+     firsty = 0;
+     log_back();
+@@ -1057,6 +1187,8 @@ EK_EVENTHANDLER(www_eventhandler, ev, data)
+       CTK_WIDGET_FOCUS(&mainwindow, &urlentry);
+       redraw_window();
+     }
++  } else if(ev == ctk_signal_window_close && data == (ek_data_t)&picwin) {
++    pic_free();                         /* (ALCI) only the picture */
+   } else if(ev == ctk_signal_window_close ||
+ 	    ev == EK_EVENT_REQUEST_EXIT) {
+     quit();
+@@ -1180,6 +1312,10 @@ webclient_closed(void)
+ void
+ webclient_connected(void)
+ {
++  if(picload) {                         /* (ALCI) the page stays */
++    show_statustext("Receiving the picture...");
++    return;
++  }
+   start_loading();
+     
+   clear_page();
+@@ -1210,6 +1346,19 @@ webclient_datahandler(char *data, u16_t len)
+ {
+   char *m = webclient_mimetype();
+ 
++  if(picload) {                         /* (ALCI) a picture */
++    if(len > 0 && strcmp(m, "image/x-alci") != 0) {
++      picload = 0;
++      uip_abort();
++      show_statustext("Not a picture: is the proxy alciproxy?");
++    } else if(len > 0) {
++      pic_data(data, len);
++    } else if(data == NULL) {
++      pic_show();
++    }
++    return;
++  }
++
+   if(len > 0) {
+     /* (ALCI) HTML, also when the server does not say; plain text as
+        lines; anything else is not shown */
+diff --git a/contiki/ctk/ctk.h b/contiki/ctk/ctk.h
+index 9707791..3b1e0be 100644
+--- a/contiki/ctk/ctk.h
++++ b/contiki/ctk/ctk.h
+@@ -336,7 +336,7 @@ struct ctk_bitmap {
+ #if CTK_CONF_WIDGET_FLAGS
+   unsigned char flags;
+ #endif /* CTK_CONF_WIDGET_FLAGS */
+-  unsigned char *bitmap;
++  unsigned char __far *bitmap;          /* (ALCI) far: a picture */
+   unsigned short bw, bh;
+ };
+ 
+@@ -397,7 +397,7 @@ struct ctk_widget_icon {
+ };
+ 
+ struct ctk_widget_bitmap {
+-  unsigned char *bitmap;
++  unsigned char __far *bitmap;          /* (ALCI) far: a picture */
+   unsigned short bw, bh;  
+ };
+ /** @} */

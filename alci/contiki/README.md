@@ -126,7 +126,15 @@ keeps the focus, so Enter opens it (`patches/www-reader.patch`).
 proxy with the whole address (`GET https://...`), the reader then unused;
 moves the proxy reports are opened through it again
 (`patches/www-proxy.patch`). `alci/proxy/alciproxy.py` is such a proxy,
-made for this browser (Windows, Linux, macOS); WebOne works too. It is
+made for this browser (Windows, Linux, macOS); WebOne works too.
+Through alciproxy a picture is a link, `[picture: ...]`: opened, the
+proxy sends it drawn for this screen (`image/x-alci`: "AIMG", columns,
+rows, cell height, then one-bit cells of 8 pixels by that height) and it
+appears in a window of its own, in far memory until that window is
+closed; the page stays as it was (`patches/www-pictures.patch`; the CTK
+bitmap widget of `ctk-gfx.c` draws each cell as a letter, the fast way
+text takes). On the 86Box XT a picture is whole about 2 s after Enter on
+CGA, 5 s on VGA (the browser's window is redrawn first). It is
 loaded from disk (`www.prg`, 15 KB) when opened. Each screen is laid out from a checkpoint just before it (the
 parser's state, saved on the way) instead of from the top, and the screen
 below the one shown is laid out ahead while the desktop is idle; the

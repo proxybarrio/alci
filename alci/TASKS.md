@@ -738,7 +738,16 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   at most, long links shortened (`/l/N`), pictures to 16-colour GIF with
   Pillow, a home page with search, `read.php?a=` for reader use. The real
   https://github.com/proxybarrio/alci page on the 86Box XT through it:
-  11.3 s, next screen 0.6 s. Step 3 (pictures shown) next.
+  11.3 s, next screen 0.6 s.
+  Step 3 done 2026-11-30: pictures in a window of their own. alciproxy
+  turns each `<img>` into a link `http://alciproxy/p/N` for the desktop's
+  browser (seen by its user agent) and draws the picture for the screen
+  it is asked for (cell height, columns, rows, the screen's size for the
+  pixels' shape): one bit, dithered, at most 40 columns. The browser
+  keeps it in far memory and shows it with the CTK bitmap widget, now
+  cells of the screen's height drawn as letters (`ctk_draw_cellh`
+  exported). CGA whole in about 2 s, VGA 5 s. In a page itself, and in
+  colour on VGA, not done.
 
 - [ ] E8 `TODO` SSH client (decided 2026-11-19: wanted). ELKS has none.
   First a study, no code: existing small clients and their licences, the
