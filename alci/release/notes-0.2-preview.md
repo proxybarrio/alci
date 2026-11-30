@@ -20,7 +20,8 @@
 | `alci-0.2-preview-fd720-disk1.img` | 3.5" 720K drives (XT, Toshiba T1200, laptops) | `desk`, CGA |
 | `alci-0.2-preview-fd720-disk2.img` | Second 720K disk, not bootable, see below | every other screen type (T1200, CGA four colours, EGA, VGA, MCGA, Hercules, Tandy, AT&T, monochrome EGA and VGA); the smaller programs of the 1.44M image that are not on disk 1 |
 | `alci-0.2-preview-fd720-disk3.img` | Third 720K disk, not bootable | the other programs of the 1.44M image |
-| `alci-0.2-preview-fd720-256k.img` | 720K for machines with 256-320 KB of memory: a kernel without networking and FAT; the editor is `kilo` (runs in place of the shell: after Ctrl-Q, log in again) | none |
+| `alci-0.2-preview-fd720-256k.img` | 720K for machines with 256-320 KB of memory: a kernel without networking and FAT; the editor is `kilo` (runs in place of the shell: after Ctrl-Q, log in again); `dos` for DOS disks | none |
+| `alci-0.2-preview-fd360-256k.img` | The same for 360K drives (the first PCs and XTs), without the games | none |
 | `alci-0.2-preview-fd1200.img` | 5.25" 1.2M drives (AT) | `desk`, CGA |
 | `alci-0.2-preview-fd1440.img` | 3.5" 1.44M drives | `desk`, CGA, VGA |
 | `alci-0.2-preview-hd32.img` | Hard disk, CF card, XT-IDE, emulators | `desk` and every screen type; also the ELKSWeb web browser |

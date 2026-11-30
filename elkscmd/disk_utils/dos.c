@@ -110,7 +110,7 @@ static void openfs(const char *dev, int mode)
         die("FAT too large (FAT32 or a large disk)");
     n = spf * SECT;
     if ((fat = sbrk(n)) == (void *)-1 || (buf = sbrk(clsize)) == (void *)-1)
-        die("not enough memory");
+        die("not enough memory (large disk: chmem -h 0xffff /bin/dos)");
     rd(fatstart, fat, n);
 }
 static void savefat(void)

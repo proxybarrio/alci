@@ -239,6 +239,13 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   found; the rest of the network code is near text.
   Editor on 256 KB (2026-11-28): `CONFIG_EXEC_LOWMEM` and `kilo` started
   with exec on the 256 KB image; `vi` does not fit.
+  360K image for 256 KB machines (2026-11-30): the same kernel and
+  programs as the 720K one, without `tetris` and `matrix` (17 KB free);
+  both carry `kilo` and `dos` packed (their kernel has no FAT). Tested on
+  the 86Box XT with 256 KB and two 360K drives: `dos` reads and writes a
+  DOS disk in B, `kilo` saves and returns to login. Open: on both 256 KB
+  images the first pipe after login (`ls /bin | wc -l`) says "Cannot
+  fork" while single commands work; to look into (memory at that moment).
 
 - [x] A5 `DONE 2026-11-19` Release network card drivers that find no card,
   as done for EDD. Driver operations are far (`struct eth_farops`); the

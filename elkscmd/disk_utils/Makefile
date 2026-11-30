@@ -32,7 +32,7 @@ partype: partype.o
 	$(LD) $(LDFLAGS) -o partype partype.o $(LDLIBS)
 
 dos: dos.o
-	$(LD) $(LDFLAGS) -maout-heap=0xffff -o dos dos.o $(LDLIBS)
+	$(LD) $(LDFLAGS) -maout-heap=0x3000 -o dos dos.o $(LDLIBS)
 
 ramdisk: ramdisk.o
 	$(LD) $(LDFLAGS) -o ramdisk ramdisk.o $(LDLIBS)

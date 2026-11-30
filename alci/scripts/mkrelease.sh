@@ -161,7 +161,7 @@ done
 dd if=/dev/zero bs=512 count=63 2>/dev/null | cat - $H > $OUT/$N-hd32.img
 setboot $OUT/$N-hd32.img -P63,16,63 -Sm bootblocks/mbr.bin >> $LOG
 
-echo "720K image for 256 KB machines"
+echo "720K and 360K images for 256 KB machines"
 # no sockets, no network drivers, no FAT: 30 KB less kernel, so that sh, its
 # commands and rc.sys fit in 256 KB (the kernel heap is also smaller there)
 sed -e 's/^CONFIG_SOCKET=y/# CONFIG_SOCKET is not set/' \
@@ -173,9 +173,13 @@ sed -e 's/^CONFIG_SOCKET=y/# CONFIG_SOCKET is not set/' \
 echo 'CONFIG_EXEC_LOWMEM=y' >> /tmp/alci-256k.config
 ! grep -q '^CONFIG_INET=y\|^CONFIG_FS_FAT=y\|^CONFIG_ETH=y' /tmp/alci-256k.config
 kernel /tmp/alci-256k.config
-make -C image fd720-minix >> $LOG 2>&1
-I=$OUT/$N-fd720-256k.img
-cp image/fd720-minix.img $I
+make -C image fd720-minix fd360-minix >> $LOG 2>&1
+cp image/fd720-minix.img $OUT/$N-fd720-256k.img
+# the same system for the 360K drives of the first PCs and XTs, where
+# 256 KB machines are most often found; no games, to leave room for files
+cp image/fd360-minix.img $OUT/$N-fd360-256k.img
+$MFS $OUT/$N-fd360-256k.img rm /bin/tetris > /dev/null
+$MFS $OUT/$N-fd360-256k.img rm /bin/matrix > /dev/null
 # an editor that fits: kilo with 12 KB of working memory (files up to about
 # 10 KB), started in place of the shell (`kilo file` runs `exec kilo file`;
 # when it quits, login comes back)
@@ -187,14 +191,23 @@ d[24:28] = struct.pack('<I', (total & 0xffff0000) | 12288)    # heap 12 KB
 open(sys.argv[2], 'wb').write(d)
 EOF
 chmod 755 /tmp/alci-kilo
-$MFS $I cp /tmp/alci-kilo /bin/kilo > /dev/null
-$MFS $I cat /etc/profile > /tmp/alci-profile
-cat >> /tmp/alci-profile <<'EOF'
+# kilo, and dos (their kernel has no FAT: the only way to DOS disks),
+# packed like the other programs
+K=$CTK/k256; mkdir -p $K
+cp /tmp/alci-kilo $K/kilo; cp elkscmd/disk_utils/dos $K/dos
+( cd $K && LZSA=$ROOT/elks/tools/bin/lzsa python3 $ROOT/elks/tools/elks-compress/elks-pack.py kilo dos ) >> $LOG 2>&1
+for I in $OUT/$N-fd720-256k.img $OUT/$N-fd360-256k.img; do
+  ! has $I /bin/kilo || $MFS $I rm /bin/kilo > /dev/null
+  $MFS $I cp $K/kilo /bin/kilo > /dev/null
+  $MFS $I cp $K/dos /bin/dos > /dev/null
+  $MFS $I cat /etc/profile > /tmp/alci-profile
+  cat >> /tmp/alci-profile <<'EOF'
 # 256K: kilo runs in place of the shell; when it quits, log in again
 kilo() { exec /bin/kilo "$@"; }
 EOF
-$MFS $I rm /etc/profile > /dev/null
-$MFS $I cp /tmp/alci-profile /etc/profile > /dev/null
+  $MFS $I rm /etc/profile > /dev/null
+  $MFS $I cp /tmp/alci-profile /etc/profile > /dev/null
+done
 
 echo "free room"
 # every image: a clean filesystem; the bootable ones keep inodes and
@@ -211,6 +224,7 @@ for i in $OUT/$N-fd*.img $CTK/hd.img; do
   case $i in
   *disk2.img|*disk3.img) ;;
   *fd360.img) [ $fi -ge 8 ] || { echo "  too few free inodes"; exit 1; } ;;
+  *fd360-256k.img) [ $fi -ge 8 ] && [ $fb -ge 16 ] || { echo "  too little free room"; exit 1; } ;;
   *fd1200.img|*fd1440.img) [ $fi -ge 16 ] && [ $fb -ge 16 ] || { echo "  too little free room"; exit 1; } ;;
   *) [ $fi -ge 16 ] && [ $fb -ge 32 ] || { echo "  too little free room"; exit 1; } ;;
   esac
