@@ -47,6 +47,7 @@ Measured on the same configuration (details in [`alci/RESULTS.md`](https://githu
 
 - Tested on emulators only, at 640 KB. Machines with less memory, unusual video cards or floppy controllers are exactly what we want reports about.
 - The desktop itself is about 90 KB of code and data, with 32 KB of it for the open programs' data; on a 640 KB XT with CGA about 220 KB stay free with it running. On CGA the windows behind keep a copy of up to 32 KB each in that free memory.
+- `nofat` in `/bootopts` gives back the FAT code at boot (7 KB more memory); DOS disks then cannot be mounted ("No such device").
 - No safe floppy swapping yet (see disks 2 and 3 above).
 
 ## Source and licence

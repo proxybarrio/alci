@@ -47,6 +47,8 @@ SECTIONS {
 		 * IA-16 segment start markers.
 		 */
 		*(".fartext!*" ".fartext.*!")
+		"__start_fartext_fatfs!" = .;
+		"__end_fartext_fatfs!" = .;
 		"__start_fartext_ne2k!" = .;
 		"__end_fartext_ne2k!" = .;
 		"__start_fartext_wd!" = .;
@@ -61,11 +63,18 @@ SECTIONS {
 		/* *(.fartext .fartext$* ".fartext.*[^&]") */
 
 		*(.fartext .fartext.
-		".fartext.[^ied]*" ".fartext.i[^n]*" ".fartext.in[^i]*" ".fartext.ini[^t]*"
+		".fartext.[^iedf]*" ".fartext.f[^a]*" ".fartext.fa[^t]*" ".fartext.fat[^f]*"
+		".fartext.i[^n]*" ".fartext.in[^i]*" ".fartext.ini[^t]*"
 		".fartext.e[^d]*" ".fartext.ed[^d]*" ".fartext.d[^r]*" ".fartext.dr[^v]*")
+		/* ALCI: the FAT file system in its own aligned area, released at boot
+		 * with "nofat" in /bootopts */
+		. = ALIGN(0x10);
+		__start_fartext_fatfs = .;
+		*(.fartext.fatfs)
+		. = ALIGN(0x10);
+		__end_fartext_fatfs = .;
 		/* ALCI: each network driver in its own aligned area, before .fartext.edd,
 		 * released at boot when its card is not found */
-		. = ALIGN(0x10);
 		__start_fartext_ne2k = .;
 		*(.fartext.drv.ne2k)
 		. = ALIGN(0x10);

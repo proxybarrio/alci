@@ -59,6 +59,21 @@ static struct file_system_type *file_systems[] = {
 };
 static const char *fsname[] = { NULL, "minix", "msdos", "romfs" };
 
+#ifdef CONFIG_FS_FAT
+/* (ALCI) "nofat" in /bootopts: the FAT code is given back at boot, so FAT
+ * is no longer a file system mount or the root can use (ENODEV) */
+void fat_given_back(void)
+{
+    int i;
+    for (i = 0; file_systems[i]; i++)
+        if (file_systems[i] == &msdos_fs_type) {
+            for (; file_systems[i]; i++)
+                file_systems[i] = file_systems[i + 1];
+            break;
+        }
+}
+#endif
+
 static struct file_system_type *get_fs_type(int type)
 {
     int ct = -1;

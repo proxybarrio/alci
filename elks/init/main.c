@@ -37,6 +37,13 @@ extern void WDPROC __end_fartext_wd(void);
 extern void EL3PROC __start_fartext_el3(void);
 extern void EL3PROC __end_fartext_el3(void);
 #endif
+#if defined(CONFIG_FARTEXT_KERNEL) && defined(CONFIG_FS_FAT)
+/* ALCI: the FAT code area, defined in elks-small.ld */
+#include <linuxmt/msdos_fs.h>
+extern void FATPROC __start_fartext_fatfs(void);
+extern void FATPROC __end_fartext_fatfs(void);
+void fat_given_back(void);              /* fs/super.c */
+#endif
 
 /*
  * Device driver options settable via /bootopts
@@ -70,6 +77,9 @@ int ata_mode = -1;              /* =AUTO default set ATA CF driver mode automati
 char running_qemu;
 seg_t dmesg_seg;                /* segment of dmesg circular queue */
 static int dmesg;               /* dmesg buffer size in K from /bootopts */
+#ifdef CONFIG_FS_FAT
+static char nofat;              /* (ALCI) give the FAT code back at boot */
+#endif
 static int boot_console;
 static segext_t umbtotal;
 static kdev_t disabled[4];      /* disabled devices using disable= */
@@ -313,18 +323,20 @@ static void INITPROC kernel_init(void)
         s = init_seg + (((word_t)(void *)__start_fartext_edd + 15) >> 4);
 #endif
     seg_t e = init_seg + (((word_t)(void *)  __end_fartext_init + 15) >> 4);
-#ifdef CONFIG_ETH
-    /* release the code of the network drivers whose card was not found, from
-     * the highest area down, joining areas that touch (ALCI) */
+#if defined(CONFIG_ETH) || defined(CONFIG_FS_FAT)
+    /* release the code of the network drivers whose card was not found, and
+     * of FAT with "nofat", from the highest area down, joining areas that
+     * touch (ALCI) */
     seg_t fs = 0, fe = 0;
-#define DRV_FREE(n, start, end) \
-    if (!eths[n].farops) { \
+#define AREA_FREE(cond, start, end) \
+    if (cond) { \
         seg_t ds = init_seg + ((word_t)(void *)start >> 4); \
         seg_t de = init_seg + ((word_t)(void *)end >> 4); \
         if (de == s) s = ds; \
         else if (de == fs) fs = ds; \
         else if (de > ds) { if (fe > fs) seg_add(fs, fe); fs = ds; fe = de; } \
     }
+#define DRV_FREE(n, start, end) AREA_FREE(!eths[n].farops, start, end)
 #ifdef CONFIG_ETH_EL3
     DRV_FREE(ETH_EL3, __start_fartext_el3, __end_fartext_el3)
 #endif
@@ -333,6 +345,11 @@ static void INITPROC kernel_init(void)
 #endif
 #ifdef CONFIG_ETH_NE2K
     DRV_FREE(ETH_NE0, __start_fartext_ne2k, __end_fartext_ne2k)
+#endif
+#ifdef CONFIG_FS_FAT
+    if (nofat)
+        fat_given_back();               /* mount knows it no longer */
+    AREA_FREE(nofat, __start_fartext_fatfs, __end_fartext_fatfs)
 #endif
     if (fe > fs)
         seg_add(fs, fe);
@@ -662,6 +679,12 @@ static int INITPROC parse_options(void)
             root_mountflags |= MS_RDONLY;
             continue;
         }
+#ifdef CONFIG_FS_FAT
+        if (!strcmp(line,"nofat")) {    /* (ALCI) no DOS disks: 7 KB more free */
+            nofat = 1;
+            continue;
+        }
+#endif
         if (!strcmp(line,"rw")) {
             root_mountflags &= ~MS_RDONLY;
             continue;

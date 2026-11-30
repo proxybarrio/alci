@@ -229,6 +229,11 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   One image for all instead (give back FAT and network code at boot):
   measured, only about 9 KB could be given back (far text); the separate
   image stays. Giving back those 9 KB on every machine: possible later.
+  Done 2026-11-30 for FAT: `nofat` in `/bootopts` releases its far code
+  at boot (7184 bytes in its own aligned area, `elks-small.ld`; QEMU: 488
+  to 495 KB of memory) and takes FAT out of the file systems, so a mount
+  says "No such device". The network drivers already go when no card is
+  found; the rest of the network code is near text.
   Editor on 256 KB (2026-11-28): `CONFIG_EXEC_LOWMEM` and `kilo` started
   with exec on the 256 KB image; `vi` does not fit.
 
