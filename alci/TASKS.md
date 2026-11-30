@@ -704,6 +704,12 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   dithered by it to the screen's size and colours, shown in a window
   of their own or in place of `[img]` (CTK bitmap widget, far memory);
   (4) E5 when it exists. Measure each on the XT and the T1200.
+  Step 1 done 2026-11-30: `reader=` and `home=` in `/etc/www.cfg`
+  (default FrogFind's `read.php?a=`); typed, linked and redirected
+  `https:` addresses go through it, the page's own address shown and
+  kept, FrogFind's `/read.php?a=` links stored as the address they lead
+  to (shorter, decoded). +0.7 KB of code, no buffer added (the file is
+  read into the empty page). Tested on the 86Box XT with a local reader.
 
 - [ ] E8 `TODO` SSH client (decided 2026-11-19: wanted). ELKS has none.
   First a study, no code: existing small clients and their licences, the

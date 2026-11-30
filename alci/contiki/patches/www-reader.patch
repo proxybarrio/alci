@@ -1,0 +1,273 @@
+diff --git a/contiki/apps/www.c b/contiki/apps/www.c
+index 0b247ca..aac47e1 100644
+--- a/contiki/apps/www.c
++++ b/contiki/apps/www.c
+@@ -34,6 +34,8 @@
+  */
+ 
+ #include <string.h>
++#include <fcntl.h>
++#include <unistd.h>
+ #include <malloc.h>
+ #include <stddef.h>
+ #include "desk.h"
+@@ -67,6 +69,7 @@
+ 
+ /* The array that holds the current URL. */
+ static char url[WWW_CONF_MAX_URLLEN + 1];
++static char editurl[WWW_CONF_MAX_URLLEN + 1];
+ static char tmpurl[WWW_CONF_MAX_URLLEN + 1];
+ 
+ /* The array that holds the web page text. */
+@@ -74,6 +77,93 @@ static char webpage[WWW_CONF_WEBPAGE_MAXW *
+ 		    WWW_CONF_WEBPAGE_MAXH + 1];
+ unsigned char www_w, www_h;
+ 
++/* (ALCI) https: pages through a reader service, which fetches them and
++   sends them back over plain HTTP: the address the service takes, with
++   the page's address after it (FrogFind's read.php?a=). Set by "reader="
++   in /etc/www.cfg; empty, https: is not opened. The browser shows and
++   keeps the page's own address; only the request goes to the reader. */
++static char reader[WWW_CONF_MAX_URLLEN + 1] = WWW_CONF_READER;
++static const char http_https[] = "https://";
++
++/* the host part of a URL: after "http://" or "https://" */
++static char *
++hostof(char *u)
++{
++  return u + (u[4] == 's' ? 8 : 7);
++}
++/* is this page's host the reader's? */
++static unsigned char
++on_reader(char *host)
++{
++  unsigned char n = strlen(host);
++  return *reader && strncmp(reader + 7, host, n) == 0 &&
++    (reader[7 + n] == '/' || reader[7 + n] == ':');
++}
++static unsigned char
++hexval(char c)
++{
++  return c >= '0' && c <= '9' ? c - '0' :
++    (c | 0x20) >= 'a' && (c | 0x20) <= 'f' ? (c | 0x20) - 'a' + 10 : 16;
++}
++/* the page's own address in a link or URL to the reader (whole, or
++   "/read.php?a=" from a reader page), %xx decoded; else u itself */
++static char *
++unread(char *u, unsigned char path)
++{
++  char *p, *q;
++  unsigned char n;
++
++  if(*reader == 0 || (p = strchr(reader + 7, '/')) == NULL) {
++    return u;
++  }
++  n = strlen(reader);
++  if(strncmp(u, reader, n) == 0) {
++    u += n;
++  } else if(path && strncmp(u, p, n = strlen(p)) == 0) {
++    u += n;
++  } else {
++    return u;
++  }
++  for(p = q = u; *p; ++q) {
++    if(p[0] == '%' && hexval(p[1]) < 16 && hexval(p[2]) < 16) {
++      *q = hexval(p[1]) << 4 | hexval(p[2]);
++      p += 3;
++    } else {
++      *q = *p++;
++    }
++  }
++  *q = 0;
++  return u;
++}
++/* /etc/www.cfg: "home=" the first page, "reader=" as above */
++static void
++read_cfg(void)
++{
++  char *b = webpage, *l, *e;           /* empty yet: the file read there */
++  int fd, n;
++
++  if((fd = open("/etc/www.cfg", O_RDONLY)) < 0) {
++    return;
++  }
++  n = read(fd, b, sizeof(webpage) - 1);
++  close(fd);
++  b[n > 0 ? n : 0] = 0;
++  for(l = b; *l; l = e) {
++    if((e = strchr(l, '\n')) != NULL) {
++      *e++ = 0;
++    } else {
++      e = l + strlen(l);
++    }
++    if(strncmp(l, "home=", 5) == 0) {
++      strncpy(editurl, l + 5, WWW_CONF_MAX_URLLEN);
++    } else if(strncmp(l, "reader=", 7) == 0) {
++      strncpy(reader, l + 7, WWW_CONF_MAX_URLLEN);
++    }
++  }
++  memset(webpage, 0, sizeof(webpage));
++}
++
++
+ 
+ /* The CTK widgets for the main window. */
+ static struct ctk_window mainwindow;
+@@ -92,7 +182,6 @@ static struct ctk_button gobutton =
+ static struct ctk_separator sep1 =
+   {CTK_SEPARATOR(0, 2, 1)};
+ 
+-static char editurl[WWW_CONF_MAX_URLLEN + 1];
+ static struct ctk_textentry urlentry =
+   {CTK_TEXTENTRY(0, 1, 1,
+ 		 1, editurl, WWW_CONF_MAX_URLLEN)};
+@@ -282,8 +371,7 @@ clear_page(void)
+ static void
+ show_url(void)
+ {
+-  memcpy(editurl, url, WWW_CONF_MAX_URLLEN);
+-  strncpy(editurl, "http://", 7);
++  memcpy(editurl, url, WWW_CONF_MAX_URLLEN);  /* (ALCI) https: too */
+   petsciiconv_topetscii(editurl + 7, WWW_CONF_MAX_URLLEN - 7);
+   CTK_WIDGET_REDRAW(&urlentry);
+ }
+@@ -608,7 +696,28 @@ open_url(void)
+     return;
+   }
+ 
++  /* (ALCI) an address to the reader: the page's own, shown and kept */
++  if((urlptr = unread(url, 0)) != url) {
++    memmove(url, urlptr, strlen(urlptr) + 1);
++    show_url();
++  }
++  urlptr = url + strlen(url) - 1;
++
+   /* See if the URL starts with http://, otherwise prepend it. */
++  if(strncmp(url, http_https, 8) == 0) {
++    /* (ALCI) https: asked of the reader */
++    if(*reader == 0) {
++      show_statustext("https: pages need a reader= in /etc/www.cfg");
++      return;
++    }
++    if(strlen(reader) + strlen(url) > WWW_CONF_MAX_URLLEN) {
++      show_statustext("Address too long for the reader");
++      return;
++    }
++    strcpy(tmpurl, reader);
++    strcat(tmpurl, url);
++    urlptr = &tmpurl[7];
++  } else {
+   if(strncmp(url, http_http, 7) != 0) {
+     while(urlptr >= url) {
+       *(urlptr + 7) = *urlptr;
+@@ -619,6 +728,7 @@ open_url(void)
+ 
+   /* Find host part of the URL. */
+   urlptr = &url[7];  
++  }
+   for(i = 0; i < sizeof(host); ++i) {
+     if(*urlptr == 0 ||
+        *urlptr == '/' ||
+@@ -684,7 +794,8 @@ open_link(char *link)
+ {
+   char *urlptr;
+     
+-  if(strncmp(link, http_http, 7) == 0) {
++  if(strncmp(link, http_http, 7) == 0 ||
++     strncmp(link, http_https, 8) == 0) {
+     /* The link starts with http://. We just copy the contents of the
+        link into the url string and jump away. */
+     strncpy(url, link, WWW_CONF_MAX_URLLEN);
+@@ -694,13 +805,14 @@ open_link(char *link)
+        variable, starting after the http (which already is present in
+        the url variable since we were able to open the web page on
+        which this link was found in the first place). */
+-    strncpy(&url[5], link, WWW_CONF_MAX_URLLEN);   
++    urlptr = hostof(url) - 2;           /* (ALCI) http: or https: */
++    strncpy(urlptr, link, WWW_CONF_MAX_URLLEN - (urlptr - url));
+   } else if(*link == ISO_slash) {
+     /* The link starts with a slash, so it is a non-relative link
+        within the same web site. We find the start of the filename of
+        the current URL and paste the contents of this link there, and
+        head off to the new URL. */
+-    for(urlptr = &url[7];
++    for(urlptr = hostof(url);
+ 	*urlptr != 0 && *urlptr != ISO_slash;
+ 	++urlptr);    
+     strncpy(urlptr, link, WWW_CONF_MAX_URLLEN - (urlptr - url));    
+@@ -710,7 +822,7 @@ open_link(char *link)
+     
+     /* (ALCI) "../" goes up a directory, "./" stays */
+     char *root;
+-    for(root = &url[7]; *root != 0 && *root != ISO_slash; ++root);
++    for(root = hostof(url); *root != 0 && *root != ISO_slash; ++root);
+     for(urlptr = url + strlen(url);
+ 	urlptr > root && *urlptr != ISO_slash;
+ 	--urlptr);
+@@ -742,7 +854,8 @@ open_link(char *link)
+ static void
+ log_back(void)
+ {
+-  if(strncmp(url, history[(int)history_last], WWW_CONF_MAX_URLLEN) != 0) {
++  if(*url != 0 &&                       /* (ALCI) not the empty first */
++     strncmp(url, history[(int)history_last], WWW_CONF_MAX_URLLEN) != 0) {
+     memcpy(history[(int)history_last], url, WWW_CONF_MAX_URLLEN);
+     ++history_last;
+     if(history_last >= WWW_CONF_HISTORY_SIZE) {
+@@ -822,6 +935,7 @@ EK_EVENTHANDLER(www_eventhandler, ev, data)
+ #ifdef WWW_CONF_HOMEPAGE
+     strncpy(editurl, WWW_CONF_HOMEPAGE, sizeof(editurl));
+ #endif /* WWW_CONF_HOMEPAGE */    
++    read_cfg();                         /* (ALCI) /etc/www.cfg */
+     CTK_WIDGET_FOCUS(&mainwindow, &urlentry);
+ 
+     desk_hook_add(&hook);               /* (ALCI) page_ahead */
+@@ -911,9 +1025,7 @@ EK_EVENTHANDLER(www_eventhandler, ev, data)
+       strncpy(statustexturl, w->widget.hyperlink.url,
+ 	      sizeof(statustexturl));
+       petsciiconv_topetscii(statustexturl, sizeof(statustexturl));
+-      show_statustext(statustexturl);
+-      CTK_WIDGET_FOCUS(&mainwindow, &urlentry);
+-      redraw_window();
++      show_statustext(statustexturl);   /* (ALCI) the focus stays */
+     }
+   } else if(ev == resolv_event_found) {
+     /* Either found a hostname, or not. */
+@@ -965,6 +1077,10 @@ set_url(char *host, u16_t port, char *file)
+     }
+     strcpy(urlptr, file);
+   }
++  /* (ALCI) through the reader: the page's own address */
++  if((urlptr = unread(url, 0)) != url) {
++    memmove(url, urlptr, strlen(urlptr) + 1);
++  }
+ 
+   show_url();
+ }
+@@ -990,9 +1106,15 @@ webclient_aborted(void)
+ void
+ webclient_notfollowed(unsigned char https)
+ {
++  if(https && *reader) {                /* (ALCI) through the reader */
++    strncpy(url, webclient_filename(), WWW_CONF_MAX_URLLEN);
++    show_url();
++    open_url();
++    return;
++  }
+   loading = 0;
+   pagestate = PAGE_NONE;
+-  show_statustext(https ? "Moved to an https: page: not supported (HTTP only)" :
++  show_statustext(https ? "Moved to an https: page: needs a reader= in /etc/www.cfg" :
+ 		  "Moved too many times (a loop?)");
+   CTK_WIDGET_FOCUS(&mainwindow, &urlentry);
+   redraw_window();
+@@ -1317,6 +1439,9 @@ htmlparser_link(char *text, unsigned char textlen, char *url)
+ {
+   static unsigned char *linkurlptr;
+ 
++  /* (ALCI) a link through the reader kept as the page's own address,
++     shorter: the reader is added again when it is opened */
++  url = unread(url, on_reader(webclient_hostname()));
+   linkurlptr = add_pagewidget(text, textlen, CTK_WIDGET_HYPERLINK, 0);
+   if(linkurlptr != NULL &&
+      strlen(url) < WWW_CONF_MAX_URLLEN) {

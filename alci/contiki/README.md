@@ -110,12 +110,19 @@ show as the nearest ASCII character, the font having no other
 (`patches/htmlparser-chars.patch`: the C64 browser dropped them); plain
 text shows line by line; a redirect is followed for 301, 302, 303, 307
 and 308, to another host or port or a relative address, up to five
-times; a move to `https:`, a file that is not a page and an unknown host
-are told on the status line, the cursor back in the address
-(`patches/www-page.patch`). Links with `../` go up a directory. The
-home page is FrogFind (`http://frogfind.com/`), the web simplified for
-old computers over HTTP. It is loaded from disk (`www.prg`, 13 KB) when
-opened. Each screen is laid out from a checkpoint just before it (the
+times; a file that is not a page and an unknown host are told on the
+status line, the cursor back in the address (`patches/www-page.patch`).
+Links with `../` go up a directory. The home page is FrogFind
+(`http://frogfind.com/`), the web simplified for old computers over HTTP.
+`https:` pages, typed, linked or moved to, are asked of FrogFind's reader
+(`read.php?a=`), which fetches them and sends them back simplified over
+HTTP: no encryption on the PC, so no memory for it. The address shown,
+kept in the history and in the links is the page's own (`https://...`);
+only the request goes to the reader, and relative links on such a page
+go through it too. `/etc/www.cfg` sets the first page (`home=`) and the
+reader (`reader=`, another service or none); a link reached with Tab
+keeps the focus, so Enter opens it (`patches/www-reader.patch`). It is
+loaded from disk (`www.prg`, 15 KB) when opened. Each screen is laid out from a checkpoint just before it (the
 parser's state, saved on the way) instead of from the top, and the screen
 below the one shown is laid out ahead while the desktop is idle; the
 one shown and the one above are kept too (far memory, about 30 KB with

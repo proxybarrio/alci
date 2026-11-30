@@ -24,4 +24,6 @@ unsigned char ctk_draw_width(void), ctk_draw_height(void);     /* ctk-gfx.c */
 #define WWW_CONF_MAX_INPUTVALUELEN  40      /* the text of a form field */
 /* FrogFind: the web simplified for old computers, over HTTP */
 #define WWW_CONF_HOMEPAGE "http://frogfind.com/"
+/* https: pages through its reader (www.c; "reader=" in /etc/www.cfg) */
+#define WWW_CONF_READER "http://frogfind.com/read.php?a="
 #endif

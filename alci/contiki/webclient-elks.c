@@ -322,10 +322,11 @@ parse_headers(u16_t len)
       } else if(casecmp(s.httpheaderline, http_location,
 			    sizeof(http_location) - 1) == 0) {
 	/* (ALCI) http://host[:port]/file, /file or file (next to the
-	   current one); https: not followed, the browser says so */
+	   current one); https: handed to the browser (its reader) */
 	cptr = s.httpheaderline + sizeof(http_location) - 1;
 	if(strncmp(cptr, "https:", 6) == 0) {
-	  s.https = 1;
+	  s.https = 1;                  /* www.c opens it through a reader */
+	  strncpy(s.file, cptr, sizeof(s.file) - 1);
 	} else if(strncmp(cptr, http_http, 7) == 0) {
 	  cptr += 7;
 	  for(i = 0; i < sizeof(s.host) - 1 && *cptr != 0 && *cptr != '/' &&
