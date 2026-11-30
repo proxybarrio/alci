@@ -15,7 +15,8 @@
  * delete, Ctrl-C to copy, Ctrl-X to cut, Ctrl-V to paste here, Ctrl-R
  * to rename, Ctrl-N for a new folder.
  * With the mouse a click chooses, a second click opens; an entry dragged
- * onto a folder is moved or copied there (asked), with either button; the
+ * onto a folder is moved or copied there (asked, Move ready on the same
+ * disk, Copy on another, as Windows does), with either button; the
  * right button clicked opens a menu of these operations.
  *
  * Copyright (c) 2026, the Alci contributors. BSD 3-clause licence, the
@@ -74,14 +75,14 @@ static struct ctk_label rowlabels[MAXNL];
 
 /* the question for a name (copy, rename, new directory) or for deleting */
 static struct ctk_window ask;
-static char asktext[28];
-static struct ctk_label asklabel = {CTK_LABEL(0, 0, 28, 1, asktext)};
+static char asktext[34];
+static struct ctk_label asklabel = {CTK_LABEL(0, 0, 34, 1, asktext)};
 static char answer[FILEDLG_NAMELEN + 1];
 static struct ctk_textentry answerentry =
   {CTK_TEXTENTRY(0, 1, 26, 1, answer, FILEDLG_NAMELEN)};
 static struct ctk_button okbutton = {CTK_BUTTON(0, 3, 2, "OK")};
 static struct ctk_button copy2button = {CTK_BUTTON(8, 3, 4, "Copy")};
-static struct ctk_button cancelbutton = {CTK_BUTTON(20, 3, 6, "Cancel")};
+static struct ctk_button cancelbutton = {CTK_BUTTON(26, 3, 6, "Cancel")};
 /* 'r' rename, 'm' new folder, 'd' delete, 'p' paste under another name,
    'D' a drop (Move, Copy), 'M' the menu of the right button, or 0 */
 static unsigned char asking;
@@ -499,7 +500,7 @@ question(unsigned char what)
     return;
   }
   asking = what;
-  ctk_dialog_new(&ask, 28, 4);
+  ctk_dialog_new(&ask, 34, 4);
   memset(asktext, ' ', sizeof(asktext));
   {
     const char *q = what == 'p' ? "There already; paste as:" :
@@ -546,8 +547,18 @@ question(unsigned char what)
     CTK_WIDGET_ADD(&ask, &copy2button);
   }
   CTK_WIDGET_ADD(&ask, &cancelbutton);
-  if(what == 'd' || what == 'D') {
+  if(what == 'd') {
     CTK_WIDGET_FOCUS(&ask, &cancelbutton);
+  } else if(what == 'D') {
+    /* ready on what Windows does: Move on the same disk, Copy on another
+       (the original stays); Enter takes it */
+    char from[FILEDLG_PATHLEN + 1], d[NAMEW + 1], to[FILEDLG_PATHLEN + 1];
+    struct stat a, b;
+    sel_path(from);
+    far_name(d, dropi);
+    full(to, d);
+    CTK_WIDGET_FOCUS(&ask, stat(from, &a) == 0 && stat(to, &b) == 0 &&
+                     a.st_dev != b.st_dev ? &copy2button : &okbutton);
   }
   ctk_dialog_open(&ask);
 }
