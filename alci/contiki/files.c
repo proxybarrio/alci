@@ -2,8 +2,9 @@
  * File manager for the CTK desktop on ELKS/Alci (task D7).
  *
  * One window as large as the screen: Open, Copy, Rename, Delete and New
- * directory, the directory's path, then its entries, directories first
- * (with a "/") and files with their size. The list is read into far
+ * directory, the directory's path, then its entries: directories first,
+ * with a folder sign (character 127 of the desktop's fonts) and a "/",
+ * a line, then files with their size. The list is read into far
  * memory when the window opens and given back when it closes; the
  * directory is kept as a path of its own, so the desktop's current
  * directory (which the file dialog moves) is not used.
@@ -81,6 +82,10 @@ static char path[FILEDLG_PATHLEN + 1];  /* the directory shown */
 static struct entry __far *ents;        /* the entries, in far memory */
 static unsigned char order[MAXN];       /* their order on the screen */
 static unsigned char nents, sel, top;
+/* the directories, first in the list, then a line, then the files: top
+   counts rows of the list with that line */
+static unsigned char ndirs, sep;
+#define VPOS(i) ((i) + (sep && (i) >= ndirs))
 static char *message;                   /* shown once instead of the path */
 static char buf[256];                   /* copies go through it */
 
@@ -134,7 +139,7 @@ read_dir(void)
   unsigned char i, j, t;
   char full_[FILEDLG_PATHLEN + NAMEW + 2];
 
-  nents = sel = top = 0;
+  nents = sel = top = ndirs = sep = 0;
   d = opendir(path);
   if(d == NULL) {
     message = "Cannot read the directory";
@@ -164,6 +169,9 @@ read_dir(void)
       order[j - 1] = t;
     }
   }
+  for(ndirs = 0; ndirs < nents && ents[order[ndirs]].dir; ++ndirs) {
+  }
+  sep = ndirs > 0 && ndirs < nents;
 }
 
 /*---------------------------------------------------------------------------*/
@@ -202,22 +210,28 @@ show(void)
     memcpy(pathtext, line, TW);
     CTK_WIDGET_REDRAW(&pathlabel);
   }
-  if(sel < top) {
-    top = sel;
-  } else if(sel >= top + NL) {
-    top = sel - NL + 1;
+  if(VPOS(sel) < top) {
+    top = sel == 0 ? 0 : VPOS(sel);
+  } else if(VPOS(sel) >= top + NL) {
+    top = VPOS(sel) - NL + 1;
   }
   for(r = 0; r < NL; ++r) {
-    unsigned char i = top + r;
+    unsigned char v = top + r, i = v - (sep && v > ndirs);
     memset(line, ' ', TW);
-    if(i < nents) {
+    if(sep && v == ndirs) {             /* between directories and files */
+      memset(line + 1, '-', TW - 2);
+    } else if(i < nents) {
       struct entry __far *e = &ents[order[i]];
-      unsigned char w = TW - SIZEW - 2;
+      unsigned char w = TW - SIZEW - 4;
+      /* a directory: the folder sign of the desktop's fonts (127) */
+      if(e->dir) {
+        line[1] = 127;
+      }
       for(k = 0; k < w && e->name[k]; ++k) {
-        line[1 + k] = e->name[k];
+        line[3 + k] = e->name[k];
       }
       if(e->dir) {
-        line[1 + k] = '/';
+        line[3 + k] = '/';
       } else {
         char s[10];
         memset(s, ' ', sizeof(s));
@@ -472,13 +486,19 @@ click(void)
 {
   int r = (int)ctk_mouse_ytoc(ctk_mouse_y()) - (window.y + 2) - 2;
   int x = (int)ctk_mouse_xtoc(ctk_mouse_x()) - (window.x + 1);
-  if(r < 0 || r >= NL || x < 0 || x >= TW || top + r >= nents) {
+  unsigned char v, i;
+  if(r < 0 || r >= NL || x < 0 || x >= TW) {
     return;
   }
-  if(top + r == sel) {
+  v = top + r;
+  i = v - (sep && v > ndirs);
+  if((sep && v == ndirs) || i >= nents) {
+    return;                             /* the line, or below the list */
+  }
+  if(i == sel) {
     open_sel();                         /* a second click */
   } else {
-    choose(top + r);
+    choose(i);
   }
 }
 

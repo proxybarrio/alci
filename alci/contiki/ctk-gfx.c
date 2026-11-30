@@ -846,6 +846,13 @@ load_bios_font(void)
       bfont[i][r] = f[(unsigned short)(i + 32) * CH + r];
     }
   }
+  /* 127: a folder (files.c), in place of the BIOS's house: a tab, then
+     a box as high as the small letters */
+  for(r = 0; r < CH; ++r) {
+    unsigned char t = CH / 2 - 2, e = t + (CH > 14 ? 6 : 5);
+    bfont[95][r] = r == t ? 0x70 : r == t + 1 || r == e ? 0xfe :
+      r > t + 1 && r < e ? 0x82 : 0;
+  }
 }
 #endif
 
