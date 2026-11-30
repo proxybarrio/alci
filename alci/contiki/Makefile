@@ -147,6 +147,9 @@ fetch:
 	git -C contiki-1.x apply ../patches/www-pagekeys.patch
 	# a screen of a kept page drawn once (the empty window was drawn first)
 	git -C contiki-1.x apply ../patches/www-onedraw.patch
+	# screens of a kept page: from a checkpoint before them instead of the
+	# top, and the one below laid out ahead while the desktop is idle
+	git -C contiki-1.x apply ../patches/www-screens.patch
 
 clean:
 	rm -rf $(PROGS) obj-* lib exports.list exports.c

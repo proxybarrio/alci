@@ -1,0 +1,405 @@
+diff --git a/contiki/apps/htmlparser.c b/contiki/apps/htmlparser.c
+index 852f063..3696867 100644
+--- a/contiki/apps/htmlparser.c
++++ b/contiki/apps/htmlparser.c
+@@ -357,6 +357,32 @@ attr_entities(char *v)
+   *d = 0;
+ }
+ /*-----------------------------------------------------------------------------------*/
++/* (ALCI) The parser's state saved and restored: the browser goes on
++   from the start of a screen of a page it keeps, instead of the top. */
++unsigned
++htmlparser_statesize(void)
++{
++  return sizeof(s);
++}
++void
++htmlparser_save(char __far *to)
++{
++  const char *f = (const char *)&s;
++  unsigned n = sizeof(s);
++  while(n-- > 0) {
++    *to++ = *f++;
++  }
++}
++void
++htmlparser_restore(const char __far *from)
++{
++  char *t = (char *)&s;
++  unsigned n = sizeof(s);
++  while(n-- > 0) {
++    *t++ = *from++;
++  }
++}
++/*-----------------------------------------------------------------------------------*/
+ static void 
+ endtagfound(void)
+ {
+diff --git a/contiki/apps/www.c b/contiki/apps/www.c
+index 44aaa2d..0b247ca 100644
+--- a/contiki/apps/www.c
++++ b/contiki/apps/www.c
+@@ -35,6 +35,8 @@
+ 
+ #include <string.h>
+ #include <malloc.h>
++#include <stddef.h>
++#include "desk.h"
+ 
+ #include "ek.h"
+ #include "ctk.h"
+@@ -164,6 +166,38 @@ static unsigned char plain;             /* text/plain: lines as they are */
+ static char plainword[WWW_CONF_WEBPAGE_MAXW];
+ static unsigned char plainlen;
+ 
++/* (ALCI) Screens of a kept page. Down goes SCR_STEP lines further. A
++   checkpoint before the start of each screen (the parser's state, where
++   it was in pagebuf) lets a screen be laid out from there instead of the
++   top; three screens laid out (the one shown, the one above, the one
++   below, made while the desktop is idle) are shown again by copying them
++   back. Without the far memory for them, the page is laid out from the
++   top as before. */
++#define SCR_STEP (WWW_CONF_WEBPAGE_HEIGHT - 4)
++#define MAXCP 16
++unsigned htmlparser_statesize(void);
++void htmlparser_save(char __far *to);
++void htmlparser_restore(const char __far *from);
++struct cpoint {
++  unsigned off;                         /* in pagebuf, after this state */
++  unsigned short pagey;
++  unsigned char x, renderstate, plainlen, ok;
++  char plainword[WWW_CONF_WEBPAGE_MAXW];
++};
++static char __far *cpbuf;               /* MAXCP checkpoints */
++static unsigned cpsize;
++static unsigned char cpwant;            /* checkpoints taken while laying out */
++struct snaphead {
++  unsigned short firsty;
++  unsigned char ok, more, n;
++};
++#define SNAP_CUR  0
++#define SNAP_UP   1
++#define SNAP_DOWN 2
++static char __far *snapbuf;             /* three screens */
++static unsigned snapsize;
++static void page_done(void);
++
+ static unsigned char count;
+ static char receivingmsgs[4][23] = {
+   "Receiving web page ...",
+@@ -307,43 +341,141 @@ page_parse(char *data, u16_t len)
+     htmlparser_parse(data, len);
+   }
+ }
+-/* What has come of the page, kept while it fits. */
+ static void
+-page_keep(char *data, u16_t len)
++fcopy_to(char __far *d, const void *src, unsigned n)
+ {
+-  static const unsigned sizes[] = {49152U, 32768U, 16384U};
+-  unsigned char i;
+-
+-  if(pagestate != PAGE_LOADING) {
+-    return;
++  const char *s = src;
++  while(n-- > 0) {
++    *d++ = *s++;
+   }
+-  for(i = 0; pagebuf == NULL && i < sizeof(sizes) / sizeof(sizes[0]); ++i) {
+-    pagebuf = fmemalloc(sizes[i]);
+-    pagesize = sizes[i];
++}
++static void
++fcopy_from(void *dst, const char __far *s, unsigned n)
++{
++  char *d = dst;
++  while(n-- > 0) {
++    *d++ = *s++;
+   }
+-  if(pagebuf == NULL || len > pagesize - pagelen) {
+-    pagestate = PAGE_TOOLONG;
++}
++/* the far memory for checkpoints and screens: none if short of it */
++static void
++screens_alloc(void)
++{
++  if(cpbuf == NULL) {
++    cpsize = sizeof(struct cpoint) + htmlparser_statesize();
++    snapsize = sizeof(struct snaphead) + sizeof(webpage) +
++      sizeof(pagewidgets) + sizeof(pagewidgetattribs);
++    cpbuf = fmemalloc(MAXCP * cpsize + 3 * snapsize);
++    if(cpbuf != NULL) {
++      snapbuf = cpbuf + MAXCP * cpsize;
++    }
++  }
++}
++/* a new page: nothing of it laid out yet */
++static void
++screens_forget(void)
++{
++  unsigned char i;
++  if(cpbuf != NULL) {
++    for(i = 0; i < MAXCP; ++i) {
++      cpbuf[i * cpsize + offsetof(struct cpoint, ok)] = 0;
++    }
++    for(i = 0; i < 3; ++i) {
++      snapbuf[i * snapsize + offsetof(struct snaphead, ok)] = 0;
++    }
++  }
++}
++/* the screen laid out now into slot i, and back */
++static void
++snap_save(unsigned char i)
++{
++  struct snaphead h;
++  char __far *p;
++  if(snapbuf == NULL) {
+     return;
+   }
+-  while(len-- > 0) {
+-    pagebuf[pagelen++] = *data++;
++  p = snapbuf + i * snapsize;
++  h.firsty = firsty;
++  h.ok = 1;
++  h.more = more;
++  h.n = pagewidgetptr;
++  fcopy_to(p, &h, sizeof(h));
++  p += sizeof(h);
++  fcopy_to(p, webpage, sizeof(webpage));
++  p += sizeof(webpage);
++  fcopy_to(p, pagewidgets, sizeof(pagewidgets));
++  p += sizeof(pagewidgets);
++  fcopy_to(p, pagewidgetattribs, sizeof(pagewidgetattribs));
++}
++static unsigned char
++snap_find(unsigned short fy)
++{
++  struct snaphead h;
++  unsigned char i;
++  for(i = 0; snapbuf != NULL && i < 3; ++i) {
++    fcopy_from(&h, snapbuf + i * snapsize, sizeof(h));
++    if(h.ok && h.firsty == fy) {
++      return i;
++    }
+   }
++  return 0xff;
+ }
+-static void page_done(void);
+-/* The part of the kept page from line firsty. */
+ static void
+-page_show(void)
++snap_restore(unsigned char i)
++{
++  struct snaphead h;
++  const char __far *p = snapbuf + i * snapsize;
++  unsigned char k;
++  fcopy_from(&h, p, sizeof(h));
++  p += sizeof(h);
++  ctk_window_clear(&mainwindow);
++  make_window();
++  fcopy_from(webpage, p, sizeof(webpage));
++  p += sizeof(webpage);
++  fcopy_from(pagewidgets, p, sizeof(pagewidgets));
++  p += sizeof(pagewidgets);
++  fcopy_from(pagewidgetattribs, p, sizeof(pagewidgetattribs));
++  pagewidgetptr = h.n;
++  for(k = 0; k < h.n; ++k) {
++    CTK_WIDGET_ADD(&mainwindow, &pagewidgets[k]);
++  }
++  firsty = h.firsty;
++  more = h.more;
++}
++/* a checkpoint for screen k, taken where the parser is now */
++static void
++cp_take(unsigned char k, unsigned off)
++{
++  struct cpoint c;
++  char __far *p = cpbuf + k * cpsize;
++  c.off = off;
++  c.pagey = pagey;
++  c.x = x;
++#if WWW_CONF_RENDERSTATE
++  c.renderstate = renderstate;
++#endif
++  c.plainlen = plainlen;
++  memcpy(c.plainword, plainword, sizeof(c.plainword));
++  c.ok = 1;
++  fcopy_to(p, &c, sizeof(c));
++  htmlparser_save(p + sizeof(c));
++}
++/* lay out the screen from line fy of the kept page into webpage and the
++   page widgets, from the last checkpoint before it; no drawing */
++static void
++page_layout(unsigned short fy)
+ {
+-  static char chunk[128];
+-  unsigned at, n, i;
++  static char chunk[32];
++  struct cpoint c;
++  unsigned at = 0, n, i;
++  unsigned char k, from = 0;
+ 
+-  /* (ALCI) as start_loading, without drawing the empty window: the page
+-     is drawn once, at the end */
+   loading = 1;
+   more = 0;
+   x = y = 0;
+   pagey = 0;
+   webpageptr = webpage;
++  pagewidgetptr = 0;
+   ctk_window_clear(&mainwindow);
+   make_window();
+   memset(webpage, 0, WWW_CONF_WEBPAGE_WIDTH * WWW_CONF_WEBPAGE_HEIGHT);
+@@ -352,16 +484,99 @@ page_show(void)
+ #if WWW_CONF_RENDERSTATE
+   renderstate = HTMLPARSER_RENDERSTATE_NONE;
+ #endif /* WWW_CONF_RENDERSTATE */
+-  for(at = 0; at < pagelen && loading; at += n) {
++  firsty = fy;
++  /* the last checkpoint before the screen */
++  for(k = fy / SCR_STEP; cpbuf != NULL && k > 0; --k) {
++    if(k < MAXCP) {
++      fcopy_from(&c, cpbuf + k * cpsize, sizeof(c));
++      if(c.ok && c.pagey <= fy) {
++        htmlparser_restore(cpbuf + k * cpsize + sizeof(c));
++        at = c.off;
++        pagey = c.pagey;
++        x = c.x;
++#if WWW_CONF_RENDERSTATE
++        renderstate = c.renderstate;
++#endif
++        plainlen = c.plainlen;
++        memcpy(plainword, c.plainword, sizeof(plainword));
++        from = k;
++        break;
++      }
++    }
++  }
++  /* checkpoints for the screens on the way, a line or two before each */
++  cpwant = from + 1;
++  for(; at < pagelen && loading; at += n) {
+     n = pagelen - at < sizeof(chunk) ? pagelen - at : sizeof(chunk);
+     for(i = 0; i < n; ++i) {
+       chunk[i] = pagebuf[at + i];
+     }
+     page_parse(chunk, n);
++    if(cpbuf != NULL && cpwant < MAXCP && pagey + 3 >= cpwant * SCR_STEP) {
++      if(pagey < cpwant * SCR_STEP) {
++        cp_take(cpwant, at + n);
++      }
++      ++cpwant;
++    }
+   }
+   if(plain) {
+     plain_word();
+   }
++  loading = 0;
++}
++/* the desktop is idle: the screen below the one shown laid out ahead */
++static void
++page_ahead(void)
++{
++  struct ctk_widget *f = mainwindow.focused;
++  unsigned short fy = firsty;
++  unsigned char m = more;
++  if(pagestate != PAGE_KEPT || !more || loading || snapbuf == NULL ||
++     snap_find(firsty + SCR_STEP) != 0xff) {
++    return;
++  }
++  snap_save(SNAP_CUR);
++  page_layout(fy + SCR_STEP);
++  snap_save(SNAP_DOWN);
++  snap_restore(SNAP_CUR);               /* the one shown, as it was */
++  firsty = fy;
++  more = m;
++  mainwindow.focused = f;
++}
++static struct desk_hook hook = {NULL, NULL, NULL, page_ahead, NULL, NULL};
++
++/* What has come of the page, kept while it fits. */
++static void
++page_keep(char *data, u16_t len)
++{
++  static const unsigned sizes[] = {49152U, 32768U, 16384U};
++  unsigned char i;
++
++  if(pagestate != PAGE_LOADING) {
++    return;
++  }
++  for(i = 0; pagebuf == NULL && i < sizeof(sizes) / sizeof(sizes[0]); ++i) {
++    pagebuf = fmemalloc(sizes[i]);
++    pagesize = sizes[i];
++  }
++  if(pagebuf == NULL || len > pagesize - pagelen) {
++    pagestate = PAGE_TOOLONG;
++    return;
++  }
++  while(len-- > 0) {
++    pagebuf[pagelen++] = *data++;
++  }
++}
++/* The part of the kept page from line firsty: laid out before, or now. */
++static void
++page_show(void)
++{
++  unsigned char i = snap_find(firsty);
++  if(i != 0xff) {
++    snap_restore(i);
++  } else {
++    page_layout(firsty);
++  }
+   page_done();
+ }
+ /*-----------------------------------------------------------------------------------*/
+@@ -543,6 +758,11 @@ quit(void)
+     fmemfree(pagebuf);
+     pagebuf = NULL;
+   }
++  if(cpbuf != NULL) {
++    fmemfree(cpbuf);
++    cpbuf = snapbuf = NULL;
++  }
++  desk_hook_remove(&hook);
+   pagestate = PAGE_NONE;
+   ctk_window_close(&mainwindow);
+   ek_exit();
+@@ -604,7 +824,7 @@ EK_EVENTHANDLER(www_eventhandler, ev, data)
+ #endif /* WWW_CONF_HOMEPAGE */    
+     CTK_WIDGET_FOCUS(&mainwindow, &urlentry);
+ 
+-
++    desk_hook_add(&hook);               /* (ALCI) page_ahead */
+     ctk_window_open(&mainwindow);
+     
+   } else if(ev == ctk_signal_widget_activate) {
+@@ -626,13 +846,18 @@ EK_EVENTHANDLER(www_eventhandler, ev, data)
+ 	if(!more) {
+ 	  return;
+ 	}
+-	firsty += WWW_CONF_WEBPAGE_HEIGHT - 4;
++	if(pagestate == PAGE_KEPT) {
++	  snap_save(SNAP_UP);           /* for Up */
++	}
++	firsty += SCR_STEP;
+       } else {
+ 	if(firsty == 0) {
+ 	  return;
+ 	}
+-	firsty = firsty > WWW_CONF_WEBPAGE_HEIGHT - 4 ?
+-	  firsty - (WWW_CONF_WEBPAGE_HEIGHT - 4) : 0;
++	if(pagestate == PAGE_KEPT) {
++	  snap_save(SNAP_DOWN);         /* for Down */
++	}
++	firsty = firsty > SCR_STEP ? firsty - SCR_STEP : 0;
+       }
+       if(pagestate == PAGE_KEPT) {
+ 	page_show();
+@@ -821,6 +1046,8 @@ webclient_connected(void)
+   show_statustext("Request sent...");
+   set_url(webclient_hostname(), webclient_port(), webclient_filename());
+   /* (ALCI) the page kept from the start, a new copy */
++  screens_alloc();
++  screens_forget();
+   pagestate = PAGE_LOADING;
+   pagelen = 0;
+   plainlen = 0;

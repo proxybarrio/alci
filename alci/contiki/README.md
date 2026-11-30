@@ -115,7 +115,15 @@ are told on the status line, the cursor back in the address
 (`patches/www-page.patch`). Links with `../` go up a directory. The
 home page is FrogFind (`http://frogfind.com/`), the web simplified for
 old computers over HTTP. It is loaded from disk (`www.prg`, 13 KB) when
-opened. PgDn and PgUp page it as Down and Up, also from the address
+opened. Each screen is laid out from a checkpoint just before it (the
+parser's state, saved on the way) instead of from the top, and the screen
+below the one shown is laid out ahead while the desktop is idle; the
+one shown and the one above are kept too (far memory, about 30 KB with
+the checkpoints; without it, from the top as before). Down and Up then
+only draw: on the 86Box XT 0.6 s with CGA, 0.9 to 1.25 s with VGA
+(drawing the window alone takes 0.9 s there), from 2.5 to 2.8 s
+before (`patches/www-onedraw.patch`, `patches/www-screens.patch`).
+PgDn and PgUp page it as Down and Up, also from the address
 (`patches/www-pagekeys.patch`: CTK hands those two keys to the program
 instead of the text entry).
 
