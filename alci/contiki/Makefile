@@ -17,7 +17,6 @@ CFLAGS = -DWITH_ASCII -melks-libc -mtune=i8086 -mcmodel=small -mno-segment-reloc
 LDFLAGS = -melks-libc -mtune=i8086 -mcmodel=small -mno-segment-relocation-stuff -maout-heap=0x3000 -maout-stack=0x1000
 VPATH = $(CONTIKI)/ctk $(CONTIKI)/ek $(CONTIKI)/lib $(CONTIKI)/apps $(TOPDIR)/elks/fs
 COMMON = main.c ctk.c ek.c arg.c timer.c program-handler.c mouse.c net-elks.c \
-	about-dsc.c calc-dsc.c edit-dsc.c term-dsc.c files-dsc.c www-dsc.c \
 	loader-elks.c ldr.S exports.c lzsa1dec.S
 # The programs, loaded from /lib/ctk when opened (loader-elks.c,
 # tools/mkmod.py): one file each for every screen, sized at run time.
@@ -49,8 +48,8 @@ PROGS = desk ctk ctk-cga4 ctk-ega ctk-vga ctk-mcga ctk-tandy ctk-tandy4 ctk-herc
 ICONFILES = $(patsubst %,lib/icons-%.bin,cga cga4 ega vga mcga tandy tandy4 herc att ega2 vga2 t1200)
 all: $(PROGS) $(PRGS) $(LIBS) $(ICONFILES)
 
-lib/any.lib: $(MODS:%=lib/%.prg) $(ICONFILES) tools/mklib.py
-	python3 tools/mklib.py $@ $(MODS:%=lib/%.prg) $(ICONFILES)
+lib/any.lib: $(MODS:%=lib/%.prg) $(ICONFILES) programs tools/mklib.py
+	python3 tools/mklib.py $@ $(MODS:%=lib/%.prg) $(ICONFILES) programs
 
 HDRS = elks/ctk-conf.h elks/ctk-arch.h elks/www-conf.h gfx.h desk.h mouse.h filedlg.h watch.h
 obj-mod/%.o: %.c $(HDRS)

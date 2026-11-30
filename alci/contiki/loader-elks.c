@@ -312,6 +312,9 @@ ldr_set_dir(const char *argv0)
    else on its own in the same directory. Library: "CB", the number of
    entries, then per entry its name (16 bytes, NUL padded) and its offset
    (32 bits), then the files (tools/mklib.py). */
+/* the size of the file ldr_open found last */
+unsigned ldr_size;
+
 int
 ldr_open(const char *name)
 {
@@ -319,6 +322,8 @@ ldr_open(const char *name)
   struct { char m[2]; unsigned n; } h;
   struct { char name[16]; unsigned long off; } e[8];
   unsigned i, k, left;
+  unsigned long off = 0;
+  unsigned char found = 0;
   int fd;
 
   strcpy(path, ldr_dir);
@@ -331,18 +336,32 @@ ldr_open(const char *name)
           break;
         }
         for(i = 0; i < k; ++i) {
-          if(strncmp(e[i].name, name, sizeof(e[i].name)) == 0) {
-            lseek(fd, e[i].off, SEEK_SET);
+          if(found) {                   /* the next one: where it ends */
+            ldr_size = e[i].off - off;
+            lseek(fd, off, SEEK_SET);
             return fd;
           }
+          if(strncmp(e[i].name, name, sizeof(e[i].name)) == 0) {
+            found = 1;
+            off = e[i].off;
+          }
         }
+      }
+      if(found) {                       /* the last one: to the end */
+        ldr_size = lseek(fd, 0, SEEK_END) - off;
+        lseek(fd, off, SEEK_SET);
+        return fd;
       }
     }
     close(fd);
   }
   strcpy(path, ldr_dir);
   strcat(path, name);
-  return open(path, O_RDONLY);
+  if((fd = open(path, O_RDONLY)) >= 0) {
+    ldr_size = lseek(fd, 0, SEEK_END);
+    lseek(fd, 0, SEEK_SET);
+  }
+  return fd;
 }
 
 unsigned char

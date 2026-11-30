@@ -1,0 +1,11 @@
+# The desktop's programs (Alci): read at start from /lib/ctk/any.lib,
+# where the release puts this file. One a line:
+#   menu name|description|program file|icon|1 on the desktop, 0 menu only
+# The icons go from the bottom of the column up, in the reverse of this
+# order; at most 10 programs.
+About|About Contiki|about.prg|about|1
+Files|File manager|files.prg|directory|1
+Editor|Text editor|edit.prg|editor|1
+Shell|Shell|term.prg|shell|1
+Calculator|Calculator|calc.prg|calculator|1
+Web browser|The Contiki web browser|www.prg|www|1

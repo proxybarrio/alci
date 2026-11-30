@@ -72,7 +72,7 @@ SCREENS=$(for f in $ALL; do [ $f = desk ] || screen $f; done)
 mklib() {     # mklib <out> <screen>...: the desktop's programs and these icons
   local o=$1 t i=""; shift
   for t in "$@"; do i="$i alci/contiki/lib/icons-$t.bin"; done
-  python3 alci/contiki/tools/mklib.py $o $(ls alci/contiki/lib/*.prg) $i > /dev/null
+  python3 alci/contiki/tools/mklib.py $o $(ls alci/contiki/lib/*.prg) $i alci/contiki/programs > /dev/null
 }
 mklib $CTK/full.lib $SCREENS
 desktop() {   # desktop <image> <must|fit> <own|all> <KB kept free> <program>...

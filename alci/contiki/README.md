@@ -85,6 +85,12 @@ drawing too); without the file the icons show their titles only. The
 benchmarks report with a small function of their own instead of
 `printf`, 2 KB less in every desktop.
 
+The programs on the desktop and in its menu are read at start from the
+`programs` entry of `any.lib` (the file `programs` here), as Contiki on
+the C64 read its `.dsc` files: one a line, menu name, description,
+program file, icon, and 1 for an icon on the desktop or 0 for the menu
+only. Without that entry the desktop has the same list built in.
+
 Web browser (2026-11-29): Contiki's own browser (`www.c` and its HTML
 parser, BSD licence, Adam Dunkels) on the desktop and in the menu as
 "Web browser", on every screen. URLs may give a port (`http://host:8080/`,

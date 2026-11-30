@@ -20,14 +20,7 @@
 #include "program-handler.h"
 #include "clock.h"
 
-#include "about-dsc.h"
-#include "calc-dsc.h"
-#include "edit-dsc.h"
-#include "term-dsc.h"
-#include "files-dsc.h"
-#ifdef HAVE_WWW
-#include "www-dsc.h"
-#endif
+#include "dsc.h"
 #include "tcpip.h"
 #include "desk.h"
 #include "gfx.h"
@@ -40,7 +33,6 @@ void ctk_window_moveto(struct ctk_window *w, unsigned char x, unsigned char y);
 unsigned char ctk_desktop_empty(void);
 
 void ctk_cga_exit(void);
-extern struct ctk_icon about_icon, calc_icon, edit_icon, term_icon, files_icon, www_icon;
 
 /* the programs built into the desktop, started without loading (none
    now: they are all loaded from /lib/ctk when opened, loader-elks.c) */
@@ -94,6 +86,7 @@ static struct gfx_icon icons[NICONS];
 static char iconnames[NICONS][12];
 static unsigned char nicons;
 int ldr_open(const char *name);                         /* loader-elks.c */
+extern unsigned ldr_size;
 void ldr_set_dir(const char *argv0);
 unsigned int lzsa1_decompress(unsigned src_seg, unsigned dst_seg,  /* elks/fs */
                               unsigned src_len, unsigned dst_len);
@@ -166,6 +159,77 @@ set_icon(struct ctk_icon *icon, const char *name)
     }
   }
   icon->bitmap = NULL;                  /* title only */
+}
+
+/* The desktop's programs, read at start from "programs" in any.lib, as
+   Contiki on the C64 read its .dsc files: one a line,
+     menu name|description|program file|icon|1 on the desktop, 0 menu only
+   ('#' starts a comment). The icons are placed from the bottom of the
+   column up in the reverse of this order. Without that file, this list. */
+#define MAXPROGS 10                     /* program-handler.c MAX_NUMDSCS */
+static const char programs_builtin[] =
+  "About|About Contiki|about.prg|about|1\n"
+  "Files|File manager|files.prg|directory|1\n"
+  "Editor|Text editor|edit.prg|editor|1\n"
+  "Shell|Shell|term.prg|shell|1\n"
+  "Calculator|Calculator|calc.prg|calculator|1\n"
+  "Web browser|The Contiki web browser|www.prg|www|1\n";
+static struct dsc progs[MAXPROGS];
+static struct ctk_icon progicons[MAXPROGS];
+static char progtext[640];
+
+/* the next field of a line, cut at '|' or the line's end */
+static char *
+field(char **s)
+{
+  char *f = *s;
+  while(**s && **s != '|' && **s != '\n') {
+    ++*s;
+  }
+  if(**s == '|') {
+    *(*s)++ = 0;
+  }
+  return f;
+}
+static void
+load_programs(void)
+{
+  int fd = ldr_open("programs");
+  unsigned n = 0;
+  unsigned char k = 0;
+  char *s, *menu, *icon, *end;
+
+  if(fd >= 0) {
+    n = ldr_size < sizeof(progtext) - 1 ? ldr_size : sizeof(progtext) - 1;
+    n = read(fd, progtext, n);
+    close(fd);
+  }
+  if(fd < 0 || (int)n <= 0) {
+    strcpy(progtext, programs_builtin);
+    n = sizeof(programs_builtin) - 1;
+  }
+  progtext[n] = 0;
+  for(s = progtext; *s && k < MAXPROGS; s = end) {
+    for(end = s; *end && *end != '\n'; ++end) {
+    }
+    if(*end) {
+      *end++ = 0;                       /* the line ends here */
+    }
+    if(*s == '#' || *s == 0 || *s == '\r') {
+      continue;
+    }
+    menu = field(&s);
+    progs[k].description = field(&s);
+    progs[k].prgname = field(&s);
+    icon = field(&s);
+    progs[k].icon = &progicons[k];
+    progicons[k].type = CTK_WIDGET_ICON;
+    progicons[k].title = menu;
+    progicons[k].owner = EK_ID_NONE;
+    set_icon(&progicons[k], icon);
+    program_handler_add(&progs[k], menu, *s != '0');
+    ++k;
+  }
 }
 
 extern unsigned char ctk_cga_wallpaper;
@@ -701,25 +765,7 @@ main(int argc, char **argv)
   ctk_init();
   program_handler_init();
   load_icons();
-  set_icon(&files_icon, "directory");
-  set_icon(&edit_icon, "editor");
-  set_icon(&term_icon, "shell");
-  set_icon(&calc_icon, "calculator");
-  set_icon(&about_icon, "about");
-#ifdef HAVE_WWW
-  set_icon(&www_icon, "www");
-#endif
-  /* five icons, placed from the bottom of the column up in the reverse of
-     this order: About comes last, so where the column holds four it starts
-     a second column (CTK's arrange_icons) and is first in the menu */
-  program_handler_add(&about_dsc, "About", 1);
-  program_handler_add(&files_dsc, "Files", 1);
-  program_handler_add(&edit_dsc, "Editor", 1);
-  program_handler_add(&term_dsc, "Shell", 1);
-  program_handler_add(&calc_dsc, "Calculator", 1);
-#ifdef HAVE_WWW
-  program_handler_add(&www_dsc, "Web browser", 1);
-#endif
+  load_programs();
 
   if(argc > 1 && strcmp(argv[1], "-b") == 0) {
     /* Benchmark: timings in ms, printed after going back to text mode. */
