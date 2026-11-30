@@ -233,8 +233,8 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   at boot (7184 bytes in its own aligned area, `elks-small.ld`; QEMU: 488
   to 495 KB of memory) and takes FAT out of the file systems, so a mount
   says "No such device". For DOS floppies without the kernel FAT code
-  there is `dos` (elkscmd/disk_utils/dos.c, 4.5 KB, on 720K and larger
-  images): ls, get, put and rm on FAT12/16 in user space, tested in QEMU
+  there is `dos` (elkscmd/disk_utils/dos.c, 4.8 KB, 4 KB packed,
+  on 720K disk 1 only: the release script puts it there): ls, get, put and rm on FAT12/16 in user space, tested in QEMU
   with `nofat` (both FAT copies stay equal). The network drivers already go when no card is
   found; the rest of the network code is near text.
   Editor on 256 KB (2026-11-28): `CONFIG_EXEC_LOWMEM` and `kilo` started

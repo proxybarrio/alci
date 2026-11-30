@@ -23,7 +23,9 @@
 #define SECT 512
 static int fd;
 static unsigned char bs[SECT], sect[SECT];
+/* from sbrk(), not malloc(): the allocator would add 760 bytes */
 static unsigned char *fat;
+static char *buf;                       /* one cluster */
 static unsigned spc, nfats, rootents, spf, fat16;
 static unsigned long fatstart, rootstart, datastart;
 static unsigned clsize, nclusters;
@@ -107,7 +109,7 @@ static void openfs(const char *dev, int mode)
     if (!spf || spf > 64)
         die("FAT too large (FAT32 or a large disk)");
     n = spf * SECT;
-    if (!(fat = malloc(n)) || !malloc(clsize))
+    if ((fat = sbrk(n)) == (void *)-1 || (buf = sbrk(clsize)) == (void *)-1)
         die("not enough memory");
     rd(fatstart, fat, n);
 }
@@ -231,7 +233,6 @@ static void get(unsigned dir, const char *n, const char *to)
     int k = find(dir, n), o;
     unsigned c;
     unsigned long size;
-    char *buf = malloc(clsize);
     if (k < 0 || sect[k + 11] & 0x10)
         die("no such file");
     c = sect[k + 26] | sect[k + 27] << 8;
@@ -266,7 +267,6 @@ static void put(const char *from, unsigned dir, const char *n)
     int in, k;
     unsigned i, first = 0, prev = 0, c = 2, got;
     unsigned long size = 0, at;
-    char *buf = malloc(clsize);
     struct stat st;
     unsigned long t, dd;
     unsigned y, m;

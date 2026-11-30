@@ -46,6 +46,9 @@ CTK=$(mktemp -d); PWD_TOP=$(pwd)
 for f in desk ctk ctk-cga4 ctk-ega ctk-vga ctk-mcga ctk-tandy ctk-tandy4 ctk-herc ctk-att ctk-ega2 ctk-vga2 ctk-t1200; do
   cp alci/contiki/$f $CTK/
 done
+# dos (reads DOS disks when /bootopts has nofat): 720K disk 1 only, the
+# disk of the small machines that need nofat; packed with the desktop
+cp elkscmd/disk_utils/dos $CTK/
 # Alci's LZSA1 packer, as for the other programs on the images (decoded in
 # place, fast); not elks-compress, whose format takes 42 s instead of 6.6 s
 # to decode the desktop on the XT
@@ -116,6 +119,7 @@ DISK2="ctk-t1200 ctk-cga4 ctk-ega ctk-vga ctk-herc ctk-mcga ctk-tandy ctk-tandy4
 alci/scripts/mkextra.sh $OUT/$N-fd720-disk1.img $OUT/$N-fd1440.img \
   $OUT/$N-fd720-disk2.img $OUT/$N-fd720-disk3.img \
   $(( $(cd $CTK && kbytes $DISK2) + $(kbytes $CTK/full.lib) + 2 ))
+$MFS $OUT/$N-fd720-disk1.img cp $CTK/dos /bin/dos > /dev/null
 desktop $OUT/$N-fd720-disk1.img must own 32 desk ctk
 desktop $OUT/$N-fd720-disk2.img must all 8 $DISK2
 # the larger floppies hold everything else: CGA and VGA only (a 720K
