@@ -7,18 +7,12 @@
 #   the others on disk 2, as many as fit on the larger floppies;
 #   720K for 256 KB machines (alci/elks.config without sockets, network
 #   drivers and FAT, with CONFIG_EXEC_LOWMEM; kilo started with exec);
-#   32 MB hard disk (MBR) with alci/elks.config plus CONFIG_EXEC_OS2 and
-#   Bobcat (decided 2026-11-22: OS/2 loader, +1696 resident bytes, on the
-#   hard disk image only).
-# Needs OpenWatcom for Bobcat: WATCOM=<dir> and its binl64 on PATH.
+#   32 MB hard disk (MBR) with the same kernel and ELKSWeb (Bobcat and
+#   the OS/2 program loader it needed were dropped 2026-11-30).
 # Leaves .config and the kernel as alci/elks.config builds them.
 set -e
 OUT=$1; VER=$2
 [ -n "$OUT" ] && [ -n "$VER" ] || { echo "usage: $0 <outdir> <version>"; exit 1; }
-# NOBOBCAT=1: a local check without OpenWatcom, the hard disk without Bobcat
-[ -n "$WATCOM" ] || [ -n "$NOBOBCAT" ] || { echo "WATCOM not set (OpenWatcom needed for Bobcat)"; exit 1; }
-BOBCAT_REPO=https://github.com/rafael2k/bobcat
-BOBCAT_REV=d642c3fba7668b223a673b71041c2f7c1418e822
 ELKSWEB_REPO=https://github.com/l00nix/elksweb
 ELKSWEB_REV=ea49d560059b38beb05f118032874f7e442e594d
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -131,16 +125,6 @@ desktop $OUT/$N-fd1200.img fit own 16 ctk-vga
 desktop $OUT/$N-fd1440.img must own 16 desk ctk
 desktop $OUT/$N-fd1440.img fit own 16 ctk-vga
 
-if [ -z "$NOBOBCAT" ]; then
-echo "Bobcat"
-mkdir -p extapps
-[ -d extapps/bobcat ] || git clone -q $BOBCAT_REPO extapps/bobcat
-git -C extapps/bobcat fetch -q origin
-git -C extapps/bobcat checkout -q $BOBCAT_REV
-./buildext.sh owc_libc >> $LOG 2>&1
-( cd extapps/bobcat/src && make -f Makefile.elks clean && make -f Makefile.elks ) >> $LOG 2>&1
-fi
-
 echo "ELKSWeb"
 # graphical web browser (GPL-2.0-or-later), hard disk image only: built
 # with the flags of its toolchain/build-app.sh, its scripts not run
@@ -158,28 +142,17 @@ ia16-elf-gcc -march=i8086 -mtune=i8086 -mcmodel=medium -melks-libc -Os \
 ( cd $E && git archive --format=tar.gz --prefix=elksweb-$ELKSWEB_REV/ $ELKSWEB_REV ) > $OUT/elksweb-source-$ELKSWEB_REV.tar.gz
 
 echo "hard disk image"
-sed -e 's/^# CONFIG_EXEC_OS2 is not set/CONFIG_EXEC_OS2=y/' alci/elks.config > /tmp/alci-hd.config
-grep -q '^CONFIG_EXEC_OS2=y' /tmp/alci-hd.config
-kernel /tmp/alci-hd.config
+# the kernel of the floppies (alci/elks.config), still built
 make -C image hd32-minix >> $LOG 2>&1
 H=image/hd32-minix.img
-[ -n "$NOBOBCAT" ] || $MFS $H cp extapps/bobcat/src/bobcat /bin/bobcat > /dev/null
 desktop $H must own 32 $ALL
 $MFS $H cp $CTK/elksweb-bin /bin/elksweb > /dev/null
 has $H /lib/web || $MFS $H mkdir /lib/web > /dev/null
 for f in welcome.htm keys.htm color.htm elksweb.gif elkswebc.gif chart.gif license.txt; do
   $MFS $H cp $E/share/$f /lib/web/$f > /dev/null
 done
-[ -n "$NOBOBCAT" ] || $MFS $H cp extapps/bobcat/lynx.cfg /etc/lynx.cfg > /dev/null
-$MFS $H cat /bootopts > /tmp/alci-bootopts
-cat >> /tmp/alci-bootopts <<'EOF'
-#buf=16 for bobcat with network: 48K less disk cache
-EOF
-$MFS $H rm /bootopts > /dev/null
-$MFS $H cp /tmp/alci-bootopts /bootopts > /dev/null
 dd if=/dev/zero bs=512 count=63 2>/dev/null | cat - $H > $OUT/$N-hd32.img
 setboot $OUT/$N-hd32.img -P63,16,63 -Sm bootblocks/mbr.bin >> $LOG
-[ -n "$NOBOBCAT" ] || ( cd extapps/bobcat && git archive --format=tar.gz --prefix=bobcat-$BOBCAT_REV/ $BOBCAT_REV ) > $OUT/bobcat-source-$BOBCAT_REV.tar.gz
 
 echo "720K image for 256 KB machines"
 # no sockets, no network drivers, no FAT: 30 KB less kernel, so that sh, its

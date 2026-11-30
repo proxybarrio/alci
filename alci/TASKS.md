@@ -674,6 +674,11 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   `/bootopts`; floppy images without it. Goal still open: Bobcat with
   no extra kernel code, running with 64 buffers and the network on
   (smaller `ktcp`, B1; Bobcat's own memory use, with its author).
+  Decided 2026-11-30, after the comparison in `RESULTS.md` (E6b): Bobcat
+  and the OS/2 loader leave every image; the desktop's browser is the
+  one Alci ships, ELKSWeb stays on the hard disk image. Bobcat can come
+  back as a package of the Alci repository (I3) if a build appears that
+  runs without the OS/2 loader.
   Then measure ELKSWeb (graphical, CGA/EGA/VGA,
   HTTP only, GPL-2.0-or-later, see `RELATED.md`): memory, speed on an
   8088 with CGA, and what HTTPS from E5 would need to work with it.
@@ -1049,7 +1054,8 @@ Rules for the floppy set (decided 2026-11-19):
   `RESULTS.md` and `alci/docs/gui-study.md`; the choice of base for D4 is
   the maintainer's.
 - [ ] I3 `TODO` Alci package repository for ept (after F4e and F5 design):
-  layout, which programs it carries (disk 2 and 3 programs first),
+  layout, which programs it carries (disk 2 and 3 programs first; Bobcat
+  only as a build without the OS/2 loader, see E6),
   compressed or not per F4e, a hash per file, the prerequisite check for
   ELKS systems (`STRATEGY.md`), and where the sources of GPL programs are
   published. Hosting is decided by the maintainer. Repository order on

@@ -23,15 +23,13 @@
 | `alci-0.2-preview-fd720-256k.img` | 720K for machines with 256-320 KB of memory: a kernel without networking and FAT; the editor is `kilo` (runs in place of the shell: after Ctrl-Q, log in again) | none |
 | `alci-0.2-preview-fd1200.img` | 5.25" 1.2M drives (AT) | `desk`, CGA |
 | `alci-0.2-preview-fd1440.img` | 3.5" 1.44M drives | `desk`, CGA, VGA |
-| `alci-0.2-preview-hd32.img` | Hard disk, CF card, XT-IDE, emulators | `desk` and every screen type; also the Bobcat and ELKSWeb web browsers |
+| `alci-0.2-preview-hd32.img` | Hard disk, CF card, XT-IDE, emulators | `desk` and every screen type; also the ELKSWeb web browser |
 
 When the program for the screen is not found, `desk` starts one the card can also show (EGA on VGA, CGA on the other colour screens). Every bootable floppy keeps free room for `/tmp` and your files (at least 32 KB and 16 files on 720K disk 1, 16 KB on the 1.2M and 1.44M images). The desktop programs are packed like the other programs on the disks (LZSA1, decoded as they load): the desktop starts in 5.0 s from the 720K floppy on the XT. The icons are read at start from `/lib/ctk/any.lib` too, as Contiki on the C64 read its programs' descriptions from disk. All images boot the same system on 8088, 8086, V20, 286 and 386 machines. Log in as `root` (no password).
 
 **720K disks 2 and 3.** With two drives: boot disk 1 in A, put disk 2 (or 3) in B, then `mount -o ro /dev/fd1 /mnt` and `. /mnt/setup`; after that `desk` finds the desktop for the screen on disk 2 (and the desktop its programs and icons in `/mnt/lib/ctk`). A 1.44M drive reads these disks too. On a system installed on a hard disk: `sh /mnt/install-hd` copies a disk's programs there. With a single drive, do not swap disks while the system runs: safe disk swapping comes in a later release.
 
 **ELKSWeb** (graphical web browser by l00nix and contributors, GPL), hard disk image only, built from its source at a fixed revision (attached as `elksweb-source-*.tar.gz`). With the network up it needs about 190 KB of free memory in large pieces: start it from a login shell with nothing else running.
-
-**Bobcat** (text web browser derived from Lynx, ported to ELKS by its maintainer), hard disk image only. It needs about 300 KB of free memory: on a 640 KB machine, uncomment `buf=16` in `/bootopts` and start the network without the telnet and FTP servers (`netstart=""` in `/etc/net.cfg`, or just `ktcp -b -p ne0`). HTTP only.
 
 ## Writing the images
 
@@ -52,4 +50,4 @@ Measured on the same configuration (details in [`alci/RESULTS.md`](https://githu
 
 ## Source and licence
 
-GPL version 2, as ELKS. Source: tag `v0.2-preview` of this repository (`alci/scripts/mkrelease.sh` builds these images). The desktop: Contiki 1.x, BSD 3-clause, Copyright (c) 2002-2004 Adam Dunkels, downloaded at a fixed revision by `make -C alci/contiki fetch` and changed as described in [`alci/contiki/README.md`](https://github.com/proxybarrio/alci/blob/alci/alci/contiki/README.md), which also lists the licences of its fonts and mouse code. Bobcat: GPL (Lynx base), source attached as `bobcat-source-*.tar.gz` and at [rafael2k/bobcat](https://github.com/rafael2k/bobcat). ELKSWeb: GPL version 2 or later, source attached as `elksweb-source-*.tar.gz` and at [l00nix/elksweb](https://github.com/l00nix/elksweb). The plan behind each change: [`alci/STRATEGY.md`](https://github.com/proxybarrio/alci/blob/alci/alci/STRATEGY.md), [`alci/TASKS.md`](https://github.com/proxybarrio/alci/blob/alci/alci/TASKS.md).
+GPL version 2, as ELKS. Source: tag `v0.2-preview` of this repository (`alci/scripts/mkrelease.sh` builds these images). The desktop: Contiki 1.x, BSD 3-clause, Copyright (c) 2002-2004 Adam Dunkels, downloaded at a fixed revision by `make -C alci/contiki fetch` and changed as described in [`alci/contiki/README.md`](https://github.com/proxybarrio/alci/blob/alci/alci/contiki/README.md), which also lists the licences of its fonts and mouse code. ELKSWeb: GPL version 2 or later, source attached as `elksweb-source-*.tar.gz` and at [l00nix/elksweb](https://github.com/l00nix/elksweb). The plan behind each change: [`alci/STRATEGY.md`](https://github.com/proxybarrio/alci/blob/alci/alci/STRATEGY.md), [`alci/TASKS.md`](https://github.com/proxybarrio/alci/blob/alci/alci/TASKS.md).
