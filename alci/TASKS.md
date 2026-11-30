@@ -232,7 +232,10 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   Done 2026-11-30 for FAT: `nofat` in `/bootopts` releases its far code
   at boot (7184 bytes in its own aligned area, `elks-small.ld`; QEMU: 488
   to 495 KB of memory) and takes FAT out of the file systems, so a mount
-  says "No such device". The network drivers already go when no card is
+  says "No such device". For DOS floppies without the kernel FAT code
+  there is `dos` (elkscmd/disk_utils/dos.c, 4.5 KB, on 720K and larger
+  images): ls, get, put and rm on FAT12/16 in user space, tested in QEMU
+  with `nofat` (both FAT copies stay equal). The network drivers already go when no card is
   found; the rest of the network code is near text.
   Editor on 256 KB (2026-11-28): `CONFIG_EXEC_LOWMEM` and `kilo` started
   with exec on the 256 KB image; `vi` does not fit.

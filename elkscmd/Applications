@@ -178,6 +178,7 @@ disk_utils/df                   :diskutil       :360k
 disk_utils/fsck                 :diskutil       :360k
 disk_utils/mkfs                 :diskutil       :360k
 disk_utils/mkfat                :diskutil       :360k
+disk_utils/dos                  :diskutil       :720k
 disk_utils/partype              :diskutil               :1200k
 disk_utils/ramdisk              :diskutil       :360c   :1200k
 disk_utils/fdisk                :be-diskutil    :360k
