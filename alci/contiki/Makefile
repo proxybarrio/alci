@@ -70,7 +70,7 @@ exports.c: exports.list tools/mkexports.py
 	python3 tools/mkexports.py $< $@
 
 define target
-obj-$(1)/gfx-icons.h lib/icons-$(1).bin: icons/tools/mkgfx.py
+obj-$(1)/gfx-icons.h lib/icons-$(1).bin: icons/tools/mkgfx.py $(wildcard icons/png/*/*.png)
 	mkdir -p obj-$(1) lib
 	ALCI_TOP=$(abspath $(TOPDIR)) python3 icons/tools/mkgfx.py --bin lib/icons-$(1).bin $(1) obj-$(1)/gfx-icons.h $(ICONS)
 obj-$(1)/%.o: %.c obj-$(1)/gfx-icons.h $(HDRS)
@@ -142,6 +142,9 @@ fetch:
 	# the browser keeps the page in far memory (Up and Down without loading
 	# it again), shows plain text, says why a page is not shown, ../ links
 	git -C contiki-1.x apply ../patches/www-page.patch
+	# PgDn and PgUp page the browser (CTK passes them on, not into the
+	# address)
+	git -C contiki-1.x apply ../patches/www-pagekeys.patch
 
 clean:
 	rm -rf $(PROGS) obj-* lib exports.list exports.c

@@ -1,0 +1,39 @@
+diff --git a/contiki/apps/www.c b/contiki/apps/www.c
+index 45ed915..427f4cf 100644
+--- a/contiki/apps/www.c
++++ b/contiki/apps/www.c
+@@ -559,6 +559,17 @@ EK_EVENTHANDLER(www_eventhandler, ev, data)
+   
+   w = (struct ctk_widget *)data;
+ 
++  /* (ALCI) PgDn and PgUp as the Down and Up buttons */
++  if(ev == ctk_signal_keypress) {
++    if((ctk_arch_key_t)(unsigned short)data == CH_PGDN) {
++      ev = ctk_signal_widget_activate;
++      w = (struct ctk_widget *)&downbutton;
++    } else if((ctk_arch_key_t)(unsigned short)data == CH_PGUP) {
++      ev = ctk_signal_widget_activate;
++      w = (struct ctk_widget *)&upbutton;
++    }
++  }
++
+   if(ev == tcpip_event) {
+     webclient_appcall(data);
+   } else if(ev == EK_EVENT_INIT) {
+diff --git a/contiki/ctk/ctk.c b/contiki/ctk/ctk.c
+index b0c07c2..138c8e9 100644
+--- a/contiki/ctk/ctk.c
++++ b/contiki/ctk/ctk.c
+@@ -2275,8 +2275,11 @@ EK_POLLHANDLER(ctk_poll)
+ 	     widget != NULL) {
+ 	    redraw |= activate(widget);
+ 	  } else {
++	    /* (Alci) PgUp and PgDn go to the program, not into a text
++	       entry (the browser pages with them) */
+ 	    if(widget != NULL &&
+-	       widget->type == CTK_WIDGET_TEXTENTRY) {
++	       widget->type == CTK_WIDGET_TEXTENTRY &&
++	       c != CH_PGUP && c != CH_PGDN) {
+ 	      if(widget->widget.textentry.state == CTK_TEXTENTRY_NORMAL) {
+ 		widget->widget.textentry.state = CTK_TEXTENTRY_EDIT;
+ 		textentry_input(0, (struct ctk_textentry *)widget);

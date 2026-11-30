@@ -590,7 +590,7 @@ static void
 menu(void)
 {
   asking = 'M';
-  ctk_dialog_new(&ask, 10, 7);
+  ctk_dialog_new(&ask, 12, 7);
   CTK_WIDGET_ADD(&ask, &m_new);
   CTK_WIDGET_ADD(&ask, &m_copy);
   CTK_WIDGET_ADD(&ask, &m_cut);
@@ -599,6 +599,21 @@ menu(void)
   CTK_WIDGET_ADD(&ask, &m_del);
   CTK_WIDGET_ADD(&ask, &m_cancel);
   CTK_WIDGET_FOCUS(&ask, &m_new);
+  {
+    /* by the pointer, as long as it fits on the screen (CTK centres a
+       dialog) */
+    unsigned char x = ctk_mouse_xtoc(ctk_mouse_x());
+    unsigned char y = ctk_mouse_ytoc(ctk_mouse_y());
+    unsigned char w = ctk_draw_width(), h = ctk_draw_height();
+    if(x + 12 + 2 > w) {
+      x = w - 12 - 2;
+    }
+    if(y + 7 + 4 > h) {
+      y = h - 7 - 4;
+    }
+    ask.x = x;
+    ask.y = y;
+  }
   ctk_dialog_open(&ask);
 }
 static void

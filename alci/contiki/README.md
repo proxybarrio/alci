@@ -115,7 +115,9 @@ are told on the status line, the cursor back in the address
 (`patches/www-page.patch`). Links with `../` go up a directory. The
 home page is FrogFind (`http://frogfind.com/`), the web simplified for
 old computers over HTTP. It is loaded from disk (`www.prg`, 13 KB) when
-opened.
+opened. PgDn and PgUp page it as Down and Up, also from the address
+(`patches/www-pagekeys.patch`: CTK hands those two keys to the program
+instead of the text entry).
 
 The T1200 shows the CGA 640x200 mode on its LCD, but its pixels are 0.68
 as wide as tall (0.42 on a CRT, `alci/docs/screens.md`) and a pixel set
