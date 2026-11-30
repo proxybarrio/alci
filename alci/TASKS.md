@@ -243,9 +243,14 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   programs as the 720K one, without `matrix` (12 KB free);
   both carry `kilo` and `dos` packed (their kernel has no FAT). Tested on
   the 86Box XT with 256 KB and two 360K drives: `dos` reads and writes a
-  DOS disk in B, `kilo` saves and returns to login. Open: on both 256 KB
-  images the first pipe after login (`ls /bin | wc -l`) says "Cannot
-  fork" while single commands work; to look into (memory at that moment).
+  DOS disk in B, `kilo` saves and returns to login. "Cannot fork" on
+  `ls /bin | wc -l` there (2026-11-30): `wc` is not on these images; the
+  shell starts commands with vfork and, when exec fails, fell back to a
+  fork of itself (22 KB in one piece, not found on 256 KB) and reported
+  that. Now `ash` reports the exec error itself for "not found" and "not
+  enough memory" (`jobs.c`, vforkexec). Still true on 256 KB: a pipe of two
+  larger programs may not fit (`ls /bin | grep k`: "grep: not enough
+  memory"), single commands do.
 
 - [x] A5 `DONE 2026-11-19` Release network card drivers that find no card,
   as done for EDD. Driver operations are far (`struct eth_farops`); the

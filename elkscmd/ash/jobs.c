@@ -668,7 +668,14 @@ vforkexec(jp, n, argv, envp, file, infd, outfd, otherfd)
 		vfork_errno = errno ? errno : ENOEXEC;
 		_exit(127);
 	}
-	if (vfork_errno) {		/* the child did not start the command */
+	if (vfork_errno == ENOENT || vfork_errno == ENOTDIR
+	 || vfork_errno == ENOMEM || vfork_errno == EAGAIN) {
+		/* (ALCI) a fork would fail the same way, or not at all on a
+		 * small machine ("Cannot fork" in place of the real cause):
+		 * say why, and keep the child, which exits with 127 */
+		outfmt(out2, "%s: %s\n", argv[0], errmsg(vfork_errno, E_EXEC));
+		flushout(out2);
+	} else if (vfork_errno) {	/* the child did not start the command */
 		while ((int)waitpid(pid, &status, 0) < 0 && errno == EINTR)
 			;
 		INTON;
