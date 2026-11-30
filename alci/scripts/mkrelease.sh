@@ -145,6 +145,9 @@ echo "hard disk image"
 # the kernel of the floppies (alci/elks.config), still built
 make -C image hd32-minix >> $LOG 2>&1
 H=image/hd32-minix.img
+# ELKS installs Bobcat on hard disk images when an earlier build left it
+# in extapps/: Alci ships without it (it needs the OS/2 loader)
+for f in /bin/bobcat /etc/lynx.cfg; do ! has $H $f || $MFS $H rm $f > /dev/null; done
 desktop $H must own 32 $ALL
 $MFS $H cp $CTK/elksweb-bin /bin/elksweb > /dev/null
 has $H /lib/web || $MFS $H mkdir /lib/web > /dev/null
