@@ -126,8 +126,9 @@ desktop $OUT/$N-fd720-disk2.img must all 8 $DISK2
 # disk 2 in the same drive has the others, as the hard disk image)
 desktop $OUT/$N-fd1200.img must own 16 desk ctk
 desktop $OUT/$N-fd1200.img fit own 16 ctk-vga
-desktop $OUT/$N-fd1440.img must own 16 desk ctk
-desktop $OUT/$N-fd1440.img fit own 16 ctk-vga
+# the 1.44M keeps 12 KB free instead of 16, so that VGA fits too
+desktop $OUT/$N-fd1440.img must own 12 desk ctk
+desktop $OUT/$N-fd1440.img must own 12 ctk-vga
 
 echo "ELKSWeb"
 # graphical web browser (GPL-2.0-or-later), hard disk image only: built
@@ -176,9 +177,9 @@ kernel /tmp/alci-256k.config
 make -C image fd720-minix fd360-minix >> $LOG 2>&1
 cp image/fd720-minix.img $OUT/$N-fd720-256k.img
 # the same system for the 360K drives of the first PCs and XTs, where
-# 256 KB machines are most often found; no games, to leave room for files
+# 256 KB machines are most often found; tetris but not matrix, to leave
+# room for files
 cp image/fd360-minix.img $OUT/$N-fd360-256k.img
-$MFS $OUT/$N-fd360-256k.img rm /bin/tetris > /dev/null
 $MFS $OUT/$N-fd360-256k.img rm /bin/matrix > /dev/null
 # an editor that fits: kilo with 12 KB of working memory (files up to about
 # 10 KB), started in place of the shell (`kilo file` runs `exec kilo file`;
@@ -224,8 +225,9 @@ for i in $OUT/$N-fd*.img $CTK/hd.img; do
   case $i in
   *disk2.img|*disk3.img) ;;
   *fd360.img) [ $fi -ge 8 ] || { echo "  too few free inodes"; exit 1; } ;;
-  *fd360-256k.img) [ $fi -ge 8 ] && [ $fb -ge 16 ] || { echo "  too little free room"; exit 1; } ;;
-  *fd1200.img|*fd1440.img) [ $fi -ge 16 ] && [ $fb -ge 16 ] || { echo "  too little free room"; exit 1; } ;;
+  *fd360-256k.img) [ $fi -ge 8 ] && [ $fb -ge 12 ] || { echo "  too little free room"; exit 1; } ;;
+  *fd1200.img) [ $fi -ge 16 ] && [ $fb -ge 16 ] || { echo "  too little free room"; exit 1; } ;;
+  *fd1440.img) [ $fi -ge 16 ] && [ $fb -ge 12 ] || { echo "  too little free room"; exit 1; } ;;
   *) [ $fi -ge 16 ] && [ $fb -ge 32 ] || { echo "  too little free room"; exit 1; } ;;
   esac
 done
