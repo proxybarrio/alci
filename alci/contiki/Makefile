@@ -145,6 +145,8 @@ fetch:
 	# PgDn and PgUp page the browser (CTK passes them on, not into the
 	# address)
 	git -C contiki-1.x apply ../patches/www-pagekeys.patch
+	# a screen of a kept page drawn once (the empty window was drawn first)
+	git -C contiki-1.x apply ../patches/www-onedraw.patch
 
 clean:
 	rm -rf $(PROGS) obj-* lib exports.list exports.c

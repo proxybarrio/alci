@@ -1,0 +1,22 @@
+diff --git a/contiki/apps/www.c b/contiki/apps/www.c
+index 427f4cf..44aaa2d 100644
+--- a/contiki/apps/www.c
++++ b/contiki/apps/www.c
+@@ -337,7 +337,16 @@ page_show(void)
+   static char chunk[128];
+   unsigned at, n, i;
+ 
+-  start_loading();
++  /* (ALCI) as start_loading, without drawing the empty window: the page
++     is drawn once, at the end */
++  loading = 1;
++  more = 0;
++  x = y = 0;
++  pagey = 0;
++  webpageptr = webpage;
++  ctk_window_clear(&mainwindow);
++  make_window();
++  memset(webpage, 0, WWW_CONF_WEBPAGE_WIDTH * WWW_CONF_WEBPAGE_HEIGHT);
+   htmlparser_init();
+   plainlen = 0;
+ #if WWW_CONF_RENDERSTATE
