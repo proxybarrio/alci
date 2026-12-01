@@ -480,6 +480,11 @@
 
 ## 2026-12-01
 
+- Upstream ELKS merged up to `b87112de0` (15 commits). The conflict in
+  `elks/fs/exec.c` (upstream `107f1e6b8`: far text of medium model programs
+  in its own segment) resolved by taking the upstream design everywhere:
+  LZSA1 path, text cache (both segments in one entry) and the low-memory
+  exec; see `RESULTS.md`.
 - Upstream ELKS merge stopped: 15 new commits up to `b87112de0`;
   `upstream-merge.py` found code conflicts in `elks/fs/exec.c` (upstream
   `107f1e6b8`, far text of medium model programs in its own segment,

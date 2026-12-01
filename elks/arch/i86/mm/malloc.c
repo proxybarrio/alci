@@ -41,7 +41,7 @@ static int seg_pm_attach(segment_s *seg, word_t type)
      * User mode fmemalloc allocations are also limited to 64K max segments
      * unless 32-bit instructions are used within the application.
      */
-    if (!(type & SEG_FLAG_XMS) && (limit >> 16) > 1) {
+    if (!(type & SEG_FLAG_XMS) && (limit >> 16) != 0) {
         printk("seg_alloc: %08lx limit > 64K\n", limit);
         return 0;
     }
@@ -146,7 +146,8 @@ static segment_s * seg_free_get1 (SELEXT_T size0, word_t type)
     // Then allocate that free segment
 
     if (best_seg) {
-        seg_split (best_seg, size00);               // split off upper segment
+        // size00 belongs to the last candidate; incr belongs to best_seg.
+        seg_split (best_seg, size0 + incr);         // split off upper segment
         if (incr)
             best_seg = seg_split (best_seg, incr);  // split off lower segment
 

@@ -27,39 +27,46 @@
 static struct text_entry {
     struct inode *inode;
     segment_s *seg;
+    segment_s *fseg;            /* far text of a medium model program, or 0 */
     __u32 size;
     __u32 mtime;
 } tc[TC_SIZE];
 
-/* remove entry n, closing the gap; returns the entry's segment and inode */
-static void tc_remove(int n, segment_s **seg, struct inode **inode)
+/* remove entry n, closing the gap; returns the entry's segments and inode */
+static void tc_remove(int n, segment_s **seg, segment_s **fseg, struct inode **inode)
 {
     *seg = tc[n].seg;
+    *fseg = tc[n].fseg;
     *inode = tc[n].inode;
     for (; n < TC_SIZE - 1; n++)
         tc[n] = tc[n + 1];
     tc[TC_SIZE - 1].seg = 0;
+    tc[TC_SIZE - 1].fseg = 0;
     tc[TC_SIZE - 1].inode = 0;
 }
 
 static void tc_free(int n)
 {
-    segment_s *seg;
+    segment_s *seg, *fseg;
     struct inode *inode;
 
-    tc_remove(n, &seg, &inode);
+    tc_remove(n, &seg, &fseg, &inode);
     seg_put(seg);
+    if (fseg) seg_put(fseg);
     iput(inode);
 }
 
-/* release a text segment: keep it if this was its last user */
-void text_cache_put(segment_s *seg, struct inode *inode)
+/* release a text segment and its far text (or 0): keep them if this was
+ * their last user */
+void text_cache_put(segment_s *seg, segment_s *fseg, struct inode *inode)
 {
     int n;
 
     if (seg->ref_count != 1 || !inode || !S_ISREG(inode->i_mode)
-            || seg->all.prev == NULL) {         /* not ours to keep */
-        seg_put(seg);
+            || seg->all.prev == NULL
+            || (fseg && (fseg->ref_count != 1 || fseg->all.prev == NULL))) {
+        seg_put(seg);                           /* not ours to keep */
+        if (fseg) seg_put(fseg);
         return;
     }
     if (tc[TC_SIZE - 1].seg)
@@ -67,15 +74,19 @@ void text_cache_put(segment_s *seg, struct inode *inode)
     for (n = TC_SIZE - 1; n > 0; n--)
         tc[n] = tc[n - 1];
     seg->flags = (seg->flags & ~SEG_FLAG_TYPE) | SEG_FLAG_KEPT;
-    tc[0].seg = seg;                            /* takes over the reference */
+    if (fseg)
+        fseg->flags = (fseg->flags & ~SEG_FLAG_TYPE) | SEG_FLAG_KEPT;
+    tc[0].seg = seg;                            /* takes over the references */
+    tc[0].fseg = fseg;
     tc[0].inode = inode;
     tc[0].size = inode->i_size;
     tc[0].mtime = inode->i_mtime;
     inode->i_count++;
 }
 
-/* exec: take back the text of this file, with its reference, or NULL */
-segment_s *text_cache_take(struct inode *inode)
+/* exec: take back the text of this file, with its reference, or NULL; the
+ * far text, if any, in *fseg */
+segment_s *text_cache_take(struct inode *inode, segment_s **fseg)
 {
     int n;
     segment_s *seg;
@@ -87,9 +98,11 @@ segment_s *text_cache_take(struct inode *inode)
                 tc_free(n);                     /* the file has changed */
                 return 0;
             }
-            tc_remove(n, &seg, &ino);
+            tc_remove(n, &seg, fseg, &ino);
             iput(ino);
             seg->flags = (seg->flags & ~SEG_FLAG_TYPE) | SEG_FLAG_CSEG;
+            if (*fseg)
+                (*fseg)->flags = ((*fseg)->flags & ~SEG_FLAG_TYPE) | SEG_FLAG_CSEG;
             return seg;
         }
     }

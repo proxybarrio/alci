@@ -83,8 +83,8 @@ void seg_shrink (segment_s *, segext_t);
 
 #ifdef CONFIG_EXEC_TEXT_CACHE
 struct inode;
-void text_cache_put(segment_s *, struct inode *);
-segment_s *text_cache_take(struct inode *);
+void text_cache_put(segment_s *, segment_s *, struct inode *);
+segment_s *text_cache_take(struct inode *, segment_s **);
 void text_cache_drop(struct inode *);
 void text_cache_flush(unsigned short dev);     /* kdev_t */
 int text_cache_evict(void);

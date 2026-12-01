@@ -144,9 +144,10 @@ void do_exit(int status)
     for (i = 0; i < MAX_SEGS; i++) {
         if (current->mm[i]) {
 #ifdef CONFIG_EXEC_TEXT_CACHE
-            if (i == SEG_CODE)          /* keep the text for the next exec */
-                text_cache_put(current->mm[i], current->t_inode);
-            else
+            if (i == SEG_CODE) {        /* keep the text for the next exec */
+                text_cache_put(current->mm[i], current->mm[SEG_FTEXT], current->t_inode);
+                current->mm[SEG_FTEXT] = 0;
+            } else
 #endif
             seg_put(current->mm[i]);
         }
