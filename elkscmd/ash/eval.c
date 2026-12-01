@@ -439,11 +439,37 @@ expredir(n)
 
 
 /*
+ * (ALCI) An argument whose expansion has no side effect: no command
+ * substitution, no ${v=x} or ${v?x}.
+ */
+int
+vfork_arg_ok(argp)
+	union node *argp;
+	{
+	register char *p;
+
+	if (argp->narg.backquote != NULL)
+		return 0;
+	for (p = argp->narg.text ; *p ; p++) {
+		if (*p == CTLESC && p[1])
+			p++;
+		else if ((*p & ~CTLQUOTE) == CTLBACKQ)
+			return 0;
+		else if (*p == CTLVAR) {
+			int sub = p[1] & VSTYPE;
+			if (sub == VSASSIGN || sub == VSQUESTION)
+				return 0;
+		}
+	}
+	return 1;
+}
+
+
+/*
  * (ALCI) Start a command of a pipeline with vfork when it is a plain
- * external command: no redirection, no variable assignment, and arguments
- * whose expansion has no side effect (no command substitution, no ${v=x}
- * or ${v?x}), since here they are expanded by the parent shell. Returns
- * the child's pid, or -1: the caller then forks as before.
+ * external command: no variable assignment, and arguments and file names whose expansion has no side effect, since here
+ * they are expanded by the parent shell. Returns the child's pid, or -1:
+ * the caller then forks as before.
  */
 STATIC int
 vforkpipe(jp, cmd, infd, outfd, otherfd)
@@ -459,12 +485,10 @@ vforkpipe(jp, cmd, infd, outfd, otherfd)
 	char **argv, *p, *file;
 	int argc, pid;
 
-	if (cmd->type != NCMD || cmd->ncmd.redirect != NULL || cmd->ncmd.args == NULL
+	if (cmd->type != NCMD || cmd->ncmd.args == NULL
 	 || xflag || !vfork_traps_clear())
 		return -1;
 	for (argp = cmd->ncmd.args ; argp ; argp = argp->narg.next) {
-		if (argp->narg.backquote != NULL)
-			return -1;
 		p = argp->narg.text;
 		if (argp == cmd->ncmd.args && is_name(*p & 255)) {
 			do
@@ -472,21 +496,16 @@ vforkpipe(jp, cmd, infd, outfd, otherfd)
 			while (is_in_name(*p & 255));
 			if (*p == '=')
 				return -1;		/* an assignment */
-			p = argp->narg.text;
 		}
-		for ( ; *p ; p++) {
-			if (*p == CTLESC && p[1])
-				p++;
-			else if ((*p & ~CTLQUOTE) == CTLBACKQ)
-				return -1;
-			else if (*p == CTLVAR) {
-				int sub = p[1] & VSTYPE;
-				if (sub == VSASSIGN || sub == VSQUESTION)
-					return -1;
-			}
-		}
+		if (!vfork_arg_ok(argp))
+			return -1;
 	}
+	for (argp = cmd->ncmd.redirect ; argp ; argp = argp->nfile.next)
+		if ((argp->type == NFROM || argp->type == NTO || argp->type == NAPPEND)
+		 && !vfork_arg_ok(argp->nfile.fname))
+			return -1;
 	setstackmark(&smark);
+	expredir(cmd->ncmd.redirect);
 	args.lastp = &args.list;
 	for (argp = cmd->ncmd.args ; argp ; argp = argp->narg.next)
 		expandarg(argp, &args, 1);
@@ -504,7 +523,8 @@ vforkpipe(jp, cmd, infd, outfd, otherfd)
 		find_command(argv[0], &entry, 0);
 		if (entry.cmdtype == CMDNORMAL
 		 && (file = vfork_path(argv[0], entry.u.index)) != NULL)
-			pid = vforkexec(jp, cmd, argv, environment(), file, infd, outfd, otherfd);
+			pid = vforkexec(jp, cmd, argv, environment(), file, infd, outfd, otherfd,
+			    cmd->ncmd.redirect);
 	}
 	popstackmark(&smark);
 	return pid;
@@ -761,10 +781,11 @@ evalcommand(cmd, flags, backcmd)
 		 * the shell's memory (vforkexec); anything else, or if it did
 		 * not start, the fork way */
 		if (cmdentry.cmdtype == CMDNORMAL && mode == FORK_FG
-		 && (flags & EV_BACKCMD) == 0 && cmd->ncmd.redirect == NULL
+		 && (flags & EV_BACKCMD) == 0
 		 && varlist.list == NULL && vfork_traps_clear()) {
 			char *file = vfork_path(argv[0], cmdentry.u.index);
-			if (file && vforkexec(jp, cmd, argv, environment(), file, -1, -1, -1) > 0)
+			if (file && vforkexec(jp, cmd, argv, environment(), file, -1, -1, -1,
+					  cmd->ncmd.redirect) > 0)
 				goto parent;
 		}
 		if (forkshell(jp, cmd, mode) != 0)

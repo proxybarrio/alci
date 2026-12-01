@@ -80,10 +80,10 @@ int fd0_redirected = 0;
 
 #ifdef __STDC__
 STATIC void openredirect(union node *, char *);
-STATIC int openhere(union node *);
+int openhere(union node *);
 #else
 STATIC void openredirect();
-STATIC int openhere();
+int openhere();
 #endif
 
 
@@ -220,7 +220,7 @@ movefd:
  * the pipe without forking.
  */
 
-STATIC int
+int
 openhere(redir)
 	register union node *redir;
 	{
@@ -235,7 +235,9 @@ openhere(redir)
 			xwrite(pip[1], redir->nhere.doc->narg.text, len);
 			goto out;
 		}
-	}
+	} else if (vfork_arg_ok(redir->nhere.doc)	/* (ALCI) no side effect */
+	    && expandhere_short(redir->nhere.doc, pip[1], PIPE_BUF))
+		goto out;		/* short: written without a fork */
 	if (forkshell((struct job *)NULL, (union node *)NULL, FORK_NOJOB) == 0) {
 		close(pip[0]);
 		signal(SIGINT, SIG_IGN);

@@ -148,6 +148,32 @@ expandhere(arg, fd)
 
 
 /*
+ * (ALCI) Expand a here document in memory and write it to fd if it is at
+ * most max bytes long: returns 1, or 0 with nothing written. The shell
+ * then need not fork a process to write a short document.
+ */
+int
+expandhere_short(arg, fd, max)
+	union node *arg;
+	int fd, max;
+	{
+	struct stackmark smark;
+	int len, done = 0;
+
+	setstackmark(&smark);
+	herefd = -1;
+	expandarg(arg, (struct arglist *)NULL, 0);
+	len = expdest - stackblock();
+	if (len <= max) {
+		xwrite(fd, stackblock(), len);
+		done = 1;
+	}
+	popstackmark(&smark);
+	return done;
+}
+
+
+/*
  * Perform variable substitution and command substitution on an argument,
  * placing the resulting list of arguments in arglist.  If full is true,
  * perform splitting and file name expansion.  When arglist is NULL, perform

@@ -51,12 +51,14 @@ struct arglist {
 union node;
 void expandarg(union node *, struct arglist *, int);
 void expandhere(union node *, int);
+int expandhere_short(union node *, int, int);
 int patmatch(char *, char *);
 void rmescapes(char *);
 int casematch(union node *, char *);
 #else
 void expandarg();
 void expandhere();
+int expandhere_short();
 int patmatch();
 void rmescapes();
 int casematch();

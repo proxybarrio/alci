@@ -82,7 +82,7 @@ void setjobctl(int);
 void showjobs(int);
 struct job *makejob(union node *, int);
 int forkshell(struct job *, union node *, int);
-int vforkexec(struct job *, union node *, char **, char **, char *, int, int, int);
+int vforkexec(struct job *, union node *, char **, char **, char *, int, int, int, union node *);
 int waitforjob(struct job *);
 #else
 void setjobctl();

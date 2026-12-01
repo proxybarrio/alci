@@ -49,6 +49,7 @@ void closesavedfds(void);
 void closesavedfds(void);
 int copyfd(int, int);
 int fd0_redirected_p(void);
+int openhere(union node *);
 #else
 void redirect();
 void popredir();
@@ -57,4 +58,5 @@ void closesavedfds();
 void closesavedfds();
 int copyfd();
 int fd0_redirected_p();
+int openhere();
 #endif

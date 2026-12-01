@@ -54,10 +54,12 @@ void evalstring(char *);
 union node;	/* BLETCH for ansi C */
 void evaltree(union node *, int);
 void evalbackcmd(union node *, struct backcmd *);
+int vfork_arg_ok(union node *);
 #else
 void evalstring();
 void evaltree();
 void evalbackcmd();
+int vfork_arg_ok();
 #endif
 
 /* in_function returns nonzero if we are currently evaluating a function */

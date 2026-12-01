@@ -630,20 +630,94 @@ forkshell(jp, n, mode)
  * handles all of these.
  */
 volatile int vfork_errno;
+union node *volatile vfork_badredir;	/* the redirection that failed */
+STATIC int vfork_here[10];		/* here documents, read ends */
+
+/*
+ * (ALCI) In the vfork child: the redirections of the command, as
+ * openredirect does them, but with no error() (it would unwind the shell
+ * the child shares). Here documents come from vfork_here, opened by the
+ * parent.
+ */
+STATIC int
+vfork_redirect(redir)
+	union node *redir;
+	{
+	register union node *n;
+	int fd, f;
+
+	for (n = redir ; n ; n = n->nfile.next) {
+		fd = n->nfile.fd;
+		close(fd);
+		switch (n->type) {
+		case NFROM:
+			f = open(n->nfile.expfname, O_RDONLY);
+			break;
+		case NTO:
+			f = open(n->nfile.expfname, O_WRONLY|O_CREAT|O_TRUNC, 0666);
+			break;
+		case NAPPEND:
+			f = open(n->nfile.expfname, O_WRONLY|O_CREAT|O_APPEND, 0666);
+			break;
+		case NHERE:
+		case NXHERE:
+			f = vfork_here[fd];
+			break;
+		default:		/* NTOFD, NFROMFD */
+			if (n->ndup.dupfd < 0)	/* ">&-" */
+				continue;
+			f = fcntl(n->ndup.dupfd, F_DUPFD, fd);
+			break;
+		}
+		if (f < 0)
+			goto bad;
+		if (f != fd) {
+			if (fcntl(f, F_DUPFD, fd) != fd)
+				goto bad;
+			close(f);
+		}
+	}
+	return 0;
+bad:
+	vfork_badredir = n;
+	return -1;
+}
 
 int
-vforkexec(jp, n, argv, envp, file, infd, outfd, otherfd)
+vforkexec(jp, n, argv, envp, file, infd, outfd, otherfd, redir)
 	struct job *jp;
 	union node *n;
 	char **argv, **envp;
 	char *file;
 	int infd, outfd, otherfd;	/* in a pipeline, else -1 */
+	union node *redir;		/* expanded by the caller (expredir) */
 	{
-	int pid, status;
+	int pid, status, i;
+	union node *r;
 
+	/* here documents: written by the shell (or a process it forks for a
+	 * long one) into pipes, read ends kept above the descriptors a
+	 * redirection can name */
+	for (i = 0 ; i < 10 ; i++)
+		vfork_here[i] = -1;
+	for (r = redir ; r ; r = r->nfile.next) {
+		if (r->type == NHERE || r->type == NXHERE) {
+			int f = openhere(r);
+			if (vfork_here[r->nhere.fd] >= 0)
+				close(vfork_here[r->nhere.fd]);
+			vfork_here[r->nhere.fd] = fcntl(f, F_DUPFD, 10);
+			close(f);
+		}
+	}
 	INTOFF;
 	vfork_errno = 0;
+	vfork_badredir = NULL;
 	pid = vfork();
+	if (pid != 0) {
+		for (i = 0 ; i < 10 ; i++)
+			if (vfork_here[i] >= 0)
+				close(vfork_here[i]);
+	}
 	if (pid == -1) {
 		INTON;
 		return -1;
@@ -666,11 +740,25 @@ vforkexec(jp, n, argv, envp, file, infd, outfd, otherfd)
 		}
 		vfork_child_signals();
 		closesavedfds();
+		if (redir && vfork_redirect(redir) < 0) {
+			vfork_errno = errno;
+			_exit(2);
+		}
 		execve(file, argv, envp);
 		vfork_errno = errno ? errno : ENOEXEC;
 		_exit(127);
 	}
-	if (vfork_errno == ENOENT || vfork_errno == ENOTDIR
+	if (vfork_badredir) {
+		/* (ALCI) as openredirect says it; the child exits with 2 */
+		union node *r = vfork_badredir;
+		if (r->type == NFROM)
+			outfmt(out2, "cannot open %s: %s\n", r->nfile.expfname, errmsg(vfork_errno, E_OPEN));
+		else if (r->type == NTO || r->type == NAPPEND)
+			outfmt(out2, "cannot create %s: %s\n", r->nfile.expfname, errmsg(vfork_errno, E_CREAT));
+		else
+			outfmt(out2, "%d: %s\n", r->ndup.dupfd, errmsg(vfork_errno, 0));
+		flushout(out2);
+	} else if (vfork_errno == ENOENT || vfork_errno == ENOTDIR
 	 || vfork_errno == ENOMEM || vfork_errno == EAGAIN) {
 		/* (ALCI) a fork would fail the same way, or not at all on a
 		 * small machine ("Cannot fork" in place of the real cause):
