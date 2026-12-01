@@ -52,7 +52,17 @@ else:
 cfg += ('fdd_02_type = 35_2dd\nfdd_02_fn = %s\n' % os.environ['FD2']) if os.environ.get('FD2') else 'fdd_02_type = none\n'
 if os.environ.get('WP'):                 # boot floppy write-protected (notch covered)
     cfg += 'fdd_01_writeprot = 1\n'
-if os.environ.get('EMSKB'):
+if os.environ.get('EMSKB') and os.environ.get('EMSCARD') == 'ev159':
+    # Everex EV-159 RAM 3000 Deluxe (Above Board register layout, port 258h,
+    # frame D0000): EMSCARD=ev159 EMSKB=<kb>
+    cfg += '\n[Other peripherals]\nisamem0_type = ev159\n\n[Everex EV-159 RAM 3000 Deluxe #1]\nbase = 0258\nbase2 = 0268\nsize = %s\nstart = 0\nlength = 0\nems = 1\n' % os.environ['EMSKB']
+elif os.environ.get('EMSKB') and os.environ.get('EMSCARD') in ('rampage', 'iab'):
+    # AST RAMpage/XT or Intel AboveBoard at port 258h, frame E0000 (86Box
+    # builds them only with USE_ISAMEM_RAMPAGE / USE_ISAMEM_IAB defined)
+    sec = 'AST RAMpage/XT' if os.environ['EMSCARD'] == 'rampage' else 'Intel AboveBoard'
+    cfg += '\n[Other peripherals]\nisamem0_type = %s\n\n[%s #1]\nbase = 0258\nframe = E0000\nsize = %s\nstart = 0\n' % (
+        os.environ['EMSCARD'], sec, os.environ['EMSKB'])
+elif os.environ.get('EMSKB'):
     # Lo-tech EMS board (EMSKB=<kb>, EMSFRAME=E0000 or D0000, port 260h)
     cfg += '\n[Other peripherals]\nisamem0_type = lotechems\n\n[Lo-tech EMS Board #1]\nbase = 0260\nframe = %s\nsize = %s\n' % (
         os.environ.get('EMSFRAME', 'E0000'), os.environ['EMSKB'])

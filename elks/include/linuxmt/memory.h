@@ -62,6 +62,7 @@ extern unsigned int xms_alloc_ptr;  /* in kbyte increments */
 extern unsigned int xms_size_kb;     /* (ALCI) usable extended or expanded memory */
 extern unsigned int ems_port;       /* (ALCI) ems= in /bootopts */
 extern seg_t ems_frame;
+extern char ems_above;             /* (ALCI) Above Board register layout */
 seg_t XMSPROC ems_io_map(ramdesc_t addr, unsigned int *off, unsigned int *room);
 void XMSPROC ems_io_done(void);
 #define KBYTES(n)   ((n) >> 10)

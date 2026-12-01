@@ -25,7 +25,8 @@ differ; everything above (cache, kept programs, RAM disk) is shared.
 | Boards | Status |
 |---|---|
 | Lo-tech EMS (sold today), PicoMEM (emulates it) | done (section 3) |
-| Intel Above Board, AST RAMpage, other 1980s boards (Everex, Quadram, Tecmar) | to do, one by one, from their port documentation |
+| Intel Above Board, AST RAMpage, Everex RAM 3000 (EV-159) | done (section 3d), only with `ems=above,<port>` |
+| Other 1980s boards (Quadram, Tecmar, ...) | to do, if their port layout differs |
 | EMS in 286 chipsets (NEAT, Headland, C&T) | to do; on those machines XMS is also there and already used |
 | 386 and later | not needed: EMS there was made by EMM386 from extended memory, which Alci uses directly |
 
@@ -128,6 +129,33 @@ the main-memory RAM disk (64 or 24 KB) otherwise. On the XT with 2 MB EMS:
 380 KB of main memory free with `/tmp` mounted, 252 KB without EMS.
 Kernel cost: 1.2 KB.
 
+## 3d. Done: boards of the Above Board kind
+
+Intel Above Board, AST RAMpage! and Everex RAM 3000 share one register
+layout: four mapping registers, one per 16 KB slot of the frame, at the
+board's port + n * 4000h (for 258h: 258h, 4258h, 8258h, C258h), with the
+page number in bits 0-6 and bit 7 set to enable the slot (128 pages,
+2 MB per board). Sources: the Everex EV-159 manual (appendix A3.3, mapping
+registers 02X8, 42X8, 82X8, C2X8), the Compaq CEMM patent (US 4,926,322:
+four mapping registers per board, bit 7 enables, Above Board and RAMpage
+named), the I/O base choices of Intel's EMM.SYS and of NEAT chipsets (208h
+to 2E8h), and 86Box, which emulates the three boards with this layout. No
+original register sheet of Intel or AST was found.
+
+They are never probed: their ports include 2E8h, COM4 on many machines,
+and an XT card that decodes 10 address bits would also answer to C258h.
+`ems=above,<port>` in `/bootopts` (for example `ems=above,258`) selects
+them; the frame is then found as for the Lo-tech board (E000, D000), or
+given: `ems=above,258,d000`. The rest (cache, `/dev/ssd`, direct disk
+transfers) is the code of section 3.
+
+Tested on the 86Box XT with each of the three boards, 2 MB: 2048 KB
+detected, `functional-fd.txt` 34/34, files written on the floppy identical
+on the host, write suite as with the Lo-tech board (`cp /bin/sh` 7.51 s
+against 7.72). Without a board, `ems=above,258` finds nothing and the
+system starts as usual. Kernel: about 160 bytes more, in the area freed
+when there is no extra memory. Real boards still to be tried.
+
 ## 4. Cost where the memory is absent
 
 Resident on every machine with the release kernel: the XMS/EMS copy code
@@ -156,7 +184,7 @@ cannot move to a far area without a larger change).
 
 ## 5. Next
 
-1. Drivers for Intel Above Board and AST RAMpage, from their documentation.
+1. A test on a real Above Board or RAMpage.
 
 Test tools: `EMSKB=<kb>` (and `EMSFRAME=E0000|D0000`) adds a Lo-tech EMS
 board at port 260h to the 86Box machine of `t86.py` and `st86.py`.

@@ -784,8 +784,12 @@ static int INITPROC parse_options(void)
             continue;
         }
 #if defined(CONFIG_FS_XMS) && !defined(CONFIG_286_PMODE)
-        if (!strncmp(line,"ems=",4)) {          /* (ALCI, B3) off, port[,frame] */
+        if (!strncmp(line,"ems=",4)) {  /* (ALCI, B3) off, [above,]port[,frame] */
             char *q = line + 4;
+            if (!strncmp(q, "above,", 6)) {
+                ems_above = 1;
+                q += 6;
+            }
             ems_port = strcmp(q, "off")? (unsigned int)simple_strtol(q, 16): 0;
             while (*q && *q != ',') q++;
             if (*q) ems_frame = (seg_t)simple_strtol(q + 1, 16);

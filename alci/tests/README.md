@@ -30,6 +30,10 @@ measured separately on MartyPC (`alci/scripts`).
 
 - `EMSKB=<kb>` (and `EMSFRAME=E0000|D0000`) for `t86.py` and `st86.py`: adds
   a Lo-tech EMS board at port 260h (B3).
+  `EMSCARD=ev159|rampage|iab` gives instead an Everex EV-159, AST RAMpage/XT
+  or Intel AboveBoard at port 258h (Above Board layout; boot with
+  `ems=above,258`). 86Box builds RAMpage and AboveBoard only with
+  `USE_ISAMEM_RAMPAGE` and `USE_ISAMEM_IAB` defined in `src/device/isamem.c`.
 - `MEMKB=<kb>` for `t86.py`: conventional memory of the machine (256, 512...).
   On a command that does not end (`CMD_MS`, default 600 s) it prints what
   the machine wrote after the line; `HANGREGS=<n>` samples the CPU

@@ -57,22 +57,37 @@ unsigned int xms_size_kb;        /* (ALCI) extended or expanded memory usable, i
  * the copy functions below turn into a page and an offset in the frame.
  * ems=off, ems=<port> or ems=<port>,<frame segment> (hex) in /bootopts;
  * by default port 260 is probed with frames E000 and D000.
+ *
+ * Boards of the Above Board kind (Intel Above Board, AST RAMpage, Everex
+ * RAM 3000): the register of frame slot n is at port + n * 4000h, and the
+ * page number goes in bits 0-6 with bit 7 set to enable the slot. Never
+ * probed (their ports include COM4's): only with ems=above,<port>[,frame].
  */
 unsigned int ems_port = 0x260;  /* 0: off */
 seg_t ems_frame;                /* 0: probe */
+char ems_above;                 /* Above Board register layout */
 static unsigned char ems_level; /* nesting: an interrupt copy uses slots 2-3 */
+
+/* map page p into frame slot */
+static void XMSPROC ems_select(unsigned int p, int slot)
+{
+	if (ems_above)
+		outb(p | 0x80, ems_port + (slot << 14));
+	else
+		outb(p, ems_port + slot);
+}
 
 static unsigned int INITPROC ems_probe(seg_t frame)
 {
-	unsigned int p, n;
+	unsigned int p, n, max = ems_above? 128: 256;
 
-	for (p = 256; p-- > 0; ) {      /* written downwards: aliases end with the lower page */
-		outb(p, ems_port);
+	for (p = max; p-- > 0; ) {      /* written downwards: aliases end with the lower page */
+		ems_select(p, 0);
 		pokew(0, frame, 0x4D45);
 		pokew(2, frame, p);
 	}
-	for (n = 0; n < 256; n++) {
-		outb(n, ems_port);
+	for (n = 0; n < max; n++) {
+		ems_select(n, 0);
 		if (peekw(0, frame) != 0x4D45 || peekw(2, frame) != n)
 			break;
 	}
@@ -102,7 +117,7 @@ static int INITPROC ems_init(void)
 		return XMS_DISABLED;
 	}
 	xms_size_kb = pages * 16;
-	printk("%uK at %x/%x, ", xms_size_kb, ems_port, ems_frame);
+	printk("%uK at %x/%x%s, ", xms_size_kb, ems_port, ems_frame, ems_above? " above": "");
 	return XMS_EMS;
 }
 
@@ -111,7 +126,7 @@ static int INITPROC ems_init(void)
 static seg_t XMSPROC ems_map(addr_t lin, int slot, unsigned int *off, size_t *room)
 {
 	lin -= XMS_START_ADDR;
-	outb((unsigned int)(lin >> 14), ems_port + slot);
+	ems_select((unsigned int)(lin >> 14), slot);
 	*off = (unsigned int)lin & 0x3FFF;
 	if (*room > 0x4000 - *off)
 		*room = 0x4000 - *off;

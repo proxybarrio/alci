@@ -430,8 +430,9 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   on Lo-tech/PicoMEM boards seen as XMS, disk cache in EMS, buffer lookup
   by hash; /tmp on the XMS/EMS RAM disk for write-protected disks; kept
   program texts measured and set aside (0.1-0.2 s per start); the XMS/EMS
-  copy code given back at boot when there is no extra memory; next: Intel
-  Above Board and AST RAMpage drivers)
+  copy code given back at boot when there is no extra memory; Intel Above
+  Board, AST RAMpage and Everex boards with ems=above,<port>; left: a test
+  on a real board)
   Memory beyond 640 KB (added 2026-11-22, after B1, with B2).
   Two kinds: extended memory (XMS, above 1 MB, 286 and later only) and
   expanded memory (EMS, a bank-switched board, which works on an 8088 too:
