@@ -358,7 +358,9 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   Output for the maintainer: the document, the simulator tables (speed
   and space side by side for every image) and a go/no-go proposal with
   the kernel size cost.
-- [ ] B2 `TODO` Elastic disk cache: reads only, writes go to disk at once,
+- [ ] B2 `HUMAN` (design draft 2026-12-01: `alci/docs/cache.md`, open points
+  in its section 5; writes within 1 s instead of at once, as decided in F5)
+  Elastic disk cache: reads only, writes go to disk at once,
   flushed on mount/umount and media change, at most 64 KB of conventional
   memory and given back to programs on demand; in EMS or extended memory
   when present. First a design document in `alci/docs/`, then the
