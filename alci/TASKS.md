@@ -322,7 +322,9 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   redirections (`cmd > file`, `cmd < file`) with vfork as plain commands
   already are, so no copy of the shell is made: 22 KB less needed for
   each such command, which on 256 KB decides whether it runs.
-- [ ] B1b `TODO` Filesystem study (added 2026-12-01, right after B1, before
+- [x] B1b `DONE` (2026-12-01: `alci/docs/fs.md`, `alci/scripts/fssim.py`;
+  proposal in section 9 of the document, waiting for the maintainer)
+  Filesystem study (added 2026-12-01, right after B1, before
   F5 and B2): a more efficient filesystem than Minix v1 for 8088/8086
   machines. Efficiency means speed and space on disk, weighed equally:
   no gain in one is accepted if it costs the other, and both are
