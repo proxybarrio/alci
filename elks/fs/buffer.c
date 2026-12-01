@@ -236,6 +236,12 @@ int INITPROC buffer_init(void)
             most = 8;
         if (bufs_to_alloc > most)
             bufs_to_alloc = most;
+#ifdef CONFIG_ARCH_IBMPC
+        /* (ALCI) below 576K at most 32: the other 32K serve programs better
+         * (measured in alci/docs/memory.md) */
+        if (SETUP_MEM_KBYTES < 576 && bufs_to_alloc > 32)
+            bufs_to_alloc = 32;
+#endif
     }
 #ifdef CONFIG_FAR_BUFHEADS
     if (bufs_to_alloc > 2975) bufs_to_alloc = 2975; /* max 64K far bufheads @22 bytes*/

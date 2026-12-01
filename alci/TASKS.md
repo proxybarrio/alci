@@ -285,8 +285,8 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
 
 ## Phase 2: memory
 
-- [ ] B1 `HUMAN` (measured 2026-12-01, `alci/docs/memory.md`; waiting for the
-  maintainer's choice of buffer defaults) Measure and document where kernel memory goes (code, data,
+- [x] B1 `DONE` (2026-12-01, `alci/docs/memory.md`; decided: 32 buffers
+  below 576 KB, 64 above, 256-320 KB adaptive as before) Measure and document where kernel memory goes (code, data,
   heap, buffers, cache) in `alci/docs/memory.md`. Start with the block
   cache: today 64 KB of L2 buffers in main memory plus 8 KB of L1
   (`CONFIG_FS_NR_EXT_BUFFERS=64`, `buf=` in `/bootopts` overrides it).

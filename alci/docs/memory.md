@@ -154,7 +154,11 @@ free), and `grep` runs in the same time as on 640 KB.
    enough memory" as it should). Reproduced with `MEMKB=256 t86.py xt`
    on a serial image with `buf=16` added to `/bootopts`.
 
-## 4. Proposal (for the maintainer, nothing changed yet)
+## 4. Proposal and decision
+
+Decided 2026-12-01: 32 buffers below 576 KB (in `fs/buffer.c`, only
+when `buf=` is not given); on 512 KB the free memory with only the shell
+running goes from 197 KB to 229 KB.
 
 | Machine | buffers today | proposal |
 |---|---|---|
