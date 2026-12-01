@@ -480,6 +480,11 @@
 
 ## 2026-12-01
 
+- Upstream ELKS merge stopped: 15 new commits up to `b87112de0`;
+  `upstream-merge.py` found code conflicts in `elks/fs/exec.c` (upstream
+  `107f1e6b8`, far text of medium model programs in its own segment,
+  against Alci's LZSA1, text cache and low-memory exec changes on the same
+  lines). Aborted, nothing merged; in "Merges to review" of `RESULTS.md`.
 - E7b: the boot waits for the network time. `ktcp -b` with a clock older
   than its build keeps its parent until the time is set or every server
   failed (Enter skips, 30 s at most); servers in the order of the `-t`
