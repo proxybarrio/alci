@@ -413,6 +413,15 @@ static void INITPROC do_init_task(void)
     //}
 
 #ifdef CONFIG_BOOTOPTS
+    /* (ALCI, F1c) init= points into the options buffer, released just below:
+     * exec could find the name overwritten by its own heap allocations */
+    {
+        static char init_path[64];
+        int i;
+        for (i = 0; i < sizeof(init_path) - 1 && init_command[i]; i++)
+            init_path[i] = init_command[i];
+        init_command = init_path;
+    }
     /* Release options parsing buffers and setup data seg */
     heap_add(&opts, sizeof(opts));
 #ifdef CONFIG_FS_XMS

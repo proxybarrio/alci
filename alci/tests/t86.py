@@ -147,6 +147,10 @@ if os.environ.get('SCREEN'):
     q('quit'); shutil.rmtree(vm, ignore_errors=True); sys.exit(0)
 out, ms = wait('# ', int(os.environ.get('BOOT_MS', 400000)))
 if out is None:
+    if os.environ.get('HANGDUMP'):          # memory below 640 KB at the boot timeout
+        with open(os.environ['HANGDUMP'], 'wb') as d:
+            for a in range(0, 0xA0000, 0x8000):
+                d.write(bytes.fromhex(q('memr %d %d' % (a, 0x8000))['data']))
     q('screenshot /tmp/t86-boot.png'); print(json.dumps(q('info'))[:900]); print(q('log').get('text','')[-1500:])
     print('## serial: ' + repr(bytes.fromhex(q('serial read 1 0').get('data', '')).decode('latin1')[-1500:])); print('BOOT TIMEOUT, screen in /tmp/t86-boot.png'); q('quit'); sys.exit(1)
 if os.environ.get('BOOTLOG'):

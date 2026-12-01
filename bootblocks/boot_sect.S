@@ -216,6 +216,21 @@ _next1:
 	mov $msg_boot,%bx
 	call _puts
 
+#ifndef BOOT_FAT
+	// (ALCI, F1c) a hard disk: the geometry the BIOS uses, not the one
+	// written in this sector (BIOSes that translate differ, and blocks of
+	// /linux past the first cylinder were read from the wrong place)
+	or %dl,%dl
+	jns 1f
+	mov $8,%ah
+	int $0x13
+	jc 1f
+	and $0x3f,%cl
+	mov %dh,%ch
+	inc %ch
+	mov %cx,sect_max	// sect_max and head_max are adjacent
+1:
+#endif
 #ifdef FAST_READ
 	// Set sector count in floppy parameter table
 
@@ -547,10 +562,6 @@ dr_cont:
 
 	movb $5,-7(%bp)
 
-	// PATCH: success trace
-
-	mov $'.',%al
-	call _putc
 
 	pop %dx
 	pop %cx
@@ -651,7 +662,7 @@ msg_reboot:
 tvram_x:
 	.word 0
 #else
-	.asciz "Press key\r\n"
+	.byte 0		// (ALCI) "Press key" dropped for the geometry probe
 #endif
 
 #ifndef BOOT_FAT

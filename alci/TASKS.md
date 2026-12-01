@@ -1271,10 +1271,11 @@ Rules for the floppy set (decided 2026-11-19):
   now 8088, 8086, V20, V30, 186, 188, 286, 386, 486, Pentium and P6, and
   the coprocessor (8087, 287, 387, built in). 32-bit copies on 386 and
   later. New test machines `486` and `586`, `FPU=` for a coprocessor.
-- [ ] F1c `TODO` (added 2026-12-01) Pentium machines: on the SiS 5501 board
-  the first start of init fails and the kernel falls back to sh; on the
-  i430VX board setup stops with "Bad system header" (`alci/docs/cpu.md`
-  section 4).
+- [x] F1c `DONE` 2026-12-01 (`alci/docs/cpu.md` section 4) Pentium machines:
+  init started with a name already overwritten (fixed in init/main.c);
+  the boot loader now asks the BIOS for the hard disk geometry instead of
+  trusting the boot sector (i430VX "Bad system header"). Both also in
+  ELKS: candidates for upstream patches.
 - [ ] F1b `TODO` (long term, added 2026-12-01, after F1, B2 and B3) Climbing
   the CPU ladder: a strategy to use, step by step, what the 386, 486 and
   Pentium offer, and the maths coprocessors (8087, 287, 387, the 486DX

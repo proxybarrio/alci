@@ -58,16 +58,27 @@ Gain, measured: about 4% on cached reads on the 386, none visible on the
 486. The copies are not where the time goes; finding that is the first
 step of F1b (profiling), before any other routine is rewritten.
 
-## 4. Found on the way
+## 4. Found on the way, fixed (F1c)
 
-- The Pentium machine `586` of the test tools (SiS 5501) boots Alci, but
-  the first start of `init` fails and the kernel falls back to `sh`
-  (`No ... - running sh`, with the name already overwritten). The same
-  happens with XMS off and with the large reads off; the 386 and 486 are
-  fine. To study (task F1c).
-- On another Pentium board (Shuttle HOT-557, i430VX) the boot stops in
-  `setup` with "Bad system header". To study with F1c.
+Two bugs that showed on Pentium machines but are not about the CPU:
 
+- **init started with a name already overwritten.** `init=` points into
+  the buffer that parses `/bootopts`; the kernel gave that buffer back to
+  its heap just before starting init, and the allocations of `exec` could
+  overwrite the name. On the SiS 5501 Pentium board they did: the first
+  start failed and the kernel fell back to `sh`. The name is now copied
+  first. The bug is the same in ELKS.
+- **The boot loader trusted the geometry written in the boot sector.** On
+  the i430VX board the BIOS translates the disk geometry, so the blocks of
+  `/linux` past the first cylinder were read from the wrong place and setup
+  stopped with "Bad system header" (here the last 4 blocks of a kernel
+  copied onto the disk after the others). The boot sector now asks the
+  BIOS (INT 13h function 8) for the geometry of a hard disk; floppies keep
+  the written one (an AT BIOS reports the drive, not the disk). Room was
+  made by dropping the progress dots after `/linux` and the "Press key"
+  line of the error message. ELKS has the same behaviour.
+
+Both boards now boot and run the suite.
 ## 5. Test tools
 
 `t86.py` and `st86.py` have two new machines, `486` (SiS 471, 486DX 33 MHz,
