@@ -1,6 +1,6 @@
 # Disk manager (task F5): design
 
-Status: draft for the maintainer, 2026-12-01. No code yet.
+Status: approved by the maintainer 2026-12-01 (section 10). No code yet.
 
 For machines without a hard disk, Alci comes on several floppies: disk 1
 (boots, the core system), disk 2 and disk 3 (more programs), and the
@@ -256,12 +256,37 @@ holds folders.
 |---|---|
 | `disk` | shows the disk in each drive (name, kind, serial) and the known disks |
 | `disk label "name"` | writes a label on the disk in the drive (asks for confirmation if it already has one) |
-| `disk new` | makes a Personal Storage disk from a formatted floppy: FAT (`mkfat`), label, next number, entry in `/etc/disks` |
+| `disk new` | makes a Personal Storage disk: `format -t fat`, label, next number, entry in `/etc/disks` |
 | `disk forget n` | removes a disk from the list |
 
-A floppy that is not formatted at low level cannot become a Personal
-Storage disk today: Alci has no `format`. Either it is formatted on a PC,
-or a `format` command is added (an open point for the maintainer).
+### `format` (decided 2026-12-01)
+
+Neither ELKS nor Alci can format a blank floppy today. ELKS has `mkfs`
+(MINIX) and `mkfat` (FAT), which only write a filesystem on a floppy
+that is already formatted. Its tree and history have no low-level
+formatter (checked 2026-12-01). Alci adds one `format` command in two
+layers:
+
+1. **Low level**: writes every track of the floppy (360K, 720K, 1.2M,
+   1.44M) and checks it by reading it back. A program cannot call the
+   BIOS itself, so the kernel gets a small "format track" request in its
+   floppy drivers:
+   - the BIOS driver uses INT 13h function 05h, plus the media type
+     functions on AT machines;
+   - the direct driver uses the controller's format command.
+2. **Filesystem**: one type per filesystem, using the makers that
+   already exist and the one to come:
+
+| Command | Filesystem | Maker |
+|---|---|---|
+| `format -t fat` (default for documents) | FAT12, readable on any PC | `mkfat` |
+| `format -t minix` | MINIX v1, for system and program disks | `mkfs` |
+| `format -t alci` (later) | the new format of the B1b study | its `mkfs`, written with the host tools |
+
+Then `format` writes the label (section 3), and, for a Personal Storage
+disk, takes the next number. `disk new` becomes `format -t fat` plus the
+Personal Storage number. `-q` skips the low level for a floppy that is
+already formatted.
 
 ## 9. Steps
 
@@ -286,12 +311,13 @@ next:
 Step 2 shares code with B2 (track-grouped writes). Steps 1 and 3 need no
 kernel change.
 
-## 10. Open points for the maintainer
+## 10. Decisions (2026-12-01)
 
-1. **Disk names in the release set.** Proposed: "Alci 0.3 disk 1
-   System", "disk 2 Tools", "disk 3 Network".
-2. **Background writes:** option A (proposed) or B for a first version.
-3. **Low-level formatting:** add a `format` command, or require
-   floppies already formatted on a PC.
-4. **Downloads:** with a network, does the missing-command message offer
-   a download (ept) before asking for disk 2?
+1. Disk names of the release set: "Alci 0.3 disk 1 System", "disk 2
+   Tools", "disk 3 Network".
+2. Background writes: option A (on the way back to a program, with the
+   track grouping of B2).
+3. Low-level formatting: a `format` command with one type per filesystem
+   (section 8).
+4. With a network, the missing-command message offers the download (ept)
+   before asking for the disk.
