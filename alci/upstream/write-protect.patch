@@ -1,0 +1,147 @@
+diff --git a/elks/arch/i86/drivers/block/bios.c b/elks/arch/i86/drivers/block/bios.c
+index c2b01dea9..510d0c4a7 100644
+--- a/elks/arch/i86/drivers/block/bios.c
++++ b/elks/arch/i86/drivers/block/bios.c
+@@ -82,6 +82,16 @@ static void BFPROC bios_check_sector98(int target, unsigned int device,
+  * as well try it -- Some XT controllers are happy with it.. [AC]
+  */
+ 
++/* status (AH) of the last BIOS disk call; 3 = write-protected */
++int bios_disk_status(void)
++{
++#ifdef CONFIG_ARCH_PC98
++    return 0;
++#else
++    return BD_AX >> 8;
++#endif
++}
++
+ void BFPROC bios_disk_reset(int drive)
+ {
+ #ifdef CONFIG_ARCH_PC98
+diff --git a/elks/arch/i86/drivers/block/bioshd.c b/elks/arch/i86/drivers/block/bioshd.c
+index 3c997d59b..fa7e2728a 100644
+--- a/elks/arch/i86/drivers/block/bioshd.c
++++ b/elks/arch/i86/drivers/block/bioshd.c
+@@ -477,6 +477,9 @@ static void BFPROC get_chst(struct drive_infot *drivep, sector_t *start_sec,
+         start, *c, *h, *s, *t);
+ }
+ 
++static char wp_hit;          /* the last write failed: write-protected */
++void write_protected(kdev_t dev);
++
+ /* do disk I/O, return # sectors read/written */
+ static int BFPROC do_readwrite(struct drive_infot *drivep, sector_t start, char *buf,
+         ramdesc_t seg, int cmd, unsigned int count)
+@@ -527,6 +530,10 @@ static int BFPROC do_readwrite(struct drive_infot *drivep, sector_t start, char
+         bios_set_ddpt(drivep->sectors);
+         error = bios_disk_rw(cmd == WRITE? BIOSHD_WRITE: BIOSHD_READ, this_pass,
+                                 drive, cylinder, head, sector, segment, offset, drivep);
++        if (error && cmd == WRITE && bios_disk_status() == BIOS_WRITE_PROTECTED) {
++            wp_hit = 1;             /* retries cannot help */
++            break;
++        }
+         if (error) {
+             printk("bioshd(%x): cmd %d retry #%d CHS %d/%d/%d count %d\n",
+                 drive, cmd, errs + 1, cylinder, head, sector, this_pass);
+@@ -696,6 +703,11 @@ next_block:
+                 mbr_modified = 1;
+ 
+             if (num_sectors == 0) {
++                if (wp_hit) {           /* one message, the filesystem read-only */
++                    wp_hit = 0;
++                    req->rq_errors = -1;
++                    write_protected(req->rq_dev);
++                }
+                 end_request(0);
+                 goto next_block;
+             }
+diff --git a/elks/arch/i86/drivers/block/blk.h b/elks/arch/i86/drivers/block/blk.h
+index 4d65a431a..d1c36352c 100644
+--- a/elks/arch/i86/drivers/block/blk.h
++++ b/elks/arch/i86/drivers/block/blk.h
+@@ -124,7 +124,7 @@ static void end_request(int uptodate)
+     req = CURRENT;
+ 
+     if (!uptodate) {
+-        /*if (req->rq_errors >= 0)*/
++        if (req->rq_errors >= 0)    /* -1: already reported */
+         printk(DEVICE_NAME ": I/O %s error %E (%D) LBA %lu\n",
+             (req->rq_cmd == WRITE)? "write": "read",
+             req->rq_dev, req->rq_dev, req->rq_sector);
+diff --git a/elks/fs/open.c b/elks/fs/open.c
+index 808b6eab5..d74512393 100644
+--- a/elks/fs/open.c
++++ b/elks/fs/open.c
+@@ -28,6 +28,10 @@ int sys_utime(char *filename, register struct utimbuf *times)
+     int error;
+ 
+     error = namei(filename, &inode, 0, 0);
++    if (!error && IS_RDONLY(inode)) {   /* as utimes, chmod and chown */
++        iput(inode);
++        return -EROFS;
++    }
+     if (!error) {
+         if (times) {
+             inode->i_atime = get_user_long((void *) &times->actime);
+diff --git a/elks/fs/super.c b/elks/fs/super.c
+index d5e670c12..cbd505af2 100644
+--- a/elks/fs/super.c
++++ b/elks/fs/super.c
+@@ -102,6 +102,29 @@ void sync_supers(kdev_t dev)
+     } while (++sb < super_blocks + NR_SUPER);
+ }
+ 
++/* a write to dev failed because the medium is write-protected (the notch
++ * of a floppy covered): its filesystem becomes read-only, so programs get
++ * EROFS at once instead of a write that seems to succeed and is lost */
++void write_protected(kdev_t dev)
++{
++    struct super_block *sb = super_blocks;
++    static kdev_t told;
++
++    do {
++        if (sb->s_dev == dev && !(sb->s_flags & MS_RDONLY)) {
++            sb->s_flags |= MS_RDONLY;
++            sb->s_dirt = 0;
++            printk("VFS: %E is write-protected, now read-only\n", dev);
++            told = dev;
++            return;
++        }
++    } while (++sb < super_blocks + NR_SUPER);
++    if (told != dev) {          /* not mounted, or already read-only: say it once */
++        printk("%E: write-protected\n", dev);
++        told = dev;
++    }
++}
++
+ struct super_block *get_super(kdev_t dev)
+ {
+     register struct super_block *s;
+diff --git a/elks/include/linuxmt/biosparm.h b/elks/include/linuxmt/biosparm.h
+index 38bfec1c8..05020274e 100644
+--- a/elks/include/linuxmt/biosparm.h
++++ b/elks/include/linuxmt/biosparm.h
+@@ -82,6 +82,8 @@ struct biosparms {
+ int call_bios(struct biosparms *);
+ 
+ void BFPROC bios_disk_reset(int drive);
++int bios_disk_status(void);           /* AH of the last call, 3 = write-protected */
++#define BIOS_WRITE_PROTECTED  3
+ struct drive_infot;
+ int BFPROC bios_disk_rw(unsigned cmd, unsigned num_sectors, unsigned drive,
+         unsigned cylinder, unsigned head, unsigned sector, unsigned seg, unsigned offset,
+diff --git a/elkscmd/sys_utils/login.c b/elkscmd/sys_utils/login.c
+index 11f3478d8..375e841bb 100644
+--- a/elkscmd/sys_utils/login.c
++++ b/elkscmd/sys_utils/login.c
+@@ -41,7 +41,8 @@ void login(register struct passwd *pwd, struct utmp *ut_ent)
+     char *renv[16];
+ 
+     endpwent();
+-    if (fchown(0, pwd->pw_uid, pwd->pw_gid) < 0) perror("login (chown)");
++    if (fchown(0, pwd->pw_uid, pwd->pw_gid) < 0 && errno != EROFS)  /* write-protected disk */
++        perror("login (chown)");
+ #ifdef USE_UTMP
+     ut_ent->ut_type = USER_PROCESS;
+     strncpy(ut_ent->ut_user, pwd->pw_name, UT_NAMESIZE);

@@ -23,6 +23,7 @@ mach, img, cmdf = sys.argv[1:4]; times = '--times' in sys.argv
 B86 = os.environ.get('B86', '/home/claude/86box/86box/build/src/86Box')
 R86 = os.environ.get('R86', '/home/claude/86box/roms')
 vm = tempfile.mkdtemp(prefix='alci86-'); m, vid, fdt = MACHINES[mach]
+fdt = os.environ.get('FDTYPE', fdt)          # e.g. 35_2hd for a 1.44M drive (AT machines)
 # FPU=8087|287|387...: maths coprocessor (86Box fpu_type); MEMKB=<kb>: memory
 if os.environ.get('FPU'):
     m += 'fpu_type = %s\n' % os.environ['FPU']
@@ -49,6 +50,8 @@ else:
     cfg += '[Floppy and CD-ROM drives]\nfdd_01_type = %s\nfdd_01_fn = %s/disk.img\n' % (fdt, vm)
 # FD2=<image>: second 720K drive (disk 2 of the floppy suite, functional-fd.txt)
 cfg += ('fdd_02_type = 35_2dd\nfdd_02_fn = %s\n' % os.environ['FD2']) if os.environ.get('FD2') else 'fdd_02_type = none\n'
+if os.environ.get('WP'):                 # boot floppy write-protected (notch covered)
+    cfg += 'fdd_01_writeprot = 1\n'
 if os.environ.get('EMSKB'):
     # Lo-tech EMS board (EMSKB=<kb>, EMSFRAME=E0000 or D0000, port 260h)
     cfg += '\n[Other peripherals]\nisamem0_type = lotechems\n\n[Lo-tech EMS Board #1]\nbase = 0260\nframe = %s\nsize = %s\n' % (
@@ -95,6 +98,7 @@ if mach in ('at', 'at2', '386', '486', '586'):
         cm[0x17], cm[0x18] = ext & 0xff, ext >> 8
     if os.environ.get('FPU'):               # equipment byte: coprocessor present
         cm[0x14] |= 0x02
+    if fdt == '35_2hd': cm[0x10] = 0x40           # CMOS: 1.44M drive A:
     for r in range(0x10, 0x2e): cm.setdefault(r, 0)
     cs = sum(cm[r] for r in range(0x10, 0x2e))
     cm[0x2e] = cs >> 8; cm[0x2f] = cs & 0xff
@@ -160,6 +164,7 @@ if os.environ.get('SCREEN'):
         print('=== ' + c + (' [%.2f s]' % ((r['ms'] - t0) / 1000) if times else '') + ('' if r.get('matched') else ' TIMEOUT'))
         q('step 500')
     if os.environ.get('DEBUGLOG'): print(q('log').get('text','')[-3000:])
+    if os.environ.get('FINALSHOT'): q('screenshot %s' % os.environ['FINALSHOT'])
     q('quit')
     if os.environ.get('KEEPIMG'):
         time.sleep(2); shutil.copy(hdfile if hd else vm + '/disk.img', os.environ['KEEPIMG'])

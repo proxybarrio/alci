@@ -504,6 +504,9 @@ static void BFPROC get_chst(struct drive_infot *drivep, sector_t *start_sec,
         start, *c, *h, *s, *t);
 }
 
+static char wp_hit;          /* (ALCI) the last write failed: write-protected */
+void write_protected(kdev_t dev);
+
 /* do disk I/O, return # sectors read/written */
 static int BFPROC do_readwrite(struct drive_infot *drivep, sector_t start, char *buf,
         ramdesc_t seg, int cmd, unsigned int count)
@@ -567,6 +570,10 @@ static int BFPROC do_readwrite(struct drive_infot *drivep, sector_t start, char 
         bios_set_ddpt(drivep->sectors);
         error = bios_disk_rw(cmd == WRITE? BIOSHD_WRITE: BIOSHD_READ, this_pass,
                                 drive, cylinder, head, sector, segment, offset, drivep);
+        if (error && cmd == WRITE && bios_disk_status() == BIOS_WRITE_PROTECTED) {
+            wp_hit = 1;             /* (ALCI) retries cannot help */
+            break;
+        }
         if (error) {
             printk("bioshd(%x): cmd %d retry #%d CHS %d/%d/%d count %d\n",
                 drive, cmd, errs + 1, cylinder, head, sector, this_pass);
@@ -863,6 +870,8 @@ int BFPROC bioshd_write_run(kdev_t dev, unsigned int block, int n, ramdesc_t *se
         error = bios_disk_rw(BIOSHD_WRITE, n * 2, bios_drive_map[drivep - drive_info],
             trk / drivep->heads, trk % drivep->heads, first % spt + 1,
             tc_seg, u * TC_UNIT * 512, drivep);
+        if (error && bios_disk_status() == BIOS_WRITE_PROTECTED)
+            break;                  /* (ALCI) the blocks go one by one, then fail */
         if (error)
             bios_disk_reset(bios_drive_map[drivep - drive_info]);
     } while (error && ++errs < MAX_ERRS);
@@ -970,6 +979,11 @@ next_block:
                 mbr_modified = 1;
 
             if (num_sectors == 0) {
+                if (wp_hit) {           /* (ALCI) one message, the fs read-only */
+                    wp_hit = 0;
+                    req->rq_errors = -1;
+                    write_protected(req->rq_dev);
+                }
                 end_request(0);
                 goto next_block;
             }

@@ -1,0 +1,38 @@
+diff --git a/elkscmd/Applications b/elkscmd/Applications
+index fa88f8217..e2defde51 100644
+--- a/elkscmd/Applications
++++ b/elkscmd/Applications
+@@ -179,7 +179,7 @@ disk_utils/fsck                 :diskutil       :360k
+ disk_utils/mkfs                 :diskutil       :360k
+ disk_utils/mkfat                :diskutil       :360k
+ disk_utils/partype              :diskutil               :1200k
+-disk_utils/ramdisk              :diskutil       :360c   :1200k
++disk_utils/ramdisk              :diskutil       :360c   :720k   :1200k
+ disk_utils/fdisk                :be-diskutil    :360k
+ fsck_dos/fsck-dos               :diskutil               :1200k
+ tui/fm                          :tui                    :1200k
+diff --git a/elkscmd/rootfs_template/etc/rc.sys b/elkscmd/rootfs_template/etc/rc.sys
+index 50bce8db0..935062c19 100644
+--- a/elkscmd/rootfs_template/etc/rc.sys
++++ b/elkscmd/rootfs_template/etc/rc.sys
+@@ -15,6 +15,20 @@ if test -f /etc/mount.cfg; then
+ 	source /etc/mount.cfg
+ fi
+ 
++# a write-protected boot disk is mounted read-only (see the kernel's
++# "is write-protected, now read-only"): /tmp in memory, so that vi, sort
++# and the shell can work
++if (: > /tmp/.rw) 2>/dev/null; then
++	rm -f /tmp/.rw
++else
++	for k in 64 24; do
++		ramdisk /dev/rd0 make $k >/dev/null 2>&1 || continue
++		mkfs /dev/rd0 $k >/dev/null && mount /dev/rd0 /tmp && chmod 1777 /tmp &&
++			echo "Write-protected disk: /tmp in memory (${k}K)"
++		break
++	done
++fi
++
+ #
+ # start networking
+ #

@@ -28,6 +28,10 @@ int sys_utime(char *filename, register struct utimbuf *times)
     int error;
 
     error = namei(filename, &inode, 0, 0);
+    if (!error && IS_RDONLY(inode)) {   /* (ALCI) as utimes, chmod and chown */
+        iput(inode);
+        return -EROFS;
+    }
     if (!error) {
         if (times) {
             inode->i_atime = get_user_long((void *) &times->actime);

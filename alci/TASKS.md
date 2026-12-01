@@ -1271,6 +1271,10 @@ Rules for the floppy set (decided 2026-11-19):
   now 8088, 8086, V20, V30, 186, 188, 286, 386, 486, Pentium and P6, and
   the coprocessor (8087, 287, 387, built in). 32-bit copies on 386 and
   later. New test machines `486` and `586`, `FPU=` for a coprocessor.
+- [x] F1d `DONE` 2026-12-01 (`alci/docs/disks.md`, last section) Write-protected
+  disks: no retries, the filesystem becomes read-only with one message,
+  /tmp in a RAM disk when the root is protected; prepared for ELKS
+  (`alci/upstream/write-protect*.patch`, verified on ELKS `b87112de0`).
 - [x] F1c `DONE` 2026-12-01 (`alci/docs/cpu.md` section 4) Pentium machines:
   init started with a name already overwritten (fixed in init/main.c);
   the boot loader now asks the BIOS for the hard disk geometry instead of

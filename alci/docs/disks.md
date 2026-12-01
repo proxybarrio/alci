@@ -323,3 +323,26 @@ kernel change.
    (section 8).
 4. With a network, the missing-command message offers the download (ept)
    before asking for the disk.
+
+## 11. Write-protected disks (done 2026-12-01)
+
+A floppy with its notch covered (or any disk the BIOS reports as
+write-protected, status 03):
+- the driver does not retry the refused write and says it once:
+  `VFS: /dev/fd0 is write-protected, now read-only`;
+- the filesystem on it becomes read-only, so a program that writes gets
+  `Read-only file system` at once. Before, the write seemed to succeed, the
+  data stayed in the cache, and about a second later (the write deadline of
+  B2) it was lost after five retries per block, each one printed;
+- at boot this happens when the kernel marks the root filesystem in use,
+  before `init`: the root is reported as `readonly`, and `rc.sys` makes a
+  64K RAM disk (24K if memory is short) on `/tmp`, so `vi`, `sort` and the
+  shell's temporary files work. Login on the 720K disk 1: 2 s longer;
+- a disk changed for a writable one stays read-only until it is mounted
+  again.
+
+Measured on 86Box (IBM XT, Alci 720K disk 1; 386, ELKS 1.44M): see
+`alci/upstream/README.md`, where the same change is prepared for ELKS.
+Test tools: `WP=1` write-protects the boot floppy in `t86.py`/`st86.py`,
+`FDTYPE=35_2hd` gives `st86.py` a 1.44M drive, `FINALSHOT=<png>` saves
+the screen after the last command.

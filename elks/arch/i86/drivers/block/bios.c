@@ -145,6 +145,16 @@ static void BFPROC bios_check_sector98(int target, unsigned int device,
  * as well try it -- Some XT controllers are happy with it.. [AC]
  */
 
+/* (ALCI) status (AH) of the last BIOS disk call; 3 = write-protected */
+int bios_disk_status(void)
+{
+#ifdef CONFIG_ARCH_PC98
+    return 0;
+#else
+    return BD_AX >> 8;
+#endif
+}
+
 void BFPROC bios_disk_reset(int drive)
 {
 #ifdef CONFIG_ARCH_PC98

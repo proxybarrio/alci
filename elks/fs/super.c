@@ -117,6 +117,29 @@ void sync_supers(kdev_t dev)
     } while (++sb < super_blocks + NR_SUPER);
 }
 
+/* (ALCI) a write to dev failed because the medium is write-protected (the
+ * notch of a floppy covered): its filesystem becomes read-only, so programs
+ * get EROFS at once instead of a write that seems to succeed and is lost */
+void write_protected(kdev_t dev)
+{
+    struct super_block *sb = super_blocks;
+    static kdev_t told;
+
+    do {
+        if (sb->s_dev == dev && !(sb->s_flags & MS_RDONLY)) {
+            sb->s_flags |= MS_RDONLY;
+            sb->s_dirt = 0;
+            printk("VFS: %E is write-protected, now read-only\n", dev);
+            told = dev;
+            return;
+        }
+    } while (++sb < super_blocks + NR_SUPER);
+    if (told != dev) {          /* not mounted, or already read-only: say it once */
+        printk("%E: write-protected\n", dev);
+        told = dev;
+    }
+}
+
 struct super_block *get_super(kdev_t dev)
 {
     register struct super_block *s;

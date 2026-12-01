@@ -91,6 +91,8 @@ extern unsigned char bios_edd_drives;   /* hard drives with INT 13h extensions *
 #endif
 
 void BFPROC bios_disk_reset(int drive);
+int bios_disk_status(void);           /* (ALCI) AH of the last call, 3 = write-protected */
+#define BIOS_WRITE_PROTECTED  3
 struct drive_infot;
 int BFPROC bios_disk_rw(unsigned cmd, unsigned num_sectors, unsigned drive,
         unsigned cylinder, unsigned head, unsigned sector, unsigned seg, unsigned offset,

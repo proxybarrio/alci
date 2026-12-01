@@ -15,6 +15,19 @@ if test -f /etc/mount.cfg; then
 	source /etc/mount.cfg
 fi
 
+# a write-protected boot disk (notch covered) is mounted read-only:
+# /tmp in memory, so that vi, sort and the shell can work (ALCI)
+if (: > /tmp/.rw) 2>/dev/null; then
+	rm -f /tmp/.rw
+else
+	for k in 64 24; do
+		ramdisk /dev/rd0 make $k >/dev/null 2>&1 || continue
+		mkfs /dev/rd0 $k >/dev/null && mount /dev/rd0 /tmp && chmod 1777 /tmp &&
+			echo "Write-protected disk: /tmp in memory (${k}K)"
+		break
+	done
+fi
+
 #
 # start networking
 #
