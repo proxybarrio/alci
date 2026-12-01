@@ -13,6 +13,7 @@
 .config
 .config.old
 *.o
+*.d
 *.a
 *.map
 *.sym
