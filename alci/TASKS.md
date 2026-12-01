@@ -360,8 +360,8 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   the kernel size cost.
 - [ ] B2 `DOING` (design `alci/docs/cache.md`; steps 1 and 2 done 2026-12-01:
   grouped floppy writes and a sliding 1 s write deadline, on by default,
-  measured in its sections 6 and 7; next: elastic buffers, large reads for
-  exec, XMS)
+  measured in its sections 6 and 7; step 3, elastic buffers, done the same
+  day, section 8; next: large reads for exec, XMS)
   Elastic disk cache: reads only, writes go to disk at once,
   flushed on mount/umount and media change, at most 64 KB of conventional
   memory and given back to programs on demand; in EMS or extended memory

@@ -167,6 +167,8 @@ static int fmem_kept_evict(void);
 
 // Get free segment, freeing cached program texts while it fails (ALCI)
 
+int buffer_release_chunk(void);
+
 static segment_s * seg_free_get (SELEXT_T size0, word_t type)
 {
     segment_s * seg;
@@ -180,6 +182,7 @@ static segment_s * seg_free_get (SELEXT_T size0, word_t type)
            )
 #if defined(CONFIG_BLK_DEV_BFD) && defined(CONFIG_TRACK_CACHE)
            || (!seg && bioshd_release_boot_cache())  /* (ALCI) floppy boot cache */
+           || (!seg && buffer_release_chunk())       /* (ALCI, B2) buffer chunks */
 #endif
           )
         continue;

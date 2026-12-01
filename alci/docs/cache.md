@@ -266,3 +266,28 @@ still above its threshold.
 **Limit.** The deadline needs `init` (it asks `init` to sync). The test
 images that start a shell as process 1 have no deadline, only the
 grouping. Release systems always run `init`.
+
+## 8. Step 3 done: elastic buffers (2026-12-01)
+
+The block buffers now come in chunks of 8 KB:
+- the first chunk always stays;
+- the others are given back when a program cannot get memory (after the
+  kept program texts and the floppy boot cache), if all 8 buffers of the
+  chunk are free, clean and not mapped;
+- they are taken again at the top of memory after 32 missed blocks, when
+  main memory has more than 128 KB plus a chunk free.
+
+Ceiling: 64 buffers from 576 KB, 32 below, 16 up to 320 KB (or `buf=`).
+With XMS buffers the old fixed scheme stays.
+
+Measured on the 86Box XT, 640 KB, test image:
+- `memhog` (takes all the memory it can) got 372 KB; 323 KB were free
+  before. The boot cache and 4 of the 8 chunks were given back; the other
+  4 held buffers in use.
+- The following `ls -l` and `cat` took the chunks back at the top of memory.
+
+On 256 KB the cache stays at its 8 KB floor, as before (memory never
+above the reserve). Suites: `functional-fd.txt` 34/34 (720K with disk 2),
+`functional.txt` 34/34 (hard disk).
+
+Kernel cost: about 0.5 KB more resident; 2.1 KB in all for steps 1 to 3.

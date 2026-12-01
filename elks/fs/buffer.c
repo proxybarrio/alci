@@ -86,7 +86,17 @@ static int lastL1map;
 #endif
 static int map_count, remap_count, unmap_count;
 
-static int nr_free_bh, nr_bh;
+static int nr_free_bh, nr_bh, nr_heads;
+
+#if defined(CONFIG_FS_EXTERNAL_BUFFER) && !defined(CONFIG_FAR_BUFHEADS) \
+    && defined(CONFIG_BLK_DEV_BFD) && defined(CONFIG_TRACK_CACHE) && !defined(CONFIG_286_PMODE)
+#define ELASTIC                 /* (ALCI, B2) elastic L2 buffers */
+#define CHUNK           8       /* buffers per chunk, 8 KB */
+#define MAXCHUNKS       8
+static segment_s *chunk_seg[MAXCHUNKS]; /* chunk c holds heads c*8..c*8+7 */
+static int nchunks_max;
+static unsigned int misses;
+#endif
 #ifdef CHECK_FREECNTS
 #define DCR_COUNT(bh) if(!(--bh->b_count))nr_free_bh++
 #define INR_COUNT(bh) if(!(bh->b_count++))nr_free_bh--
@@ -257,6 +267,24 @@ int INITPROC buffer_init(void)
 #endif
 
     write_rules_init();
+#ifdef ELASTIC
+    /* (ALCI, B2) buffers in chunks of 8, given back to programs when they
+     * need the memory and taken again when it is free; heads for the
+     * ceiling: 64 from 576K, 32 below, 16 up to 320K, or buf= */
+    if (!xmsenabled) {
+        int ceil = nr_ext_bufs;
+#ifdef CONFIG_ARCH_IBMPC
+        if (nr_ext_bufs == CONFIG_FS_NR_EXT_BUFFERS)
+            ceil = SETUP_MEM_KBYTES < 576? (SETUP_MEM_KBYTES <= 320? 16: 32): 64;
+#endif
+        bufs_to_alloc = (bufs_to_alloc + CHUNK - 1) / CHUNK * CHUNK;
+        if (ceil > MAXCHUNKS * CHUNK) ceil = MAXCHUNKS * CHUNK;
+        if (ceil < bufs_to_alloc) ceil = bufs_to_alloc;
+        nchunks_max = ceil / CHUNK;
+        nr_heads = ceil;
+    } else
+#endif
+        nr_heads = bufs_to_alloc;
     nr_bh = nr_free_bh = bufs_to_alloc;
 #if defined(CHECK_FREECNTS) && DEBUG_EVENT
     debug_setcallback(1, list_buffer_status);   /* ^O will generate buffer list */
@@ -265,7 +293,7 @@ int INITPROC buffer_init(void)
     if (!(L1buf = heap_alloc(nr_map_bufs * BLOCK_SIZE, HEAP_TAG_CACHE|HEAP_TAG_CLEAR)))
         return 1;
 
-    buffer_heads = heap_alloc(bufs_to_alloc * sizeof(struct buffer_head),
+    buffer_heads = heap_alloc(nr_heads * sizeof(struct buffer_head),
         HEAP_TAG_BUFHEAD|HEAP_TAG_CLEAR);
     if (!buffer_heads) return 1;
 #ifdef CONFIG_FAR_BUFHEADS
@@ -291,6 +319,20 @@ int INITPROC buffer_init(void)
             if (!xmsseg) panic("Not enough XMS for buffers");
             add_buffers(nbufs, 0, xmsseg);
         } else
+#endif
+#ifdef ELASTIC
+        if (nchunks_max) {
+            int c;
+            bufs_to_alloc += nbufs;
+            for (c = 0; bufs_to_alloc > 0; c++, bufs_to_alloc -= CHUNK) {
+                segment_s *extseg = seg_alloc (CHUNK << (BLOCK_SIZE_BITS - 4),
+                    SEG_FLAG_EXTBUF|SEG_FLAG_ALIGN1K);
+                if (!extseg) return 2;
+                chunk_seg[c] = extseg;
+                add_buffers(CHUNK, 0, extseg->base);
+            }
+            break;
+        }
 #endif
         {
             segment_s *extseg = seg_alloc (nbufs << (BLOCK_SIZE_BITS - 4),
@@ -543,6 +585,89 @@ void write_deadline(void)
         }
 }
 
+#ifdef ELASTIC
+/* (ALCI, B2) give a chunk of buffers back to main memory, called by the
+ * memory allocator before it fails (after the program text cache and the
+ * floppy boot cache). The first chunk always stays. Only a chunk whose
+ * buffers are all free, clean and not mapped is given. Returns 1 if one
+ * was given. */
+int buffer_release_chunk(void)
+{
+    struct buffer_head *bh;
+    ext_buffer_head *ebh;
+    int c, i;
+
+    for (c = nchunks_max - 1; c > 0; c--) {
+        if (!chunk_seg[c])
+            continue;
+        for (i = 0, bh = buffer_heads + c * CHUNK; i < CHUNK; i++, bh++) {
+            ebh = EBH(bh);
+            if (ebh->b_count || ebh->b_dirty || ebh->b_locked || bh->b_data || ebh->b_mapcount)
+                break;
+        }
+        if (i < CHUNK)
+            continue;
+        for (i = 0, bh = buffer_heads + c * CHUNK; i < CHUNK; i++, bh++) {
+            ebh = EBH(bh);                  /* out of the LRU list */
+            if (ebh->b_prev_lru) EBH(ebh->b_prev_lru)->b_next_lru = ebh->b_next_lru;
+            else bh_lru = ebh->b_next_lru;
+            if (ebh->b_next_lru) EBH(ebh->b_next_lru)->b_prev_lru = ebh->b_prev_lru;
+            else bh_llru = ebh->b_prev_lru;
+            ebh->b_dev = NODEV;
+            ebh->b_uptodate = 0;
+        }
+        seg_free(chunk_seg[c]);
+        chunk_seg[c] = 0;
+        nr_bh -= CHUNK;
+        nr_free_bh -= CHUNK;
+        return 1;
+    }
+    return 0;
+}
+
+segment_s *seg_alloc_top(segext_t size, word_t type);
+
+/* (ALCI, B2) take a chunk again when blocks are missed often and main memory
+ * has more than BUF_KEEP_KB free; placed high, away from the programs */
+static void FARPROC buffer_grow(void)
+{
+    struct buffer_head *bh;
+    ext_buffer_head *ebh;
+    struct mem_usage mu;
+    segment_s *seg;
+    seg_t base;
+    int c, i;
+
+    for (c = 1; c < nchunks_max && chunk_seg[c]; c++)
+        ;
+    if (c >= nchunks_max)
+        return;
+    mm_get_usage(&mu);
+    if (mu.main_free < BUF_KEEP_KB + CHUNK + 1)
+        return;
+    /* 1K aligned: a buffer never crosses a 64K boundary (DMA) */
+    seg = seg_alloc_top((CHUNK + 1) << (BLOCK_SIZE_BITS - 4), SEG_FLAG_EXTBUF);
+    if (!seg)
+        return;
+    chunk_seg[c] = seg;
+    base = (seg->base + 63) & ~63;
+    for (i = 0, bh = buffer_heads + c * CHUNK; i < CHUNK; i++, bh++) {
+        ebh = EBH(bh);                      /* at the head: reused first */
+        ebh->b_L2seg = base + (i << (BLOCK_SIZE_BITS - 4));
+        ebh->b_dev = NODEV;
+        ebh->b_uptodate = ebh->b_dirty = ebh->b_count = ebh->b_locked = 0;
+        ebh->b_mapcount = 0;
+        bh->b_data = 0;
+        ebh->b_prev_lru = NULL;
+        ebh->b_next_lru = bh_lru;
+        EBH(bh_lru)->b_prev_lru = bh;
+        bh_lru = bh;
+    }
+    nr_bh += CHUNK;
+    nr_free_bh += CHUNK;
+}
+#endif
+
 static struct buffer_head * FARPROC get_free_buffer(void)
 {
     struct buffer_head *bh = bh_lru;
@@ -676,6 +801,12 @@ struct buffer_head *getblk32(kdev_t dev, block32_t block)
         if ((bh = find_buffer(dev, block)) != NULL) goto found_it;
     } while (n_bh == NULL);
     bh = n_bh;                          /* Block not found, use the new buffer */
+#ifdef ELASTIC
+    if (++misses >= 32) {               /* (ALCI, B2) */
+        misses = 0;
+        buffer_grow();
+    }
+#endif
 /* OK, FINALLY we know that this buffer is the only one of its kind,
  * and that it's unused (b_count=0), unlocked (b_locked=0), and clean
  */
