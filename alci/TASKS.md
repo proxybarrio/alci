@@ -683,6 +683,22 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   measure size and speed on the 86Box XT; for the word processor, compare
   the three routes on size, memory and file format (plain text, or a
   format that a PC can open).
+  Direction (2026-12-01): both programs must also work on the Contiki
+  desktop (D7), the desktop of choice, as CTK windows. Checked: Contiki
+  1.x has no word processor, only a text editor sketch (`apps/editor.c`,
+  16 lines of 60 characters, plain text), from which Alci's desktop editor
+  (`alci/contiki/edit.c`) comes; it cannot read Word files. PC/GEOS had
+  GeoWrite and GeoCalc, but FreeGEOS is Apache 2.0 and runs only as a
+  separate GEOS program (D6), outside CTK: ideas only for these. Since
+  `sc` and CU Writer are public domain, their engines (formulas and
+  recalculation; text layout) can be taken into CTK programs with a new
+  window layer. File formats: the word processor saves RTF (a text format
+  that Word, LibreOffice and WordPad open, with bold, italic, fonts,
+  margins), reads RTF and plain text, and imports the text and basic
+  styles of Word `.docx` (a zip of XML: needs inflate and a small XML
+  reader, size to measure); old `.doc` (binary) only through `alciproxy`
+  or a converter on the PC. The spreadsheet reads and writes CSV, which
+  any spreadsheet opens.
 - [ ] D5 `TODO` Boot logo (decided 2026-11-20). Image: the maintainer's
   320x200 drawing (two moose, a penguin wearing antlers, sun, ALCI, a PC
   with `#`), CGA mode 5, ready as `alci/img/alci-logo-cga5.bin` (16 KB,
