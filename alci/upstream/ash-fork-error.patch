@@ -1,0 +1,11 @@
+--- a/elkscmd/ash/jobs.c
++++ b/elkscmd/ash/jobs.c
+@@ -528,7 +528,7 @@
+ 	if (pid == -1) {
+ 		TRACE(("Fork failed, errno=%d\n", errno));
+ 		INTON;
+-		error("Cannot fork");
++		error("Cannot fork: %s", errmsg(errno, E_EXEC));
+ 	}
+ 	if (pid == 0) {
+ 		struct job *p;
