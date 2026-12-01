@@ -308,12 +308,20 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   top and left holes above the daemons. `alci/tests/bigblk.c` measures
   it. ELKSWeb 0.7 runs with 64 buffers and the network up when the shell
   has nothing else running.
-- [ ] B1c `TODO` (found by B1, 2026-12-01) Hang on 256 KB: with `buf=16` in
-  `/bootopts`, `ls /bin` from the shell stops the machine for good (every
-  time); with the default 8 buffers the same command ends with "not enough
-  memory". Reproduce with `MEMKB=256 alci/tests/t86.py xt` on a serial
-  image built by `mkimg.sh` with `buf=16` added to `/bootopts`, find where
-  the kernel waits, fix, and add the case to a test.
+- [x] B1c `DONE` (2026-12-01) The "hang" on 256 KB with `buf=16` found by B1
+  was not one: the shell answered "Cannot fork" and the test driver, which
+  waits for the end marker of the line, waited forever (ash drops the rest
+  of a line after an error). A command with a redirection or a subshell
+  makes ash fork, which copies the shell's data (about 22 KB); with 16
+  buffers and the boot cache already given back that memory is missing.
+  Upstream ELKS fails the same way, sooner (it copies the whole data
+  segment and keeps 64 buffers). Done: ash now says `Cannot fork: not
+  enough memory`; `t86.py` prints what came after the line on a timeout
+  and has `HANGREGS=` and `HANGDUMP=` to look at a machine that stops.
+- [ ] B1d `TODO` (proposed 2026-12-01, after B1c) ash: start commands with
+  redirections (`cmd > file`, `cmd < file`) with vfork as plain commands
+  already are, so no copy of the shell is made: 22 KB less needed for
+  each such command, which on 256 KB decides whether it runs.
 - [ ] B1b `TODO` Filesystem study (added 2026-12-01, right after B1, before
   F5 and B2): a more efficient filesystem than Minix v1 for 8088/8086
   machines. Efficiency means speed and space on disk, weighed equally:

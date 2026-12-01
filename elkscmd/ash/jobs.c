@@ -529,7 +529,9 @@ forkshell(jp, n, mode)
 	if (pid == -1) {
 		TRACE(("Fork failed, errno=%d\n", errno));
 		INTON;
-		error("Cannot fork");
+		/* (ALCI) say why: on small machines it is the memory for the
+		 * copy of the shell */
+		error("Cannot fork: %s", errmsg(errno, E_EXEC));
 	}
 	if (pid == 0) {
 		struct job *p;

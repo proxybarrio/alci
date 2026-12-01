@@ -149,10 +149,11 @@ free), and `grep` runs in the same time as on 640 KB.
    20 KB bss, of which three static buffers of about 4.4 KB each
    (`ip.c`, `tcp_output.c`, `tcpdev.c`); the kernel side keeps 2.5 KB
    (`tcpdev` input and output buffers) even without the network running.
-5. Bug found: on 256 KB with `buf=16`, `ls /bin` hangs the machine
-   (no answer, every time; with the default 8 buffers it stops with "not
-   enough memory" as it should). Reproduced with `MEMKB=256 t86.py xt`
-   on a serial image with `buf=16` added to `/bootopts`.
+5. Not a bug after all (B1c): on 256 KB with `buf=16`, a command with a
+   redirection such as `ls /bin > /dev/null` gets "Cannot fork" (ash
+   copies itself, about 22 KB, and that memory is missing); the test
+   driver took it for a hang. ash now says "Cannot fork: not enough
+   memory". B1d proposes vfork for such commands.
 
 ## 4. Proposal and decision
 

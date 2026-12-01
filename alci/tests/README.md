@@ -23,6 +23,9 @@ measured separately on MartyPC (`alci/scripts`).
   86Box ROM set (`R86`), see `alci/scripts/setup.sh`.
 
 - `MEMKB=<kb>` for `t86.py`: conventional memory of the machine (256, 512...).
+  On a command that does not end (`CMD_MS`, default 600 s) it prints what
+  the machine wrote after the line; `HANGREGS=<n>` samples the CPU
+  registers n times and `HANGDUMP=<file>` saves the first 640 KB of memory.
 - `b1-cache.txt`: block cache suite of task B1 (`alci/docs/memory.md`),
   run with `--times` and `FDCTRACE=` on a fresh boot; `buf=N` added to the
   image's `/bootopts` with `mfs` sets the buffer count.

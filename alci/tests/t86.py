@@ -140,9 +140,20 @@ for n, c in enumerate(l for l in open(cmdf).read().split('\n') if l.strip() and 
         print('=== %s\nLINE TOO LONG (ELKS tty input is 80 chars)' % c); continue
     t0 = q('status')['ms']
     q('serial write 1 ' + (line + '\r').encode().hex())
-    out, ms = wait(mark, 600000)
+    out, ms = wait(mark, int(os.environ.get('CMD_MS', 600000)))
     if out is None:
-        print('=== %s\nTIMEOUT' % c); break
+        print('=== %s\nTIMEOUT' % c)
+        rest = bytes.fromhex(q('serial read 1 %d' % pos).get('data', '')).decode('latin1').replace('\r', '')
+        if rest.strip(): print('## output after the command line: ' + repr(rest[-400:]))
+        # HANGREGS=<n>: sample the CPU registers n times, 50 ms apart
+        for _ in range(int(os.environ.get('HANGREGS', 0))):
+            q('step %d' % (7 + 13 * _ % 41)); print('## regs ' + json.dumps(q('regs')))
+        # HANGDUMP=<file>: the first 640 KB of memory, for offline study
+        if os.environ.get('HANGDUMP'):
+            with open(os.environ['HANGDUMP'], 'wb') as d:
+                for a in range(0, 0xA0000, 0x8000):
+                    d.write(bytes.fromhex(q('memr %d %d' % (a, 0x8000))['data']))
+        break
     body = out.replace('\r', '').split('\n', 1)
     body = body[1] if len(body) > 1 else ''
     print('=== ' + c + (' [%.2f s]' % ((ms - t0) / 1000) if times else ''))
