@@ -14,6 +14,8 @@ MACHINES = {
   'xtv20': ('machine = ibmxt86\ncpu_family = necv20\ncpu_speed = 4772728\nmem_size = 640\n', 'cga', '35_2dd'),
   '386':   ('machine = ecs386\ncpu_family = i386dx\ncpu_speed = 16000000\nmem_size = 1024\n', 'ega', '35_2dd'),
   'at':    ('machine = ibmat\ncpu_family = 286\ncpu_speed = 8000000\nmem_size = 512\n', 'ega', '35_2dd'),
+  # 286 with extended memory (the IBM AT stops at 512K): NEAT DataExpert, 2 MB
+  'at2':   ('machine = ami286\ncpu_family = 286\ncpu_speed = 12000000\nmem_size = 2048\n', 'ega', '35_2dd'),
 }
 mach, img, cmdf = sys.argv[1:4]; times = '--times' in sys.argv
 B86 = os.environ.get('B86', '/home/claude/86box/86box/build/src/86Box')
@@ -30,7 +32,7 @@ hdfile = vm + '/disk.img'
 if os.environ.get('EXTRA_HD'):
     shutil.copy(os.environ['EXTRA_HD'], vm + '/hd.img'); hdfile = vm + '/hd.img'
 if hd:
-    spt, hpc, cyl, bus, ctl = (hdgeom or '63,16,63,ide,' + ('xtide_at' if mach in ('at', '386') else 'xtide')).split(',')
+    spt, hpc, cyl, bus, ctl = (hdgeom or '63,16,63,ide,' + ('xtide_at' if mach in ('at', 'at2', '386') else 'xtide')).split(',')
     cfg += '[Storage controllers]\nhdc_1 = %s\n\n' % ctl
     cfg += '[Hard disks]\nhdd_01_parameters = %s, %s, %s, 0, %s\nhdd_01_fn = %s\n' % (spt, hpc, cyl, bus, hdfile)
     cfg += ('hdd_01_ide_channel = 0:0\n\n' if bus == 'ide' else 'hdd_01_mfm_channel = 0\n\n')
@@ -71,12 +73,15 @@ def wait(text, tmo):
     return out.decode('latin1'), r['ms']
 def key(code):
     q('key down 0x%x' % code); q('key up 0x%x' % code)
-if mach in ('at', '386'):
+if mach in ('at', 'at2', '386'):
     # IBM AT keeps drive types in CMOS and has no setup in ROM: write them
     cm = {0x0e: 0, 0x0f: 0, 0x10: 0x30, 0x12: 0, 0x14: 0x01, 0x15: 0x00, 0x16: 0x02, 0x17: 0, 0x18: 0} if mach == 'at' else \
          {0x0e: 0, 0x0f: 0, 0x10: 0x30, 0x12: 0, 0x14: 0x01, 0x15: 0x80, 0x16: 0x02, 0x17: 0x80, 0x18: 0x01}
     if os.environ.get('FD2'):
         cm[0x10] = 0x33; cm[0x14] |= 0x40     # second 720K drive
+    if mach == 'at2':                       # extended memory above 1 MB
+        import re as _re2; ext = int(_re2.search(r'mem_size = (\d+)', m).group(1)) - 1024
+        cm[0x17], cm[0x18] = ext & 0xff, ext >> 8
     for r in range(0x10, 0x2e): cm.setdefault(r, 0)
     cs = sum(cm[r] for r in range(0x10, 0x2e))
     cm[0x2e] = cs >> 8; cm[0x2f] = cs & 0xff
@@ -104,7 +109,7 @@ SCAN = {**{c: k for c, k in zip('1234567890-=', range(2, 14))},
 SHIFTED = {'!': '1', '@': '2', '#': '3', '$': '4', '%': '5', '&': '7', '*': '8', '(': '9', ')': '0',
            '_': '-', '+': '=', ':': ';', '"': "'", '<': ',', '>': '.', '?': '/', '|': '\\'}
 # the AT keyboard controller loses keys sent 2 ms apart: give it time
-keydelay = int(os.environ.get('KEYDELAY', 20 if mach in ('at', '386') else 0))
+keydelay = int(os.environ.get('KEYDELAY', 20 if mach in ('at', 'at2', '386') else 0))
 def typeline(text):
     for ch in text:
         sh = ch in SHIFTED or ch.isupper()
@@ -117,7 +122,7 @@ if os.environ.get('SCREEN'):
     # console on the machine's own screen: type on the keyboard, read the text screen
     if os.environ.get('LOGIN'):
         # a normal image: answer the date question (1 s later) and log in as root
-        if mach not in ('at', '386'):       # no clock: rc.sys asks the date
+        if mach not in ('at', 'at2', '386'):       # no clock: rc.sys asks the date
             r = q('wait text %d New date' % int(os.environ.get('BOOT_MS', 400000)))
             if r.get('matched'):
                 q('step 1000'); typeline('\n')

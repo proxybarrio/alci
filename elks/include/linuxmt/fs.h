@@ -111,7 +111,9 @@
 #define IS_IMMUTABLE(inode) ((inode)->i_flags & S_IMMUTABLE)
 #endif
 
-#ifdef CONFIG_FS_XMS_BUFFER
+#if defined(CONFIG_FS_XMS_BUFFER) && !defined(CONFIG_ARCH_IBMPC)
+/* (ALCI, B2) on the IBM PC the heads stay near: at most 256 XMS buffers,
+ * and far heads cost the 8088 a function call per head in every lookup */
 #define CONFIG_FAR_BUFHEADS     /* split buffer_head and move to far memory */
 #endif
 

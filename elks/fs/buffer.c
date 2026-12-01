@@ -88,7 +88,7 @@ static int map_count, remap_count, unmap_count;
 
 static int nr_free_bh, nr_bh, nr_heads;
 
-#if defined(CONFIG_FS_EXTERNAL_BUFFER) && !defined(CONFIG_FAR_BUFHEADS) \
+#if defined(CONFIG_FS_EXTERNAL_BUFFER) \
     && defined(CONFIG_BLK_DEV_BFD) && defined(CONFIG_TRACK_CACHE) && !defined(CONFIG_286_PMODE)
 #define ELASTIC                 /* (ALCI, B2) elastic L2 buffers */
 #define CHUNK           8       /* buffers per chunk, 8 KB */
@@ -229,6 +229,9 @@ int INITPROC buffer_init(void)
         xmsenabled = xms_init();        /* try to enable unreal mode and A20 gate*/
     if (xmsenabled) {
         bufs_to_alloc = nr_xms_bufs;
+        /* (ALCI, B2) unless xmsbuf= sets it, at most half of extended memory */
+        if (nr_xms_bufs == CONFIG_FS_NR_XMS_BUFFERS && bufs_to_alloc > SETUP_XMS_KBYTES / 2)
+            bufs_to_alloc = SETUP_XMS_KBYTES / 2;
 #ifdef CONFIG_BLK_DEV_FD
         /* must allocate direct floppy track cache before buffers to avoid any 64k wrap */
         df_cache_seg = xms_alloc(TRACKSEGSZ >> 10); /* in K, must match CACHE_SIZE */
@@ -297,7 +300,7 @@ int INITPROC buffer_init(void)
         HEAP_TAG_BUFHEAD|HEAP_TAG_CLEAR);
     if (!buffer_heads) return 1;
 #ifdef CONFIG_FAR_BUFHEADS
-    size_t size = bufs_to_alloc * sizeof(ext_buffer_head);
+    size_t size = nr_heads * sizeof(ext_buffer_head);
     segment_s *seg = seg_alloc((size + 15) >> 4, SEG_FLAG_EXTBUF);
     if (!seg) return 1;
     fmemsetw(0, seg->base, 0, size >> 1);
@@ -332,7 +335,7 @@ int INITPROC buffer_init(void)
                 add_buffers(CHUNK, 0, extseg->base);
             }
             break;
-        }
+        } else
 #endif
         {
             segment_s *extseg = seg_alloc (nbufs << (BLOCK_SIZE_BITS - 4),
@@ -514,7 +517,7 @@ void mark_buffer_dirty(struct buffer_head *bh)
 #ifdef CONFIG_BLK_DEV_BFD
 #include <linuxmt/biosparm.h>
 int BFPROC bioshd_floppy_spt(kdev_t dev);
-int BFPROC bioshd_write_run(kdev_t dev, unsigned int block, int n, seg_t *segs, unsigned *offs);
+int BFPROC bioshd_write_run(kdev_t dev, unsigned int block, int n, ramdesc_t *segs, unsigned *offs);
 
 #define RUNMAX  9                       /* blocks: one 1.44M track */
 
@@ -522,12 +525,11 @@ static void FARPROC sync_grouped(kdev_t dev)
 {
     struct buffer_head *list[64], *bh = bh_lru, *t;
     ext_buffer_head *ebh, *e2;
-    seg_t segs[RUNMAX];
+    ramdesc_t segs[RUNMAX];
     unsigned offs[RUNMAX];
     unsigned int blk;
     int n = 0, i, j, k, spt;
 
-    if (xmsenabled) return;
     do {
         ebh = EBH(bh);
         if (!ebh->b_dirty || ebh->b_locked || (dev && ebh->b_dev != dev))
@@ -557,7 +559,7 @@ static void FARPROC sync_grouped(kdev_t dev)
         }
         for (k = i; k < j; k++) {
             t = list[k];
-            segs[k-i] = t->b_data? kernel_ds: (seg_t)EBH(t)->b_L2seg;
+            segs[k-i] = t->b_data? (ramdesc_t)kernel_ds: EBH(t)->b_L2seg;
             offs[k-i] = (unsigned)t->b_data;
         }
         if (bioshd_write_run(ebh->b_dev, blk, j - i, segs, offs))

@@ -815,7 +815,7 @@ int BFPROC bioshd_floppy_spt(kdev_t dev)
  * command. They are gathered in the track cache, which then holds what was
  * written (the old code dropped the whole cache on every write). Returns 1
  * when written, 0 to let the caller use the normal path. */
-int BFPROC bioshd_write_run(kdev_t dev, unsigned int block, int n, seg_t *segs, unsigned *offs)
+int BFPROC bioshd_write_run(kdev_t dev, unsigned int block, int n, ramdesc_t *segs, unsigned *offs)
 {
     struct drive_infot *drivep = &drive_info[MINOR(dev) >> MINOR_SHIFT];
     unsigned int first = block * 2, last = first + n * 2 - 1, spt = drivep->sectors;
@@ -840,7 +840,7 @@ int BFPROC bioshd_write_run(kdev_t dev, unsigned int block, int n, seg_t *segs, 
             ((unsigned)slot_start[v] <= last && first <= (unsigned)slot_end[v])))
             slot_ok[v] = 0;
     for (i = 0; i < n; i++)
-        fmemcpyw((void *)(u * TC_UNIT * 512 + i * 1024), tc_seg, (void *)offs[i], segs[i], 512);
+        xms_fmemcpyw((void *)(u * TC_UNIT * 512 + i * 1024), tc_seg, (void *)offs[i], segs[i], 512);
     do {
         bios_set_ddpt(spt);
         error = bios_disk_rw(BIOSHD_WRITE, n * 2, bios_drive_map[drivep - drive_info],

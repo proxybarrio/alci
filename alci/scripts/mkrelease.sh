@@ -6,7 +6,7 @@
 #   with LZSA1) on every image but the 360K: the CGA one on 720K disk 1,
 #   the others on disk 2, as many as fit on the larger floppies;
 #   720K for 256 KB machines (alci/elks.config without sockets, network
-#   drivers and FAT, with CONFIG_EXEC_LOWMEM; kilo started with exec);
+#   drivers, FAT and XMS, with CONFIG_EXEC_LOWMEM; kilo started with exec);
 #   32 MB hard disk (MBR) with the same kernel and ELKSWeb (Bobcat and
 #   the OS/2 program loader it needed were dropped 2026-11-30).
 # Leaves .config and the kernel as alci/elks.config builds them.
@@ -172,10 +172,11 @@ sed -e 's/^CONFIG_SOCKET=y/# CONFIG_SOCKET is not set/' \
     -e 's/^CONFIG_INET=y/# CONFIG_INET is not set/' \
     -e 's/^CONFIG_UNIX=y/# CONFIG_UNIX is not set/' \
     -e 's/^CONFIG_FS_FAT=y/# CONFIG_FS_FAT is not set/' \
-    -e 's/^CONFIG_ETH=y/# CONFIG_ETH is not set/' alci/elks.config > /tmp/alci-256k.config
+    -e 's/^CONFIG_ETH=y/# CONFIG_ETH is not set/' \
+    -e 's/^CONFIG_FS_XMS=y/# CONFIG_FS_XMS is not set/' alci/elks.config > /tmp/alci-256k.config
 # exec gives back the old program's code first when the new one does not fit
 echo 'CONFIG_EXEC_LOWMEM=y' >> /tmp/alci-256k.config
-! grep -q '^CONFIG_INET=y\|^CONFIG_FS_FAT=y\|^CONFIG_ETH=y' /tmp/alci-256k.config
+! grep -q '^CONFIG_INET=y\|^CONFIG_FS_FAT=y\|^CONFIG_ETH=y\|^CONFIG_FS_XMS=y' /tmp/alci-256k.config
 kernel /tmp/alci-256k.config
 make -C image fd720-minix fd360-minix >> $LOG 2>&1
 cp image/fd720-minix.img $OUT/$N-fd720-256k.img

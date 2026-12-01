@@ -72,7 +72,7 @@ seg_t kernel_cs, kernel_ds;     /* always segment values even in PM */
 int root_mountflags;
 int tracing;
 int nr_ext_bufs, nr_xms_bufs, nr_map_bufs;
-int xms_bootopts;
+int xms_bootopts = XMS_UNREAL;    /* (ALCI, B2) on unless xms=off */
 int ata_mode = -1;              /* =AUTO default set ATA CF driver mode automatically */
 char running_qemu;
 seg_t dmesg_seg;                /* segment of dmesg circular queue */

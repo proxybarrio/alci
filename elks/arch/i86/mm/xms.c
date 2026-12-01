@@ -79,6 +79,11 @@ int INITPROC xms_init(void)
 	}
 #ifndef CONFIG_286_PMODE
 	/* check forced INT 15/1F or not 80286/80386 */
+	/* (ALCI, B2) XMS is on by default; an 8086 uses it only with xms=int15 */
+	if (arch_cpu < CPU_80286 && xms_bootopts != XMS_INT15) {
+		printk("none. ");
+		return XMS_DISABLED;
+	}
 	if (xms_bootopts == XMS_INT15 || arch_cpu < CPU_80286) {
 #if AUTODISABLE
 		if (kernel_cs == 0xffff) {

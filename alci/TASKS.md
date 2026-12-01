@@ -362,7 +362,8 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   grouped floppy writes and a sliding 1 s write deadline, on by default,
   measured in its sections 6 and 7; step 3, elastic buffers, done the same
   day, section 8; step 4, large reads from the hard disk, done the same
-  day, section 9: cold program starts up to 30% faster; next: XMS)
+  day, section 9: cold program starts up to 30% faster; step 5, XMS
+  buffers on by default on 286 and later, done the same day, section 10)
   Elastic disk cache: reads only, writes go to disk at once,
   flushed on mount/umount and media change, at most 64 KB of conventional
   memory and given back to programs on demand; in EMS or extended memory

@@ -334,3 +334,60 @@ Found on the way: a run of 32 blocks is 32768 bytes, which does not fit a
 16-bit `int`; the byte counts are computed as `size_t`.
 
 Kernel cost: 0.7 KB.
+
+## 10. Step 5 done: XMS buffers (2026-12-01)
+
+The kernel is built with ELKS's XMS buffers, and they are on by default
+(`xms=off` in `/bootopts` turns them off). At boot:
+- on an 8086 or 8088 nothing changes: no XMS, the elastic buffers in main
+  memory as before (an 8086 uses XMS only with `xms=int15`);
+- on a 286 with extended memory: LOADALL copies; on a 386 and later:
+  unreal mode;
+- with XMS the cache takes 256 buffers (256 KB) in extended memory, at most
+  half of it (`xmsbuf=` sets another number), and main memory keeps no
+  buffers at all: 43 KB more for programs on 640 KB.
+
+Changes to ELKS's XMS code:
+- the buffer heads stay in the kernel data segment on the IBM PC. ELKS
+  moves them to far memory when XMS is configured; on the 8088 that cost a
+  function call per head in every lookup, and the cold commands below ran
+  up to 77% slower (`cat` of two programs 3.21 to 5.67 s);
+- the grouped floppy writes of step 1 also work from XMS buffers (they are
+  copied into the track cache before the write);
+- a fix in `buffer_init`: with the elastic chunks compiled in, XMS
+  buffers also allocated 64 KB segments of main memory.
+
+The 256 KB floppy kernel is built without XMS (those machines are 8088s).
+Kernel cost on the 8088: 3 KB.
+
+Measured on 86Box. 286 (NEAT, 12 MHz, 2 MB), 720K floppy, write suite of
+section 7 (seconds):
+
+| Command | XMS off | XMS on |
+|---|---|---|
+| `cp /bin/sh /tmp/a` | 7.53 | 5.92 |
+| `cp /etc/termcap /tmp/t` | 2.80 | 1.20 |
+| five small files | 2.22 | 2.22 |
+| `cat /tmp/a` | 3.74 | 0.39 |
+| `ls -l /bin` | 4.15 | 2.55 |
+| `cat /bin/*` | 44.25 | 43.66 |
+
+Hard disk, cold commands (`bc`, `grep`, `ls -l /bin`, `bc` again,
+`cat /bin/sh /bin/vi`, `test_libc`):
+
+| Machine | Kernel without XMS | Kernel with XMS |
+|---|---|---|
+| XT 8088 | 1.03 0.76 10.15 0.55 3.21 11.83 | 1.10 0.76 10.17 0.55 3.24 11.84 |
+| 286 2 MB | 0.16 0.13 1.41 0.09 0.41 1.43 | 0.19 0.14 1.46 0.10 0.60 1.54 |
+| 386 4 MB | 0.10 0.09 0.74 0.06 0.28 0.84 | 0.13 0.11 0.76 0.06 0.36 0.87 |
+
+On the hard disk of a 286 or 386 a first read is slower: the block goes
+through the DMA bounce buffer and is then copied to extended memory, and
+again to the program. The gain is the memory and a cache four times
+larger; on floppies the cache wins clearly.
+
+Tests: `functional.txt` 34/34 on the XT, the 286 with 2 MB and the 386
+with 4 MB (hard disk); `functional-fd.txt` 34/34 on the XT and on the 286
+with XMS (720K floppy); files written on the 286 floppy with XMS identical
+on the host, `mfsck` clean. `t86.py` and `st86.py` have a new machine,
+`at2` (286 with extended memory).
