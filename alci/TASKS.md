@@ -308,9 +308,11 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   it. ELKSWeb 0.7 runs with 64 buffers and the network up when the shell
   has nothing else running.
 - [ ] B1b `TODO` Filesystem study (added 2026-12-01, right after B1, before
-  F5 and B2): a filesystem faster and smaller on disk than Minix v1 for
-  8088/8086 machines, measured on both the floppies and the hard-disk
-  install. Study and design, no kernel code. Starting figures (disk 1 of
+  F5 and B2): a more efficient filesystem than Minix v1 for 8088/8086
+  machines. Efficiency means speed and space on disk, weighed equally:
+  no gain in one is accepted if it costs the other, and both are
+  measured on the floppies and on the hard-disk install. Study and
+  design, no kernel code. Starting figures (disk 1 of
   the 720K release, Minix v1, 1 KB blocks): 88 files, 595 KB of data in
   633 KB of blocks, 38 KB lost in the last block of each file and 16 KB
   of indirect blocks, about 7.5%; with 512-byte blocks the tail loss
@@ -336,8 +338,9 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   4. Compatibility: Alci keeps reading and writing DOS FAT12/16 and Minix
      v1 (ELKS) disks. For ELKS, a translator to read the new format: a
      user program like `dos` first, a kernel module only if worth it.
-  Output for the maintainer: the document, the simulator tables and a
-  go/no-go proposal with the kernel size cost.
+  Output for the maintainer: the document, the simulator tables (speed
+  and space side by side for every image) and a go/no-go proposal with
+  the kernel size cost.
 - [ ] B2 `TODO` Elastic disk cache: reads only, writes go to disk at once,
   flushed on mount/umount and media change, at most 64 KB of conventional
   memory and given back to programs on demand; in EMS or extended memory
