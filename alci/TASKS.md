@@ -366,6 +366,24 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   one block per controller command, each waiting most of a rotation
   (1.8 sectors per command, 170 to 180 ms, about 5 KB/s): the design
   writes the dirty blocks of a track in one command at sync.
+- [ ] B4 `TODO` Filesystems served by programs (added 2026-12-01, after B2,
+  decided together with the new format of B1b). A small generic bridge in
+  the kernel passes the operations on a mounted directory (lookup, read,
+  write, readdir, stat) to a program that stays running until it exits or
+  is killed, as FUSE does on Linux: `fatd /dev/fd1 /mnt/b`, `minixd ...`,
+  later the new format, and a small daemon that sees a disk inserted,
+  recognises its format and starts the right one. The memory for FAT
+  (13 KB resident today) and MINIX is then paid only while a disk of that
+  kind is in use. First a study with a minimal prototype (the bridge and a
+  read-only FAT program), measured on the 86Box XT against the kernel
+  filesystem; output `alci/docs/userfs.md`.
+  Measured 2026-12-01 on the 86Box XT with `alci/tests/rt.c`: a round
+  trip between two processes through pipes costs 8.5 ms (1 byte) and
+  about 16 ms with 1 KB of data back; a `read()` of 1 KB already in the
+  block cache costs 5.4 ms. A request through a program would cost about
+  3 times the kernel path with pipes, about 2 times with a bridge that
+  copies the data once; on a floppy, where a track takes 200 ms, that is
+  about 15% more on reading a 45 KB file, about 30% on the hard disk.
 - [ ] B3 `TODO` Memory beyond 640 KB (added 2026-11-22, after B1, with B2).
   Two kinds: extended memory (XMS, above 1 MB, 286 and later only) and
   expanded memory (EMS, a bank-switched board, which works on an 8088 too:

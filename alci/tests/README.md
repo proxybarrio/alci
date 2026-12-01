@@ -29,6 +29,9 @@ measured separately on MartyPC (`alci/scripts`).
 - `b1-cache.txt`: block cache suite of task B1 (`alci/docs/memory.md`),
   run with `--times` and `FDCTRACE=` on a fresh boot; `buf=N` added to the
   image's `/bootopts` with `mfs` sets the buffer count.
+- `rt.c`: cost of a round trip between two processes through pipes against
+  a cached 1 KB `read()` (task B4); build line as for `memhog.c`, with
+  `elks/tools/bin` in `PATH`.
 - Toshiba T1200 with its internal hard disk: `t86.py t1200 <label>-hd20t.img`
   with `HDGEOM=17,8,306,mfm,internal` (the BIOS presents it as 611/4/17).
 - Screen mode: build images with `CONSOLE=screen mkimg.sh ...` and run
