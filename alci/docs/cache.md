@@ -154,11 +154,10 @@ must pass on every machine.
 4. **Large reads for exec** (hard disk).
 5. **XMS buffers on** when present, with B3 for EMS.
 
-## 5. Open points for the maintainer
+## 5. Decisions and open points
 
-1. Chunk size and floor: 8 KB and 8 KB proposed. The floor costs 256 KB
-   machines nothing new: they have 8 buffers today.
-2. Hard disks: keep writing only on `sync()` (today), or a deadline as
-   on floppies (`hdsync=`, proposed off by default).
-3. XMS buffers on by default when XMS is present (proposed: yes, after
-   tests on 286 and 386).
+1. Chunks of 8 KB, floor 8 KB: decided 2026-12-01.
+2. Hard disks, writes by deadline: open, pros and cons sent to the
+   maintainer.
+3. XMS buffers on by default when XMS is present, after tests on 286 and
+   386: decided 2026-12-01.
