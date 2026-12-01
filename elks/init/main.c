@@ -742,6 +742,11 @@ static int INITPROC parse_options(void)
             write_delay = (unsigned int)simple_strtol(line+7, 10);
             continue;
         }
+        if (!strncmp(line,"hdrun=",6)) {       /* (ALCI, B2) */
+            extern char hd_runs;
+            hd_runs = (char)simple_strtol(line+6, 10);
+            continue;
+        }
         if (!strncmp(line,"wmax=",5)) {        /* (ALCI, B2) */
             write_max = (unsigned int)simple_strtol(line+5, 10);
             continue;

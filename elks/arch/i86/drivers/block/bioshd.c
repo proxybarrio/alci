@@ -860,6 +860,37 @@ int BFPROC bioshd_write_run(kdev_t dev, unsigned int block, int n, seg_t *segs, 
 }
 #endif
 
+#ifdef CONFIG_BLK_DEV_BHD
+/* (ALCI, B2) read n adjacent 1 KB blocks of a BIOS hard disk straight into
+ * memory at seg:buf, in commands of up to a track, without the buffers.
+ * Stops before a 64K boundary (DMA on XT controllers). Returns the number
+ * of whole blocks read (0: use the normal path). */
+int BFPROC bioshd_read_run(kdev_t dev, unsigned long block, int n, seg_t seg, char *buf)
+{
+    unsigned short minor = MINOR(dev);
+    int drive = minor >> MINOR_SHIFT;
+    struct drive_infot *drivep = &drive_info[drive];
+    sector_t start;
+    unsigned long phys = ((unsigned long)seg << 4) + (unsigned)buf;
+    unsigned int room = (unsigned int)(0x10000L - (phys & 0xFFFFL)) >> BLOCK_SIZE_BITS;
+    int done = 0, k;
+
+    if (!bioshd_initialized || drive >= DRIVE_FD0 || !drivep->heads ||
+        drivep->sector_size != 512 || part[minor].start_sect == NOPART)
+        return 0;
+    if (phys & 0xFFFFL && (unsigned)n > room)   /* up to the 64K boundary */
+        n = room;
+    start = (sector_t)block * 2 + part[minor].start_sect;
+    while (done < n * 2) {
+        k = do_readwrite(drivep, start + done, buf + done * 512, seg, READ, n * 2 - done);
+        if (!k)
+            break;
+        done += k;
+    }
+    return done / 2;
+}
+#endif
+
 static void BFPROC do_bioshd_request2(void)
 {
     struct drive_infot *drivep;

@@ -749,6 +749,15 @@ static struct buffer_head * FARPROC find_buffer(kdev_t dev, block32_t block)
     return bh;
 }
 
+/* (ALCI, B2) a block better read from the cache than from the disk: it is
+ * there, or newer there */
+int buffer_cached(kdev_t dev, block32_t block)
+{
+    struct buffer_head *bh = find_buffer(dev, block);
+
+    return bh && (EBH(bh)->b_uptodate || EBH(bh)->b_dirty || EBH(bh)->b_locked);
+}
+
 struct buffer_head *get_hash_table(kdev_t dev, block_t block)
 {
     struct buffer_head *bh;

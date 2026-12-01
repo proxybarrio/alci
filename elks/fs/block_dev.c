@@ -11,6 +11,16 @@
 #include <linuxmt/fcntl.h>
 #include <linuxmt/debug.h>
 
+#if defined(CONFIG_MINIX_FS) && defined(CONFIG_BLK_DEV_BHD) && !defined(CONFIG_FS_XMS_BUFFER)
+#include <linuxmt/minix_fs.h>
+#include <linuxmt/major.h>
+#include <linuxmt/biosparm.h>
+int BFPROC bioshd_read_run(kdev_t dev, unsigned long block, int n, seg_t seg, char *buf);
+int buffer_cached(kdev_t dev, block32_t block);
+char hd_runs = 32;                      /* (ALCI, B2) longest run, hdrun= in /bootopts */
+unsigned short _minix_bmap(struct inode *inode, block_t block, int create);
+#endif
+
 size_t block_read(struct inode *inode, struct file *filp, char *buf, size_t count)
 {
 #if defined(CONFIG_MINIX_FS) || defined(CONFIG_BLK_DEV_CHAR)
@@ -31,6 +41,35 @@ size_t block_read(struct inode *inode, struct file *filp, char *buf, size_t coun
     while (count > 0) {
 	register struct buffer_head *bh;
 
+#if defined(CONFIG_MINIX_FS) && defined(CONFIG_BLK_DEV_BHD) && !defined(CONFIG_FS_XMS_BUFFER)
+	/* (ALCI, B2) from a block boundary of a MINIX file on a BIOS hard disk,
+	 * blocks adjacent on the disk are read straight into the caller's
+	 * memory in a few commands (program loading). Blocks already in the
+	 * cache, holes and the last partial block take the normal path. */
+	if (hd_runs && count >= 2 * BLOCK_SIZE && !(filp->f_pos & (BLOCK_SIZE - 1)) &&
+		inode->i_op->getblk == minix_getblk && MAJOR(inode->i_dev) == BIOSHD_MAJOR) {
+	    block_t fb = (block_t)(filp->f_pos >> BLOCK_SIZE_BITS);
+	    unsigned short b0 = _minix_bmap(inode, fb, 0), b;
+	    int n = 1, got = 0;
+
+	    if (b0 && !buffer_cached(inode->i_dev, b0)) {
+		while ((size_t)(n + 1) * BLOCK_SIZE <= count && n < hd_runs &&
+		       (b = _minix_bmap(inode, fb + n, 0)) == b0 + n &&
+		       !buffer_cached(inode->i_dev, b))
+		    n++;
+		if (n >= 2)
+		    got = bioshd_read_run(inode->i_dev, b0, n, current->t_regs.ds, buf);
+	    }
+	    if (got) {
+		chars = (size_t)got << BLOCK_SIZE_BITS;   /* 32 blocks: 32768 */
+		buf += chars;
+		filp->f_pos += chars;
+		read += chars;
+		count -= chars;
+		continue;
+	    }
+	}
+#endif
 	/*
 	 *      Read the block in
 	 */

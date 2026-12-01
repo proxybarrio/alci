@@ -291,3 +291,45 @@ above the reserve). Suites: `functional-fd.txt` 34/34 (720K with disk 2),
 `functional.txt` 34/34 (hard disk).
 
 Kernel cost: about 0.5 KB more resident; 2.1 KB in all for steps 1 to 3.
+
+## 9. Step 4 done: large reads from the hard disk (2026-12-01)
+
+`read` on a MINIX file of a BIOS hard disk, from a block boundary and for
+at least 2 KB, now reads runs of blocks that are adjacent on the disk
+straight into the caller's memory, up to 32 blocks (32 KB) per run, in
+commands of up to a track. Program loading (`exec`) is the main user.
+The normal path, through the buffers, still takes:
+- blocks already in the cache (up to date, dirty or being written), so a
+  read never returns older data than the cache holds;
+- holes, the last partial block and reads under 2 KB;
+- floppies (their track cache already reads whole tracks) and XMS buffer
+  configurations.
+
+A run stops before a 64 KB physical boundary (DMA on XT controllers).
+`hdrun=<n>` in `/bootopts` sets the longest run in blocks; `hdrun=0`
+turns it off.
+
+Blocks read this way do not enter the cache, so loading a large program
+no longer pushes out the blocks of the directories and small files in
+use. The cost: a second start of the same program reads it from the disk
+again instead of the cache.
+
+Measured on the 86Box XT, release hard disk, cold commands (seconds):
+
+| Command | Before | After |
+|---|---|---|
+| `echo 2+3 \| bc` (first) | 1.26 | 0.88 |
+| `grep root /etc/passwd` | 0.59 | 0.46 |
+| `sort /etc/passwd` | 0.49 | 0.46 |
+| `ls -l /bin` | 10.73 | 10.64 |
+| `echo 2+3 \| bc` (again) | 0.39 | 0.42 |
+| `df` | 1.75 | 1.73 |
+| `ps` | 0.61 | 0.57 |
+
+Tests: `functional.txt` 34/34 on the XT, the AT and the 386 (hard disk,
+`test_libc` included), `functional-fd.txt` 34/34 on the XT 720K floppy.
+
+Found on the way: a run of 32 blocks is 32768 bytes, which does not fit a
+16-bit `int`; the byte counts are computed as `size_t`.
+
+Kernel cost: 0.7 KB.
