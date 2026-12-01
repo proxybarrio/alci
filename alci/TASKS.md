@@ -318,6 +318,25 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   segment and keeps 64 buffers). Done: ash now says `Cannot fork: not
   enough memory`; `t86.py` prints what came after the line on a timeout
   and has `HANGREGS=` and `HANGDUMP=` to look at a machine that stops.
+- [ ] M10 `TODO` (planned 2026-12-01) The 256 KB images, in one pass. Until
+  then they are left as they are: built from the same tree with the
+  reduced kernel, not improved on their own, so that the work on the other
+  machines is not slowed by them. Measured 2026-12-01 on the 86Box XT with
+  256 KB, release images of that morning, afternoon and evening: the same
+  behaviour in all (login 38.9-39.4 s; plain commands such as `ls /bin`
+  and `ps`, two- and three-program pipes of small commands work; any
+  command with a redirection, even `ls /bin > /dev/null`, says "not
+  enough memory", because the shell is copied for it (B1d); in a pipe
+  whose last command has a redirection the shell then waits for ever).
+  Before each release
+  `alci/tests/smoke-256.txt` is run on 256 KB (`MEMKB=256 LOGIN=1 SCREEN=1
+  st86.py xt <fd720-256k image>`): a timeout there stops the release
+  (passes on the release of 2026-12-01 and on the kernel after the
+  upstream merge).
+  The pass, after B3 and before F1b, takes in one go: B1d (vfork for
+  commands with redirections), the memory map after login, the kernel's
+  growth since 2026-11-28 on the reduced kernel, and the commands that
+  need more data than is left.
 - [ ] B1d `TODO` (proposed 2026-12-01, after B1c) ash: start commands with
   redirections (`cmd > file`, `cmd < file`) with vfork as plain commands
   already are, so no copy of the shell is made: 22 KB less needed for
