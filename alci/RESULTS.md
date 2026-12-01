@@ -1949,6 +1949,63 @@ On the 256 KB images a compressed `ls` does not start ("not enough
 memory": unpacking needs more than is left), so `ls` stays uncompressed
 there; a compressed `sh` starts on them.
 
+## Network time at boot, task E7b (2026-12-01)
+
+Alci `917f86a8` (upstream ELKS `85636632c` merged) against the same tree
+with E7b, same configuration (`alci/elks.config`) and toolchain.
+
+Size (a.out header):
+
+| | text | data | bss | file |
+| --- | --- | --- | --- | --- |
+| `ktcp` before | 24096 | 2896 | 20368 | 27024 |
+| `ktcp` with E7b | 24416 | 2960 | 20368 | 27408 |
+| `clock` before | 4400 | 464 | 96 | 4896 |
+| `clock` with E7b | 4480 | 464 | 96 | 4976 |
+
+Kernel and `libc` unchanged: no resident cost. The new `ktcp` code runs
+only while `ktcp` does; the waiting parent exits when the time is set.
+
+Behaviour, QEMU 8.2.2 (`486`, 640K, NE2000 at 300h, slirp, RTC started
+at 1990-01-01, shell as init so the system clock starts at 1970) with
+`alci/tests/ntpsrv.py` on the host (10.0.2.2):
+
+| Case | before | with E7b |
+| --- | --- | --- |
+| `ktcp -b -t 10.0.2.9,10.0.2.2` (first silent), old clock | returns at once; `clock -c` asks, the time arrives during the question | waits 4.2 s, `no answer from 10.0.2.9`, `time from 10.0.2.2`; `clock -c` silent, RTC 1990 -> 2026 |
+| all servers silent, old clock | returns at once | waits 8.4 s (two servers, the gateway not asked twice), `clock not set` |
+| Enter typed during the wait | | returns after 3.0 s (when Enter was typed); the line is not passed on |
+| valid clock (`clock -s` first) | returns at once | returns at once; the time is corrected in the background |
+| DHCP (`-d -t 10.0.2.9`), no option 42 | DHCP, then `10.0.2.9` only | waits 4.2 s: DHCP, `no answer from 10.0.2.9`, `time from 10.0.2.2` (gateway); RTC written |
+
+86Box with real BIOS, WD8003E (slirp), 720K image, same test
+(`alci/tests/sntp.txt`): IBM XT (8088 4.77 MHz, no RTC): `ktcp` returns after 8.8 s
+emulated, clock set; `clock -c` 0.28 s, no question. IBM AT (RTC already
+right) after 7.0 s, clock set, RTC unchanged.
+
+Functional suite: 34/34 on QEMU (hd32), 86Box XT, T1200, PC1512 and AT
+(hd32), outputs identical to `917f86a8` on QEMU and the XT and identical
+across the machines (the suite does not start `ktcp`).
+
+MartyPC `elks-bench` `e1c5187`, `bench.sh`, emulated seconds:
+
+| Benchmark | `917f86a8` | with E7b |
+| --- | --- | --- |
+| `cat` to `/dev/null`, from floppy | 2.900 | 2.900 |
+| `cat` of 200 lines to screen | 1.568 | 1.568 |
+| `cat` of 200 lines, again | 1.577 | 1.577 |
+| `ls -l /bin`, from floppy | 7.526 | 7.526 |
+| `ls -l /bin`, cached | 4.105 | 4.105 |
+
+Vetoes: V1 identical; V2 no benchmark moves; V3 kernel unchanged, `ktcp`
++384 bytes, `clock` +80; V4 the clock is set only from a valid answer as
+before, timer code unchanged; V5 not touched; V6 no BIOS dependency (the
+RTC is written through the existing `clock` code). A feature, not a speed
+change: no gain threshold. Boot cost: only with a clock older than the
+system and a network configured, the wait for the network time (at most
+two tries of 2 s per silent server, 30 s in all, Enter skips), which
+replaces the 60 s question when a server answers.
+
 ## Emulator updates
 
 Merges of upstream MartyPC (`dbalsom/martypc` into `elks-bench`) and 86Box

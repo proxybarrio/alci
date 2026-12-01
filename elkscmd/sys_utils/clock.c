@@ -268,7 +268,10 @@ time_t utc_mktime(struct tm *t)
  * -c (ALCI): when the date is older than the day this system was built, the
  * clock is missing or wrong: ask for the date, set it and write it to the
  * RTC. Enter keeps the date; with no answer the boot goes on by itself.
+ * A valid date more than RTC_SLACK s away from the RTC was set from the
+ * network (ktcp): it is written to the RTC.
  */
+#define RTC_SLACK   2
 static int two(char *p)
 {
     return (p[0] - '0') * 10 + p[1] - '0';
@@ -284,13 +287,22 @@ static void check_date(void)
     time_t t = time(NULL);
     char buf[32], dig[12];
     int n, i, d;
+    long diff;
 
     memset(&tm, 0, sizeof(tm));
     tm.tm_year = BUILD_YEAR - 1900;
     tm.tm_mon = BUILD_MON;
     tm.tm_mday = BUILD_DAY;
-    if (t >= utc_mktime(&tm) || getuid() != 0)
+    if (getuid() != 0)
         return;
+    if (t >= utc_mktime(&tm)) {
+        do_gettime(&tm);
+        tm.tm_mon--;            /* DOS uses 1 base */
+        diff = t - utc_mktime(&tm) - (universal ? 0 : (tzset(), timezone));
+        if (diff > RTC_SLACK || diff < -RTC_SLACK)
+            do_settime(universal ? gmtime(&t) : localtime(&t));
+        return;
+    }
 
     outmsg("Date is older than this system: ");
     outstr(ctime(&t));

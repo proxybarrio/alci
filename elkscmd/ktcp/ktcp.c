@@ -250,7 +250,7 @@ int main(int argc,char **argv)
 	    for (p = optarg; p; p = q) {
 		if ((q = strchr(p, ',')) != NULL)
 		    *q++ = 0;
-		sntp_add_server(in_aton(p), 0);
+		sntp_add_server(in_aton(p));
 	    }
 	    break;
 	case 'h':		/* help*/
@@ -317,11 +317,25 @@ int main(int argc,char **argv)
     /* become daemon now that tcpdev_inuse race condition over*/
     if (bflag) {
 	int fd, ret;
+	int pfd[2];
+	/* clock not set yet: the boot waits for the network time (sntp_wait) */
+	if (!sntp_clock_old() || pipe(pfd) < 0)
+	    pfd[0] = -1;
 	if ((ret = fork()) == -1) {
 	    printf("ktcp: Can't fork to become daemon\n");
 	    exit(1);
 	}
-	if (ret) exit(0);
+	if (ret) {
+	    if (pfd[0] >= 0) {
+		close(pfd[1]);
+		sntp_wait(pfd[0]);
+	    }
+	    exit(0);
+	}
+	if (pfd[0] >= 0) {
+	    close(pfd[0]);
+	    sntp_fd = pfd[1];
+	}
 	close(0);
 	/* redirect messages to console*/
 	fd = open("/dev/console", O_WRONLY);
@@ -337,7 +351,7 @@ int main(int argc,char **argv)
     netconf_init();
     dhcp_init();
     if (!dhcp_enabled)
-	sntp_start();
+	sntp_start(0);
 
     ktcp_run();
 

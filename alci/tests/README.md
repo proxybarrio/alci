@@ -58,6 +58,14 @@ measured separately on MartyPC (`alci/scripts`).
   with `wd0=3,0x300,0xd000,0x80`); `NIC=<QEMU device>` for `sq.py`, e.g.
   `NIC=ne2k_isa,iobase=0x300,irq=12` (QEMU user networking, host
   10.0.2.2). The 3C509B of 86Box is not found by the ELKS driver.
+- `sntp.txt` with `ntpsrv.py` (task E7b): network time at boot. Run
+  `ntpsrv.py` as root on the host, give the image `wd0=3,0x300,0xd000,0x80`
+  in `/bootopts` (or use `-p ne0` with `NIC=` on QEMU, started with
+  `-rtc base=1990-01-01` so the clock is old) and run the suite with
+  `NETCARD=wd8003e st86.py`. Expected: `waiting for network time`, `no
+  answer from 10.0.2.9`, `time from 10.0.2.2`, the date set, and the RTC
+  written where the machine has one. `touch /tmp/ntp-silent` checks the
+  give-up path (`clock not set` after two tries per server).
 - `lzsa1-model.py <program> [N]`: host model of the kernel's LZSA1
   decoder; corrupts the compressed text of a program taken from an image
   N times in five ways and counts accepted, rejected and out-of-segment

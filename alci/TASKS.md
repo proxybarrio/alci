@@ -963,7 +963,7 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   Decided 2026-11-20:
   - Server order: the `-t` list (INRIM, PTB, NIST) first; only if none
     answers, the local network's server (DHCP option 42, else the
-    gateway). Today DHCP's server goes first: change it in E7b.
+    gateway). Done in E7b.
   - The first boot on a real network prints which servers answered, so
     the addresses are checked there.
   - A large jump from a clock that was valid is applied and printed
@@ -979,6 +979,18 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
     Include the server order and the per-server report above.
   - E7c: time zone and summer time (point 1 and the `TZ` decisions
     above): measure the kernel and `libc` cost first.
+  E7b done 2026-12-01: servers asked in the order of the `-t` list, then
+  the local network's (DHCP option 42, else the gateway), each once; each
+  silent server is printed (`sntp: no answer from ...`), so the first
+  boot on a real network shows which addresses work. `ktcp -b` with a
+  clock older than its build keeps its parent waiting until the time is
+  set or every server has failed (at most 30 s, for a DHCP that never
+  answers); `ktcp: waiting for network time (Enter skips)`: Enter works
+  on the console and on a serial terminal, and the line is consumed so
+  `clock -c` does not take it as an answer. A valid clock does not wait.
+  `clock -c` writes a valid system time to the RTC when the two differ by
+  more than 2 s (time set from the network). `ktcp` +384 bytes, `clock`
+  +80, kernel unchanged. Details in `RESULTS.md`. Next: E7c.
 
 ## Phase 6: universal image
 

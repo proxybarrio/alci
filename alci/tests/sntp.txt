@@ -1,0 +1,7 @@
+## network time at boot (task E7b); see README.md, ntpsrv.py
+date
+clock -r -u
+ktcp -b -p wd0 -t 10.0.2.9,10.0.2.2 10.0.2.15 10.0.2.2
+date
+clock -c -u
+clock -r -u

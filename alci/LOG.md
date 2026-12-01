@@ -477,3 +477,14 @@
   browser opens there with other programs open; heap 32 KB everywhere.
 - Web browser: an icon on the desktop, URLs with a port (kept for the
   page's links), "No network: is ktcp running?" without ktcp.
+
+## 2026-12-01
+
+- E7b: the boot waits for the network time. `ktcp -b` with a clock older
+  than its build keeps its parent until the time is set or every server
+  failed (Enter skips, 30 s at most); servers in the order of the `-t`
+  list, then DHCP's NTP server or the gateway; each silent server is
+  printed. `clock -c` writes a network time to the RTC. QEMU: a silent
+  and an answering server, 4.2 s, no date question, RTC written; 86Box XT
+  and AT the same. `ktcp` +384 bytes, `clock` +80, kernel unchanged,
+  suites 34/34 and benchmarks identical. Test server `tests/ntpsrv.py`.

@@ -325,10 +325,7 @@ void dhcp_input(struct iphdr_s *iph, __u16 src_port, unsigned char *data, int le
 		gateway_ip = dhcp_gateway_val;
 	    dhcp_state = DHCP_STATE_BOUND;
 	    dhcp_timer_active = 0;		/* stop retry timer */
-	    if (sntp_nservers || dhcp_ntp_val) {
-		sntp_add_server(dhcp_ntp_val, 1);
-		sntp_start();
-	    }
+	    sntp_start(dhcp_ntp_val);
 	} else if (msg_type == DHCP_NAK) {
 	    /* NAK — start over with a new transaction */
 	    debug("dhcp: received NAK, restarting\n");
