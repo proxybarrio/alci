@@ -1,0 +1,297 @@
+# Disk manager (task F5): design
+
+Status: draft for the maintainer, 2026-12-01. No code yet.
+
+For machines without a hard disk, Alci comes on several floppies: disk 1
+(boots, the core system), disk 2 and disk 3 (more programs), and the
+user's own document disks. Today the system cannot tell one floppy from
+another. It cannot ask for the disk a program lives on. If a disk is
+swapped at the wrong moment it can write blocks of one disk onto
+another. This document designs what makes swapping disks safe and
+simple. It covers labels, a catalogue of programs, document disks,
+one and two drives, and the protection of data.
+
+On a hard disk the same names point to folders and nothing is swapped.
+
+## 1. What the kernel does today
+
+Checked 2026-11-22 and again 2026-12-01; the same as ELKS.
+
+**Disk changes.**
+- Only AT-class controllers signal a disk change (the change line).
+- When they do, the kernel drops every request for the drive until
+  `check_disk_change()` runs.
+- That call unmounts the disk without checking the result and drops its
+  cached blocks. Pending writes are lost: they are not written, either to
+  the old disk or to the new one.
+- If the changed disk is the root disk, the kernel panics ("Root media
+  changed").
+- An XT signals nothing. Cached blocks of the old disk are read as if
+  they belonged to the new one, and pending writes can land on the wrong
+  disk.
+
+**Pending writes.**
+- Changed blocks are written by `sync()`. Nothing else in the kernel
+  writes them in the background.
+- `init` calls `sync()` every `sync=` seconds from `/bootopts`. The
+  default is 0, which means never, so a changed block can stay in memory
+  indefinitely.
+
+**Floppy drivers.**
+- The BIOS floppy driver, used by Alci, lets the BIOS stop the motor
+  about 2 seconds after the last access.
+- The direct driver (`directfd.c`) stops it after 3 seconds.
+
+**Tools.**
+- `mkfat` writes a FAT filesystem on a floppy that is already formatted.
+- Nothing in Alci formats a floppy at low level (writing the tracks).
+
+## 2. What other systems did
+
+**AmigaOS.**
+- Every disk is a "volume" with a name. Paths begin with it (`Work:letters/x`).
+- A volume is told apart from another of the same name by the creation
+  date kept in its root block.
+- When a program opens a path on a volume that is not in a drive, the
+  system shows "Please insert volume Work in any drive" and waits. The
+  program does not see an error.
+- Open files stay attached to the volume, not to the drive, so a disk can
+  come back in another drive.
+- "Assigns" give logical names to folders (`LIBS:`, `C:`), so the same
+  name works on a floppy system and on a hard disk.
+
+**MS-DOS.**
+- On a single-drive PC, drive B: is a phantom of drive A:. Using B: shows
+  "Insert diskette for drive B: and press any key".
+- From DOS 4, each disk has a volume serial number. On drives with a
+  change line, DOS asks for the volume by label and serial when it still
+  has data for it.
+- On drives without a change line, DOS treats a disk as possibly changed
+  after about 2 seconds of inactivity, and reads it again before trusting
+  its cache. This is the principle approved for Alci on 2026-11-22.
+
+**PC/GEOS.** Disks have a name and an identity. The system asks for a
+disk by name with a dialog, and copies between disks on one drive with
+swaps guided by the system. Ideas only (see the `RELATED.md` rules).
+
+**ept** (package tool for ELKS, MIT). With a network, a program that is
+not on disk 1 can be downloaded instead of asking for disk 2. It may
+arrive through the upstream merge, so the catalogue below should use the
+same program names and not duplicate it.
+
+What Alci takes from these:
+- disks identified by name and a unique number;
+- a request by name ("insert disk 2 Tools") instead of an error;
+- paths that name the disk;
+- the same names working on a hard disk;
+- the DOS rule that a disk idle for 2 seconds may have been changed.
+
+## 3. Labels
+
+Every Alci floppy carries a label:
+
+| Field | Size | Contents |
+|---|---|---|
+| magic | 4 | `ALCI` |
+| version | 1 | 1 |
+| kind | 1 | system (disk 1), programs (disks 2, 3...), documents (Personal Storage) |
+| set | 1 | number in its set: 1, 2, 3 for the release, n for Personal Storage n |
+| serial | 4 | unique number, chosen when the label is written (time plus a counter) |
+| name | 24 | readable name: `Alci 0.3 disk 2 Tools`, `Personal Storage 3` |
+
+Where the label goes depends on the format:
+
+- **MINIX disks** (system and programs): in the second half of the
+  superblock (block 1, bytes 512 to 1023).
+  - Today that area is unused: ELKS and Linux read only the first 24
+    bytes.
+  - The kernel writes the whole block back, so the label survives.
+  - To check before relying on it: that `mkfs`, `fsck` and `mfs` keep it.
+  - The label is written by the image tools for release disks, and by the
+    `disk label` command.
+- **FAT disks** (Personal Storage): the volume label and volume serial of
+  the FAT boot sector, which DOS and Windows show (`PS3`, serial). The
+  rest goes in a small file `ALCI.LBL` in the root directory, so a PC
+  sees an ordinary disk with one extra file.
+
+The identity of a disk is its serial. The name is for people.
+
+## 4. Protecting data when a disk is swapped
+
+The approved principle (2026-11-22) holds on every machine and is the
+only protection on an XT:
+
+1. **No pending writes once the motor stops.** Every changed block of a
+   floppy is written within 1 second after the last change, before the
+   BIOS stops the motor. A disk with the light off has nothing waiting
+   for it.
+2. **Identity checked after every pause.** Before any cached block of a
+   floppy is used after the motor has stopped, the kernel reads the
+   label sector again and compares its serial with the one recorded at
+   mount. If the serial differs, the kernel drops the drive's cache and
+   asks for the right disk (section 6). The cost is one sector read, and
+   only when the drive was idle: the motor already needs about half a
+   second to start.
+
+What it does not cover: a disk pulled out while the light is on. No
+system can protect that case.
+
+Point 1 needs a way to write in the background. The kernel has no
+kernel threads, and a timer cannot write because writing may wait for
+the disk. Options:
+
+| Option | How | Cost |
+|---|---|---|
+| A. On the way back to a program | when a process returns from a system call or an interrupt to user mode and a floppy's write deadline has passed, the kernel writes that floppy's blocks there | some tens of bytes; the write happens in whatever process is running |
+| B. `init` with `sync=1` | already exists | writes every disk every second, wakes up a process every second even when idle, writes the hard disk too |
+| C. Write at once | changed floppy blocks are written immediately, no delay | slower: no grouping of writes |
+
+Proposed: **A**, with the track grouping of B2 (all changed blocks of
+one track in one command). B is the fallback for a first version.
+
+## 5. Catalogue and missing commands
+
+`/etc/catalog` on disk 1 (copied on each program disk) lists every
+program of the set and the disk it is on:
+
+```
+tar 2
+bc 2
+advent 3
+```
+
+Built by `mkrelease.sh` and `mkextra.sh`, which already know where each
+file goes.
+
+When the shell cannot find a command, before printing "not found" it
+looks the name up in the catalogue:
+
+- with **two drives**, and the right disk in drive B: the program runs
+  from there (disk 2 is on `PATH` via `/disks/2`, see below);
+- with **one drive**: "tar is on disk 2 Tools: insert it and press
+  Enter". The program is loaded into memory, then disk 1 is asked for
+  again before it runs (section 7);
+- **with a network and ept**: "tar is on disk 2, or can be downloaded:
+  ept install tar".
+
+This lives in `ash` (a few hundred bytes) and works for any program that
+starts other programs through the shell.
+
+## 6. Paths per disk
+
+Each known disk has a path under `/disks`, short and without spaces
+(MINIX names have at most 14 characters):
+
+| Path | Disk |
+|---|---|
+| `/disks/2`, `/disks/3` | program disks of the set |
+| `/disks/ps1`, `/disks/ps2`... | Personal Storage 1, 2... |
+| `/disks/a`, `/disks/b` | whatever is in drive A or B (for foreign disks) |
+
+`/etc/disks` on disk 1 keeps the list of known disks: serial, name,
+kind, number. When a new floppy becomes a Personal Storage disk, it gets
+the next free number.
+
+**Asking for a disk.** When a program opens `/disks/ps2/letter.txt` and
+that disk is not mounted, the kernel finds the request in a table and
+sleeps the program. The question itself ("insert Personal Storage 2 in
+drive B and press Enter") is asked by a small resident program, the
+disk agent:
+- the kernel passes it the request through a device (`/dev/disks`);
+- the agent shows the question, waits for Enter, has the kernel read the
+  label, and either mounts the disk or says it is the wrong disk and asks
+  again;
+- with the desktop running, the agent shows a window instead of a line of
+  text.
+
+This keeps the kernel part small (a table, a device, a wait) and the
+wording and display out of the kernel, as AmigaOS does with its
+requesters.
+
+**Mounting.**
+- MINIX disks are mounted by the kernel's MINIX code.
+- FAT disks today by the kernel's FAT code, and later by the FAT module
+  loaded on demand (task B4), so their 13 KB are used only while a DOS
+  disk is in use.
+
+**On a hard disk.** The same paths are folders (`/disks/2` holds the
+programs of disk 2, `/disks/ps1` a folder of documents). Programs and
+scripts work unchanged.
+
+## 7. One drive and two drives
+
+**Two drives.**
+- Disk 1 stays in drive A for the whole session.
+- Disk 2, disk 3 and Personal Storage disks are swapped in drive B.
+- When a program has finished with a disk, the agent asks for disk 2
+  again if it was there before.
+- No kernel work beyond sections 4 and 6.
+
+**One drive.** Disk 1 (the root) has to leave the drive. That is safe
+only if, while it is out:
+- nothing needs it: the running program is in memory, the shell is in
+  memory, the files that are open on disk 1 are not touched;
+- and the kernel asks for it instead of panicking when something does.
+
+Design:
+1. Before asking for another disk, the agent has the kernel write
+   everything for drive A (section 4 already guarantees it) and mark disk
+   1 "away".
+2. While disk 1 is away, any access to it puts the process to sleep with
+   a request "insert disk 1". It is not an error, and there is no panic.
+3. Programs started from disk 2 are read completely into memory before
+   disk 1 is asked for again (the text cache of F4b already keeps them).
+4. The agent and the shell must be in memory and must not need disk 1 to
+   ask. The agent keeps its messages in memory and opens the console at
+   start.
+
+This is kernel work (F3 step 3). It comes last.
+
+**Hard disk.** Nothing to swap. The catalogue is not needed; `/disks`
+holds folders.
+
+## 8. Commands
+
+| Command | What it does |
+|---|---|
+| `disk` | shows the disk in each drive (name, kind, serial) and the known disks |
+| `disk label "name"` | writes a label on the disk in the drive (asks for confirmation if it already has one) |
+| `disk new` | makes a Personal Storage disk from a formatted floppy: FAT (`mkfat`), label, next number, entry in `/etc/disks` |
+| `disk forget n` | removes a disk from the list |
+
+A floppy that is not formatted at low level cannot become a Personal
+Storage disk today: Alci has no `format`. Either it is formatted on a PC,
+or a `format` command is added (an open point for the maintainer).
+
+## 9. Steps
+
+Each step is measured and tested on 86Box XT, T1200 and AT before the
+next:
+
+1. **Labels and the `disk` command.**
+   - Labels in the release images: `mkrelease.sh`, `mkextra.sh`.
+   - `disk`, `disk label`.
+   - Check that `fsck` keeps the MINIX label.
+2. **Protection** (section 4): background writes within 1 second, the
+   identity check after a pause, and no panic for a changed disk that is
+   not the root.
+   - Acceptance tests on throwaway images, one and two drives: swaps with
+     files open for reading and for writing, with pending writes, with a
+     missing or write-protected disk.
+   - After each test, checksums of both disks compared after a reboot.
+3. **Catalogue and the shell message.**
+4. **`/disks`, the agent and Personal Storage on two drives.**
+5. **One drive: disk 1 away** (section 7).
+
+Step 2 shares code with B2 (track-grouped writes). Steps 1 and 3 need no
+kernel change.
+
+## 10. Open points for the maintainer
+
+1. **Disk names in the release set.** Proposed: "Alci 0.3 disk 1
+   System", "disk 2 Tools", "disk 3 Network".
+2. **Background writes:** option A (proposed) or B for a first version.
+3. **Low-level formatting:** add a `format` command, or require
+   floppies already formatted on a PC.
+4. **Downloads:** with a network, does the missing-command message offer
+   a download (ept) before asking for disk 2?

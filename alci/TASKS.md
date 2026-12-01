@@ -1016,7 +1016,8 @@ Rules for the floppy set (decided 2026-11-19):
      programs not on the base disk come from a test disk made by
      `mkimg.sh` (`<label>-fd720b.img`), mounted on `/mnt`. `tar-ok` fails
      when the extraction directory cannot be entered.
-- [ ] F5 `TODO` Disk manager (decided 2026-11-19), before the disk split.
+- [ ] F5 `HUMAN` (design draft 2026-12-01: `alci/docs/disks.md`, open points
+  in its section 10 for the maintainer) Disk manager (decided 2026-11-19), before the disk split.
   Design document first (`alci/docs/disks.md`), for the maintainer:
   1. Every disk has a label: name, kind (system, programs, documents) and
      a unique number, read to check that the right disk is in the drive
