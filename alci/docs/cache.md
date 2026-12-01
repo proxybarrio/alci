@@ -302,8 +302,9 @@ The normal path, through the buffers, still takes:
 - blocks already in the cache (up to date, dirty or being written), so a
   read never returns older data than the cache holds;
 - holes, the last partial block and reads under 2 KB;
-- floppies (their track cache already reads whole tracks) and XMS buffer
-  configurations.
+- floppies (their track cache already reads whole tracks), XMS buffer
+  configurations and 286 protected-mode kernels (there a segment is a
+  selector, not a physical address).
 
 A run stops before a 64 KB physical boundary (DMA on XT controllers).
 `hdrun=<n>` in `/bootopts` sets the longest run in blocks; `hdrun=0`

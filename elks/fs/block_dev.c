@@ -11,7 +11,7 @@
 #include <linuxmt/fcntl.h>
 #include <linuxmt/debug.h>
 
-#if defined(CONFIG_MINIX_FS) && defined(CONFIG_BLK_DEV_BHD) && !defined(CONFIG_FS_XMS_BUFFER)
+#if defined(CONFIG_MINIX_FS) && defined(CONFIG_BLK_DEV_BHD) && !defined(CONFIG_FS_XMS_BUFFER) && !defined(CONFIG_286_PMODE)
 #include <linuxmt/minix_fs.h>
 #include <linuxmt/major.h>
 #include <linuxmt/biosparm.h>
@@ -41,7 +41,7 @@ size_t block_read(struct inode *inode, struct file *filp, char *buf, size_t coun
     while (count > 0) {
 	register struct buffer_head *bh;
 
-#if defined(CONFIG_MINIX_FS) && defined(CONFIG_BLK_DEV_BHD) && !defined(CONFIG_FS_XMS_BUFFER)
+#if defined(CONFIG_MINIX_FS) && defined(CONFIG_BLK_DEV_BHD) && !defined(CONFIG_FS_XMS_BUFFER) && !defined(CONFIG_286_PMODE)
 	/* (ALCI, B2) from a block boundary of a MINIX file on a BIOS hard disk,
 	 * blocks adjacent on the disk are read straight into the caller's
 	 * memory in a few commands (program loading). Blocks already in the
