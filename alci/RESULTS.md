@@ -1924,6 +1924,31 @@ QEMU), so it is Bobcat's drawing, not the console. Its start time is
 mostly loading 238 KB and starting up; once running, a screen of a kept
 page takes about as long as in the Contiki browser.
 
+## sh, ls and ps compressed too (86Box, 2026-12-01)
+
+Upstream keeps `sh`, `ls` and `ps` uncompressed (`:nocomp`), a choice made
+for the old decompressor. With LZSA1 and the text cache (F4b), measured on
+the 86Box IBM XT (8088 4.77 MHz), 720K disk 1, the three programs written
+the same way on both images; emulated seconds from Enter to the answer,
+two runs in different orders:
+
+| | Uncompressed | Compressed |
+| --- | --- | --- |
+| Boot to the login prompt | 98.45 | 98.43 |
+| Login to the shell | 1.65 | 1.67 |
+| `ls /etc`, first | 2.74 to 2.77 | 1.40 to 1.42 |
+| `ls /etc`, again | 0.40 | 0.40 |
+| `ps`, first | 1.30 to 1.53 | 2.00 to 2.04 |
+| `ps`, again | 0.42 | 0.43 |
+| `sh -c ...` | 0.19 | 0.22 to 0.24 |
+
+Sizes: `sh` 50032 -> 36663, `ls` 10528 -> 8625, `ps` 5968 -> 4963 bytes.
+Decided: `sh` and `ls` compressed on the floppies (15 KB more on each:
+720K disk 1 31 -> 46 KB free, 1.44M 45 -> 69, 360K 2 -> 17), `ps` not.
+On the 256 KB images a compressed `ls` does not start ("not enough
+memory": unpacking needs more than is left), so `ls` stays uncompressed
+there; a compressed `sh` starts on them.
+
 ## Emulator updates
 
 Merges of upstream MartyPC (`dbalsom/martypc` into `elks-bench`) and 86Box

@@ -59,7 +59,7 @@ sys_utils/init          :init   :sysutil
 sys_utils/getty         :init   :sysutil
 sys_utils/login         :init   :sysutil
 sash/sash   ::bin/sh            :defsash    # install as /bin/sh
-ash/ash     ::bin/sh    :boot   :ash :nocomp # install as /bin/sh (must follow :defsash)
+ash/ash     ::bin/sh    :boot   :ash # install as /bin/sh (must follow :defsash); Alci: compressed (LZSA1 and the text cache start it as fast, 13 KB less)
 sash/sash                       :sash                   :1200k
 sys_utils/mount         :boot   :sysutil    :128k
 sys_utils/umount        :boot   :sysutil    :128k
@@ -81,7 +81,7 @@ file_utils/mknod                :fileutil       :360k
 file_utils/more                 :fileutil       :360k
 file_utils/mv                   :fileutil       :360k
 file_utils/ln                   :fileutil           :720k
-file_utils/ls                   :fileutil       :360k           :128k       :nocomp
+file_utils/ls                   :fileutil       :360k           :128k       # Alci: compressed, starts faster from a floppy
 file_utils/rm                   :fileutil       :360k
 file_utils/rmdir                :fileutil       :360k
 file_utils/split                :fileutil                 :1200c    :1440c

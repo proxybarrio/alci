@@ -126,6 +126,9 @@ desktop $OUT/$N-fd720-disk2.img must all 8 $DISK2
 # disk 2 in the same drive has the others, as the hard disk image)
 desktop $OUT/$N-fd1200.img must own 16 desk ctk
 desktop $OUT/$N-fd1200.img fit own 16 ctk-vga
+# test_libc, a developers' test, only on the 720K extra disks (mkextra
+# took it from the 1.44M above): its 33 KB leave room for VGA there
+! has $OUT/$N-fd1440.img /bin/test_libc || $MFS $OUT/$N-fd1440.img rm /bin/test_libc > /dev/null
 # the 1.44M keeps 12 KB free instead of 16, so that VGA fits too
 desktop $OUT/$N-fd1440.img must own 12 desk ctk
 desktop $OUT/$N-fd1440.img must own 12 ctk-vga
@@ -198,6 +201,9 @@ K=$CTK/k256; mkdir -p $K
 cp /tmp/alci-kilo $K/kilo; cp elkscmd/disk_utils/dos $K/dos
 ( cd $K && LZSA=$ROOT/elks/tools/bin/lzsa python3 $ROOT/elks/tools/elks-compress/elks-pack.py kilo dos ) >> $LOG 2>&1
 for I in $OUT/$N-fd720-256k.img $OUT/$N-fd360-256k.img; do
+  # ls uncompressed here: unpacking it needs memory 256 KB does not have
+  $MFS $I rm /bin/ls > /dev/null
+  $MFS $I cp elkscmd/file_utils/ls /bin/ls > /dev/null
   ! has $I /bin/kilo || $MFS $I rm /bin/kilo > /dev/null
   $MFS $I cp $K/kilo /bin/kilo > /dev/null
   $MFS $I cp $K/dos /bin/dos > /dev/null
