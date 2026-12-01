@@ -1265,8 +1265,16 @@ Rules for the floppy set (decided 2026-11-19):
   replaced by `mv`, its 14 KB came back only after five other programs
   ran). `rm` is not affected (it checks write access, which drops the
   entry). Drop the entry when the link count reaches zero.
-- [ ] F1 `TODO` CPU detection at boot and choice of routines (8088, 186,
-  286); 286 extended memory for the disk cache.
+- [x] F1 `DONE` 2026-12-01 (`alci/docs/cpu.md`): CPU detection at boot and
+  choice of routines (8088, 186, 286); 286 extended memory for the disk
+  cache (B2 step 5). The 8088 was reported as a V20 and the 8086 as a V30;
+  now 8088, 8086, V20, V30, 186, 188, 286, 386, 486, Pentium and P6, and
+  the coprocessor (8087, 287, 387, built in). 32-bit copies on 386 and
+  later. New test machines `486` and `586`, `FPU=` for a coprocessor.
+- [ ] F1c `TODO` (added 2026-12-01) Pentium machines: on the SiS 5501 board
+  the first start of init fails and the kernel falls back to sh; on the
+  i430VX board setup stops with "Bad system header" (`alci/docs/cpu.md`
+  section 4).
 - [ ] F1b `TODO` (long term, added 2026-12-01, after F1, B2 and B3) Climbing
   the CPU ladder: a strategy to use, step by step, what the 386, 486 and
   Pentium offer, and the maths coprocessors (8087, 287, 387, the 486DX

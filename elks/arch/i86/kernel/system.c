@@ -16,6 +16,8 @@ seg_t membase, memend;  /* start and end segment of available main memory */
 unsigned int heapsize;  /* max size of kernel near heap */
 byte_t sys_caps;        /* system capabilities bits */
 unsigned char arch_cpu; /* CPU type from cputype.S */
+unsigned char arch_fpu; /* (ALCI, F1) maths coprocessor from cputype.S */
+unsigned char cpu_wide; /* (ALCI, F1) 32-bit copies in fmemory.S (386 and later) */
 
 unsigned int INITPROC setup_arch(void)
 {
@@ -76,6 +78,10 @@ unsigned int INITPROC setup_arch(void)
 #endif
 
     arch_cpu = SETUP_CPU_TYPE;
+#ifdef CONFIG_ARCH_IBMPC
+    arch_fpu = setupb(0x21);
+    cpu_wide = arch_cpu >= CPU_80386 && arch_cpu <= CPU_P6;
+#endif
 #ifdef SYS_CAPS
     sys_caps = SYS_CAPS;                /* custom system capabilities */
 #else
@@ -96,7 +102,15 @@ unsigned int INITPROC setup_arch(void)
 
 void INITPROC kernel_banner_arch(void) {
 #ifdef CONFIG_ARCH_IBMPC
-    printk("PC/%cT class cpu %d, ", (sys_caps & CAP_PC_AT) ? 'A' : 'X', arch_cpu);
+    static const char cpus[] = "8088\0\0\0\0" "8086\0\0\0\0" "V20\0\0\0\0\0" "V30\0\0\0\0\0"
+        "80188\0\0\0" "80186\0\0\0" "80286\0\0\0" "80386\0\0\0" "80486\0\0\0" "Pentium\0" "P6\0\0\0\0\0\0";
+    static const char fpus[] = "\0\0\0\0\0\0" "8087\0\0" "80287\0" "80387\0" "inside";
+    /* (ALCI, F1) CPU and maths coprocessor by name */
+    printk("PC/%cT class cpu %s", (sys_caps & CAP_PC_AT) ? 'A' : 'X',
+        arch_cpu <= CPU_P6? cpus + arch_cpu * 8: "x86");
+    if (arch_fpu)
+        printk(" fpu %s", arch_fpu <= FPU_INTERNAL? fpus + arch_fpu * 6: "?");
+    printk(", ");
 #endif
 
 #ifdef CONFIG_ARCH_PC98

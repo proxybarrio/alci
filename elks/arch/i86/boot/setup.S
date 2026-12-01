@@ -53,11 +53,15 @@
 !			4  = 80188
 !			5  = 80186
 !			6  = 80286
-!			7  = 32-bit CPU (80386+)
-!			8  = 80486 UNUSED
-!			9  = Pentium UNUSED
-!			10 = Pentium PRO UNUSED
+!			7  = 80386
+!			8  = 80486
+!			9  = Pentium
+!			10 = Pentium Pro and later
 !			255 = Unknown
+!	0x21:	fpu_type	byte maths coprocessor (ALCI)
+!			0 = none, 1 = 8087, 2 = 80287, 3 = 80387,
+!			4 = built into the CPU (486DX and later)
+!	0x22:	word scratch for the coprocessor test (ALCI)
 !	...
 !	0x2a:	mem_kbytes	word size of base memory in kbytes
 !	0x30:	proc_name	byte[16] processor name string UNUSED

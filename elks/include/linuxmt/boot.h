@@ -47,6 +47,7 @@
 #define screen_cols     7               /* byte screen width*/
 #define screen_lines    14              /* byte screen height*/
 #define cpu_type        0x20            /* byte cpu type*/
+#define fpu_type        0x21            /* byte maths coprocessor (ALCI)*/
 #define mem_kbytes      0x2a            /* word base memory size in Kbytes*/
 #define proc_name       0x30            /* 16 bytes processor name string*/
 #define cpu_id          0x50            /* 13 bytes cpu id string*/

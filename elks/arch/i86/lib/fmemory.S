@@ -30,16 +30,27 @@ fmemcpyb:
 	mov    %sp,%si
 	mov    %es,%bx
 	mov    ARG4(%si),%cx  // byte count
+	cmpb   $0,cpu_wide    // (ALCI, F1) 386 and later: 4 bytes at a time
 	les    ARG0(%si),%di  // far destination pointer
 	lds    ARG2(%si),%si  // far source pointer
 	cld
-	shr    $1,%cx         // copy words
+	je     1f
+	push   %cx
+	shr    $1,%cx
+	shr    $1,%cx
+	.byte  0xf3,0x66,0xa5 // rep movsd
+	pop    %cx
+	and    $3,%cx
+	rep
+	movsb
+	jmp    2f
+1:	shr    $1,%cx         // copy words
 	rep
 	movsw
 	rcl    $1,%cx         // then possibly final byte
 	rep
 	movsb
-	mov    %bx,%es
+2:	mov    %bx,%es
 	mov    %ax,%si
 	mov    %dx,%di
 	mov    %ss,%ax
@@ -55,10 +66,15 @@ fmemcpyw:
 	mov    %di,%dx
 	mov    %sp,%si
 	mov    ARG4(%si),%cx  // word count
+	cmpb   $0,cpu_wide    // (ALCI, F1) 386 and later: 4 bytes at a time
 	les    ARG0(%si),%di  // far destination pointer
 	lds    ARG2(%si),%si  // far source pointer
 	cld
-	rep
+	je     1f
+	shr    $1,%cx
+	.byte  0xf3,0x66,0xa5 // rep movsd
+	rcl    $1,%cx         // then possibly final word
+1:	rep
 	movsw
 	mov    %ax,%si
 	mov    %dx,%di

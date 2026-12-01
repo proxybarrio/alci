@@ -16,7 +16,17 @@ struct dmesg_queue {
 #define CPU_80188       4
 #define CPU_80186       5
 #define CPU_80286       6       /* first PC/AT */
-#define CPU_80386       7       /* 80386 or later, other CPUs not tested for */
+#define CPU_80386       7       /* 80386 */
+#define CPU_80486       8       /* (ALCI, F1) 80486 */
+#define CPU_PENTIUM     9       /* (ALCI, F1) Pentium (CPUID family 5) */
+#define CPU_P6          10      /* (ALCI, F1) Pentium Pro and later */
+
+/* (ALCI, F1) arch_fpu values: maths coprocessor */
+#define FPU_NONE        0
+#define FPU_8087        1
+#define FPU_80287       2
+#define FPU_80387       3
+#define FPU_INTERNAL    4       /* 486DX and later */
 
 #ifdef __KERNEL__
 
@@ -31,6 +41,7 @@ struct dmesg_queue {
 #define structof(p,t,m) ((t *) ((char *) (p) - offsetof (t,m)))
 
 extern unsigned char arch_cpu;
+extern unsigned char arch_fpu;   /* (ALCI, F1) */
 extern char running_qemu;
 extern dev_t dev_console;
 extern int debug_level;

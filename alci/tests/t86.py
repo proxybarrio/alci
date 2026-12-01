@@ -14,6 +14,8 @@ MACHINES = {
   '386':   ('machine = ecs386\ncpu_family = i386dx\ncpu_speed = 16000000\nmem_size = 1024\n', 'ega', '35_2dd'),
   'at':    ('machine = ibmat\ncpu_family = 286\ncpu_speed = 8000000\nmem_size = 512\n', 'ega', '35_2dd'),
   # 286 with extended memory (the IBM AT stops at 512K): NEAT DataExpert, 2 MB
+  '486':   ('machine = ami471\ncpu_family = i486dx\ncpu_speed = 33333333\nmem_size = 4096\n', 'ega', '35_2dd'),
+  '586':   ('machine = 5sbm2\ncpu_family = pentium_p54c\ncpu_speed = 75000000\nmem_size = 8192\n', 'ega', '35_2dd'),
   'at2':   ('machine = ami286\ncpu_family = 286\ncpu_speed = 12000000\nmem_size = 2048\n', 'ega', '35_2dd'),
 }
 mach, img, cmdf = sys.argv[1:4]; times = '--times' in sys.argv
@@ -21,6 +23,9 @@ B86 = os.environ.get('B86', '/home/claude/86box/86box/build/src/86Box')
 R86 = os.environ.get('R86', '/home/claude/86box/roms')
 vm = tempfile.mkdtemp(prefix='alci86-'); m, vid, fdt = MACHINES[mach]
 # MEMKB=<kb>: conventional memory of the machine (e.g. 256 on the XT)
+# FPU=8087|287|387...: maths coprocessor (86Box fpu_type)
+if os.environ.get('FPU'):
+    m += 'fpu_type = %s\n' % os.environ['FPU']
 if os.environ.get('MEMKB'):
     import re as _re; m = _re.sub(r'mem_size = \d+', 'mem_size = ' + os.environ['MEMKB'], m)
 shutil.copy(img, vm + '/disk.img')
@@ -34,7 +39,7 @@ hdfile = vm + '/disk.img'
 if os.environ.get('EXTRA_HD'):
     shutil.copy(os.environ['EXTRA_HD'], vm + '/hd.img'); hdfile = vm + '/hd.img'
 if hd:
-    spt, hpc, cyl, bus, ctl = (hdgeom or '63,16,63,ide,' + ('xtide_at' if mach in ('at', 'at2', '386') else 'xtide')).split(',')
+    spt, hpc, cyl, bus, ctl = (hdgeom or '63,16,63,ide,' + ('xtide_at' if mach in ('at', 'at2', '386', '486', '586') else 'xtide')).split(',')
     cfg += '[Storage controllers]\nhdc_1 = %s\n\n' % ctl
     cfg += '[Hard disks]\nhdd_01_parameters = %s, %s, %s, 0, %s\nhdd_01_fn = %s\n' % (spt, hpc, cyl, bus, hdfile)
     cfg += ('hdd_01_ide_channel = 0:0\n\n' if bus == 'ide' else 'hdd_01_mfm_channel = 0\n\n')
@@ -74,25 +79,30 @@ def wait(text, tmo):
     return out.decode('latin1'), r['ms']
 def key(code):
     q('key down 0x%x' % code); q('key up 0x%x' % code)
-if mach in ('at', 'at2', '386'):
+if mach in ('at', 'at2', '386', '486', '586'):
     # IBM AT keeps drive types in CMOS and has no setup in ROM: write them
     cm = {0x0e: 0, 0x0f: 0, 0x10: 0x30, 0x12: 0, 0x14: 0x01, 0x15: 0x00, 0x16: 0x02, 0x17: 0, 0x18: 0} if mach == 'at' else \
          {0x0e: 0, 0x0f: 0, 0x10: 0x30, 0x12: 0, 0x14: 0x01, 0x15: 0x80, 0x16: 0x02, 0x17: 0x80, 0x18: 0x01}
     if mach == 'at2':                       # extended memory above 1 MB
         import re as _re2; ext = int(_re2.search(r'mem_size = (\d+)', m).group(1)) - 1024
         cm[0x17], cm[0x18] = ext & 0xff, ext >> 8
+    if os.environ.get('FPU'):               # equipment byte: coprocessor present
+        cm[0x14] |= 0x02
     for r in range(0x10, 0x2e): cm.setdefault(r, 0)
     cs = sum(cm[r] for r in range(0x10, 0x2e))
     cm[0x2e] = cs >> 8; cm[0x2f] = cs & 0xff
     for r, v in sorted(cm.items()):
         q('iow 0x70 1 0x%x' % r); q('iow 0x71 1 0x%x' % v)
     q('reset hard')
-    if mach == '386':
+    if mach in ('386', '486', '586'):
         # AMI BIOS: extended CMOS left unset, continue with F1 as a user would
-        if q('wait text 30000 to RESUME').get('matched'):
+        if q('wait text 30000 F1').get('matched'):
             q('step 300'); key(0x3b)
-            if q('wait text 10000 EXIT FOR BOOT').get('matched'):
+            if mach == '386' and q('wait text 10000 EXIT FOR BOOT').get('matched'):
                 q('step 300'); key(0x1c)
+            elif mach != '386' and q('wait text 10000 SETUP UTILITIES').get('matched'):
+                # 1993 AMI setup: F10 save and exit, Y
+                q('step 500'); key(0x44); q('step 500'); key(0x15); q('step 200'); key(0x1c)
 if mach == 't1200':
     # empty configuration RAM: accept the default type at the prompt
     if q('wait text 30000 SYSTEM CONFIGURATION').get('matched'):
@@ -108,7 +118,7 @@ SCAN = {**{c: k for c, k in zip('1234567890-=', range(2, 14))},
 SHIFTED = {'!': '1', '@': '2', '#': '3', '$': '4', '%': '5', '&': '7', '*': '8', '(': '9', ')': '0',
            '_': '-', '+': '=', ':': ';', '"': "'", '<': ',', '>': '.', '?': '/', '|': '\\'}
 # the AT keyboard controller loses keys sent 2 ms apart: give it time
-keydelay = int(os.environ.get('KEYDELAY', 20 if mach in ('at', 'at2', '386') else 0))
+keydelay = int(os.environ.get('KEYDELAY', 20 if mach in ('at', 'at2', '386', '486', '586') else 0))
 def typeline(text):
     for ch in text:
         sh = ch in SHIFTED or ch.isupper()
