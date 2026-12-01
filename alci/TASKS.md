@@ -1280,6 +1280,14 @@ Rules for the floppy set (decided 2026-11-19):
      without making the 8088 path worse.
   Each step is measured on 86Box (386, 486, Pentium machines) against
   the 8088 path, and accepted only if the 8088 loses nothing (`ACCEPTANCE.md`).
+  Memory too, not only the CPU (added 2026-12-01): machines with much more
+  memory, of every kind: EMS boards on 8088 and 286 machines, extended
+  memory from 1 MB (286) up to many MB on 386, 486 and Pentium machines,
+  shadow and upper memory. What to do with it, by measured gain: a larger
+  block cache and program text cache outside conventional memory (B2, B3),
+  a RAM disk for `/tmp`, whole programs kept in memory between runs,
+  larger buffers for the network and the desktop; each used only where the
+  memory exists, with conventional memory left to programs.
 
 ## Phase 7: modern PCs (very long term, FROZEN)
 
