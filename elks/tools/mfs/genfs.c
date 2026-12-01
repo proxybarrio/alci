@@ -315,11 +315,24 @@ parse_filelist(char *filelist, inode_build_t *parent_inode, char *parent_path)
 			if (name[0] == '#' || name[0] == '\n')
 				continue;
 			name[strlen(name)-1] = '\0';	/* remove lf*/
+			/* (ALCI) "?path": optional, skipped when the template lacks it */
+			int optional = 0;
+			if (name[0] == '?') {
+				optional = 1;
+				name++;
+			}
 			char *child_path = domalloc(strlen(parent_path) + 1 + strlen(name) + 1, -1);
 			strcpy(child_path, parent_path);
 			if (name[0] != '/') strcat(child_path, "/");
 			strcat(child_path, name);
 
+			if (optional) {
+				struct stat st;
+				if (lstat(child_path, &st)) {
+					free(child_path);
+					continue;
+				}
+			}
 			inode_build_t  *child_inode = inode_alloc(parent_inode, child_path);
 			if (!child_inode) {
 				err = -1;
@@ -368,7 +381,33 @@ parse_filelist(char *filelist, inode_build_t *parent_inode, char *parent_path)
 }
 
 
-/* generate filesystem commands*/
+/* (ALCI) addfs: give a directory, when created, all the blocks its entries
+ * will need (counted in the template), so that genfs, which adds the rest
+ * of its files later, does not put its last blocks far from the first. */
+static int presize_dirs;
+
+static void
+dir_presize(struct minix_fs_dat *fs, char *hostpath, char *fspath)
+{
+	DIR *d = opendir(hostpath);
+	struct dirent *de;
+	long n = 0;
+	int ino, blocks, b;
+	u8 blk[BLOCK_SIZE];
+
+	if (!d) return;
+	while ((de = readdir(d)) != NULL)
+		n++;			/* "." and ".." included */
+	closedir(d);
+	blocks = (n * DIRSIZE(fs) + BLOCK_SIZE - 1) / BLOCK_SIZE;
+	ino = find_inode(fs, fspath);
+	if (ino <= 0 || blocks < 2 || VERSION_2(fs)) return;
+	memset(blk, 0, BLOCK_SIZE);
+	for (b = 1; b < blocks; b++)
+		write_inoblk(fs, ino, b, blk);
+	INODE(fs, ino)->i_size = (u32)blocks * BLOCK_SIZE;
+}
+
 static int 
 compile_fs(struct minix_fs_dat *fs)
 {
@@ -386,10 +425,16 @@ compile_fs(struct minix_fs_dat *fs)
 				if (*(prefix+inode_build->path) == 0) continue; /* skip template dir*/
 				if (opt_verbose) printf("mkdir %s\n", prefix+inode_build->path);
                 if (stat(inode_build->path, &sb)) die("stat(%s)",inode_build->path);
+				char hostpath[256], fspath[256];	/* mkdir cuts the path */
+				strncpy(hostpath, inode_build->path, sizeof(hostpath) - 1);
+				hostpath[sizeof(hostpath) - 1] = 0;
+				strcpy(fspath, hostpath + prefix);
 				av[0] = "mkdir";
 				av[1] = prefix+inode_build->path;
 				av[2] = 0;
 				cmd_mkdir(fs, 2, av, sb.st_mode & 0777);
+				if (presize_dirs)
+					dir_presize(fs, hostpath, fspath);
 			} else if (flags == S_IFREG) {
 				char *p = strrchr(inode_build->path, '/');
 				if (p && p[1] == '.' && !strcmp(p+1, SKIPFILE)) {
@@ -537,6 +582,7 @@ void cmd_addfs(char *filename, int argc,char **argv) {
 	fatalmsg("Error processing %s\n", argv[0]);
 
   fs = open_fs(filename, opt_fsbad_fatal);
+  presize_dirs = 1;
 
   if (opt_verbose) cmd_sysinfo(fs);
   printf("adding inodes: %d, blocks %d\n", inodes.count, numblocks);

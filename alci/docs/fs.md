@@ -299,3 +299,45 @@ order:
    - `ls -l` and program starts faster still;
    - partitions above 64 MB;
    - files that stay in one piece on a used hard disk.
+
+## 10. Measured: release images in boot order (2026-12-01)
+
+Step 1 of section 9, done on MINIX. ELKS already wrote the boot files
+first (`image/Image.all`, read by `mfs addfs`). Alci adds three things:
+- the files read at login, then the commands used most and the desktop,
+  in that order ("?path" lines, skipped when an image lacks the file);
+- directories created with all the blocks their entries will need, so
+  that the second block of `/bin` is no longer written after all the
+  programs (`mfs addfs`, counted in the template);
+- the device files made before `genfs`, so `/dev` stays at the start.
+
+Free space is unchanged on every image.
+
+Measured on 86Box, IBM XT, 720K disk 1, each command alone after a fresh
+boot and login (seconds):
+
+| | before | after |
+|---|---|---|
+| boot to `login:` | 50.76 | 50.58 |
+| `ls` | 1.32 | 1.29 |
+| `grep root /etc/passwd` | 1.26 | 1.43 |
+| `ps` | 1.58 | 1.35 |
+| `df` | 1.93 | 1.93 |
+| `more /etc/motd` | 1.88 | 0.87 |
+| `ls -l /bin` | 6.73 | 6.34 |
+| copy of a 1 KB file + sync | 4.84 | 4.43 |
+| the seven commands together | 19.54 | 17.64 |
+
+The gain is about 10%, well below the model of section 4. The reasons:
+- the boot files were already in order;
+- what the model leaves out weighs more on the real machine: the CPU
+  (`ls -l /bin` is 6 s of it), the floppy motor stopping and starting
+  again while `rc.sys` waits for the date, and the program text cache.
+
+A variant with the kernel written last was 1.7 s slower to reach
+`login:`. `getty` no longer shared a track with `date`, so it was read
+after the date question, with the motor off. The kernel stays where ELKS
+put it.
+
+The model is good for ranking formats and layouts. Real gains must be
+measured on 86Box.

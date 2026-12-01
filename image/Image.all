@@ -1,3 +1,6 @@
+# Files written first, in this order (mfs addfs), the rest follows (genfs).
+# (ALCI) Order taken from a floppy controller trace of the 720K boot and
+# login (alci/docs/fs.md); "?path" is skipped when an image lacks it.
 # boot
 dev
 etc
@@ -12,10 +15,37 @@ etc/mount.cfg
 bin/date
 bin/getty
 etc/issue
-#etc/net.cfg
 bootopts
 linux
 # login
 bin/login
 etc/passwd
 root
+?etc/group
+?etc/sashrc
+?etc/net.cfg
+?etc/perror
+?etc/hosts
+?etc/termcap
+# commands used most, then the desktop
+?bin/ls
+?bin/more
+?bin/cat
+?bin/cp
+?bin/mv
+?bin/rm
+?bin/mkdir
+?bin/grep
+?bin/ps
+?bin/df
+?bin/meminfo
+?bin/mount
+?bin/umount
+?bin/vi
+?bin/edit
+?bin/kilo
+?bin/desk
+?bin/ctk
+?lib
+?lib/ctk
+?lib/ctk/any.lib
