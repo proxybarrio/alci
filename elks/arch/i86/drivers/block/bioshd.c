@@ -563,8 +563,16 @@ static int BFPROC do_readwrite(struct drive_infot *drivep, sector_t start, char 
     } while (error && ++errs < MAX_ERRS);       /* On error, retry up to MAX_ERRS times */
     last_drive = drivep;
 
-    if (cmd == WRITE && drivep == cache_drive)
+    if (cmd == WRITE && drivep == cache_drive) {
+#ifdef CONFIG_TRACK_CACHE
+        if (write_group) {          /* (ALCI, B2) drop only what was overwritten */
+            for (int u = 0; u < TC_MAXU; u++)
+                if (slot_ok[u] && slot_start[u] < start + this_pass && start <= slot_end[u])
+                    slot_ok[u] = 0;
+        } else
+#endif
         set_cache_invalid();        /* cache not updated on write so invalidate */
+    }
 
     if (error) return 0;            /* error message in blk.h */
 
@@ -777,6 +785,96 @@ static int BFPROC do_cache_read(struct drive_infot *drivep, sector_t start, char
         //set_cache_invalid();          /* old code invalidated cache on failure */
     }
     return 0;
+}
+#endif
+
+#ifdef CONFIG_TRACK_CACHE
+/* (ALCI, B2) sectors per track of a BIOS floppy device, 0 if not a floppy;
+ * *start gets the start sector of its partition (0 on floppies) */
+int bioshd_floppy_spt(kdev_t dev, sector_t *start)
+{
+    unsigned short minor = MINOR(dev);
+    int drive = minor >> MINOR_SHIFT;
+    struct drive_infot *drivep = &drive_info[drive];
+
+    if (!bioshd_initialized || drive < DRIVE_FD0 || drive > DRIVE_FD0 + FD_DRIVES - 1 ||
+        !drivep->heads || drivep->sector_size != 512 || part[minor].start_sect == NOPART)
+        return 0;
+    *start = part[minor].start_sect;
+    return drivep->sectors;
+}
+
+/* (ALCI, B2) write n 1 KB blocks, adjacent and on one floppy track, in one
+ * command. They are gathered in the track cache, which then holds what was
+ * written (the old code dropped the whole cache on every write). Returns 1
+ * when written, 0 to let the caller use the normal path. */
+int bioshd_write_run(kdev_t dev, block32_t block, int n, seg_t *segs, unsigned *offs)
+{
+    unsigned short minor = MINOR(dev);
+    struct drive_infot *drivep = &drive_info[minor >> MINOR_SHIFT];
+    sector_t start, first;
+    unsigned int c, h, s, t, nsect = n * 2;
+    int u, v, need, units, best, i, errs = 0, error;
+    unsigned age, best_age;
+    unsigned long phys;
+
+    start = first = (sector_t)block * 2 + part[minor].start_sect;
+    get_chst(drivep, &start, &c, &h, &s, &t, 0);
+    if (nsect > t)
+        return 0;
+#ifdef BOOT_CACHE
+    if (!boot_cache_tried)
+        boot_cache_get();
+#endif
+    if (cache_drive != drivep) {
+        set_cache_invalid();
+        cache_drive = drivep;
+    }
+    units = tc_bytes / (512 * TC_UNIT);
+    need = (nsect + TC_UNIT - 1) / TC_UNIT;
+    best = -1;
+    best_age = 0xffff;
+    for (u = 0; u + need <= units; u++) {
+        phys = ((unsigned long)tc_seg << 4) + (unsigned long)u * TC_UNIT * 512;
+        if ((phys ^ (phys + (unsigned long)nsect * 512 - 1)) & 0xF0000L)
+            continue;
+        age = 0;
+        for (v = 0; v < units; v++)
+            if (slot_ok[v] && v < u + need && u < v + slot_units(v) && slot_use[v] + 1 > age)
+                age = slot_use[v] + 1;
+        if (age < best_age) {
+            best_age = age;
+            best = u;
+        }
+    }
+    if (best < 0)
+        return 0;
+    u = best;
+    for (v = 0; v < units; v++)         /* reads overlapped in memory or on disk */
+        if (slot_ok[v] && ((v < u + need && u < v + slot_units(v)) ||
+            (slot_start[v] <= first + nsect - 1 && first <= slot_end[v])))
+            slot_ok[v] = 0;
+    for (i = 0; i < n; i++)
+        fmemcpyw((void *)(u * TC_UNIT * 512 + i * 1024), tc_seg,
+            (void *)offs[i], segs[i], 512);
+    do {
+        bios_set_ddpt(drivep->sectors);
+        error = bios_disk_rw(BIOSHD_WRITE, nsect, bios_drive_map[drivep - drive_info],
+                                c, h, s, tc_seg, u * TC_UNIT * 512, drivep);
+        if (error) {
+            printk("bioshd: track write retry #%d CHS %d/%d/%d count %d\n",
+                errs + 1, c, h, s, nsect);
+            bios_disk_reset(bios_drive_map[drivep - drive_info]);
+        }
+    } while (error && ++errs < MAX_ERRS);
+    last_drive = drivep;
+    if (error)
+        return 0;
+    slot_start[u] = first;
+    slot_end[u] = first + nsect - 1;
+    slot_ok[u] = 1;
+    slot_use[u] = ++slot_clock;
+    return 1;
 }
 #endif
 

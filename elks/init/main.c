@@ -738,6 +738,18 @@ static int INITPROC parse_options(void)
             debug_level = (int)simple_strtol(line+6, 10);
             continue;
         }
+        if (!strncmp(line,"wdelay=",7)) {      /* (ALCI, B2) */
+            write_delay = (unsigned int)simple_strtol(line+7, 10);
+            continue;
+        }
+        if (!strncmp(line,"wmax=",5)) {        /* (ALCI, B2) */
+            write_max = (unsigned int)simple_strtol(line+5, 10);
+            continue;
+        }
+        if (!strncmp(line,"wgroup=",7)) {      /* (ALCI, B2) */
+            write_group = (char)simple_strtol(line+7, 10);
+            continue;
+        }
         if (!strncmp(line,"buf=",4)) {
             nr_ext_bufs = (int)simple_strtol(line+4, 10);
             continue;

@@ -162,4 +162,7 @@ for n, c in enumerate(l for l in open(cmdf).read().split('\n') if l.strip() and 
     wait('# ', 20000)
 if os.environ.get('DEBUGLOG'): print('## 86box log:'); print('\n'.join(l for l in q('log').get('text','').split('\n') if any(k in l.lower() for k in os.environ['DEBUGLOG'].split(',')))[-3000:])
 q('quit')
+# KEEPIMG=<file>: keep the disk image as the machine left it, to check it on the host
+if os.environ.get('KEEPIMG'):
+    time.sleep(2); shutil.copy(hdfile if hd else vm + '/disk.img', os.environ['KEEPIMG'])
 shutil.rmtree(vm, ignore_errors=True)

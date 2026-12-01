@@ -2,6 +2,7 @@
 #include <linuxmt/mm.h>
 #include <linuxmt/sched.h>
 #include <linuxmt/timer.h>
+#include <linuxmt/fs.h>
 #include <linuxmt/ntty.h>
 #include <linuxmt/fixedpt.h>
 #include <linuxmt/trace.h>
@@ -92,6 +93,7 @@ void timer_tick(int irq, struct pt_regs *regs)
 void timer_bh(void)
 {
     run_timer_list();
+    write_deadline();           /* (ALCI, B2) dirty blocks past their deadline */
 
 #ifdef CHECK_ISTACK
     if (tracing & TRACE_ISTACK) {

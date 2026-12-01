@@ -154,13 +154,18 @@ typedef struct buffer_head      ext_buffer_head;
 #define EBH(bh)         (bh)
 
 /* macros for buffer_head pointers called outside of buffer.c */
-#define mark_buffer_dirty(bh)   ((bh)->b_dirty = 1)
+void mark_buffer_dirty(struct buffer_head *bh);     /* (ALCI) sets the write deadline */
 #define mark_buffer_clean(bh)   ((bh)->b_dirty = 0)
 #define buffer_count(bh)        ((bh)->b_count)
 #define buffer_blocknr(bh)      ((bh)->b_blocknr)
 #define buffer_dev(bh)          ((bh)->b_dev)
 
 #endif /* CONFIG_FAR_BUFHEADS */
+
+/* (ALCI, B2) writes by deadline and grouped by track, /bootopts wdelay= wgroup= */
+extern unsigned int write_delay, write_max;
+extern char write_group;
+void write_deadline(void);
 
 #define BLOCK_READ      0
 #define BLOCK_WRITE     1

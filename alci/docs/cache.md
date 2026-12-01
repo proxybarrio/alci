@@ -157,7 +157,8 @@ must pass on every machine.
 ## 5. Decisions and open points
 
 1. Chunks of 8 KB, floor 8 KB: decided 2026-12-01.
-2. Hard disks, writes by deadline: open. Measured 2026-12-01 on the
+2. Hard disks, writes by deadline: see section 6 (same rule as
+   floppies recommended). First measured 2026-12-01 on the
    86Box XT with the 32 MB hard disk (XT-IDE), a shell loop running
    `sleep N; sync` beside the work (the kernel version would act only
    when blocks are dirty and start no process):
@@ -175,3 +176,59 @@ must pass on every machine.
    deadline done in the kernel should cost about nothing there too.
 3. XMS buffers on by default when XMS is present, after tests on 286 and
    386: decided 2026-12-01.
+
+## 6. Measured choice of write rules (2026-12-01)
+
+Prototype in the kernel, off unless `/bootopts` turns it on:
+- `wgroup=1`: grouped floppy writes (section 2, point 1);
+- `wdelay=<ms>`: write deadline;
+- `wmax=<ms>`: with it, the deadline slides to `wdelay` after the last
+  write, but never later than `wmax` after the first; without it, the
+  deadline is fixed from the first write.
+
+When the deadline passes, the timer asks `init` to sync (`init` calls
+`sync()` on SIGALRM). This works even when every process is asleep, which
+a check on the return to user mode could not do. It costs nothing when
+there is nothing to write, and starts no process. Only a `pid 1` with a
+SIGALRM handler is signalled, so a shell started as init is left alone.
+
+Workload: the 0.2-preview release with this kernel, booted and logged in
+on the 86Box IBM XT, screen console. Two disks: the 720K disk 1 floppy,
+and the 32 MB hard disk (XT-IDE). Each run checked afterwards with
+`mfsck` and by comparing the copied files on the host: all intact.
+
+Floppy, seconds:
+
+| Rule | copy `sh` (45 KB) | copy 5 small files | read `sh` | `ls -l /bin` | read all of `/bin` | when the last small files reached the disk |
+|---|---|---|---|---|---|---|
+| today: no grouping, no deadline | 15.07 | 4.35 | 4.13 | 7.42 | 63.78 | at the final `sync`, 80 s later |
+| grouping, no deadline | 9.45 | 3.26 | 4.09 | 7.42 | 63.96 | at the final `sync`, 80 s later |
+| grouping, fixed 0.5 s | 19.16 | 5.74 | 4.32 | 7.41 | 63.77 | about 1 s after |
+| grouping, fixed 1 s | 13.36 | 4.23 | 4.33 | 7.42 | 63.77 | about 1 s after |
+| grouping, fixed 2 s | 10.85 | 3.26 | 4.09 | 7.62 | 63.77 | about 2 s after |
+| grouping, `init` `sync=1` (old way) | 15.16 | 5.25 | 4.52 | 7.43 | 65.01 | within 1 s |
+| grouping, sliding 0.5 s, cap 2 s or 5 s | 12.05 | 4.34 | 4.12 | 7.41 | 63.75 | about 0.5 s after |
+| **grouping, sliding 1 s, cap 5 s** | **9.45** | **3.26** | 4.10 | 7.49 | 63.76 | **about 1 s after** |
+
+Hard disk, seconds:
+
+| Rule | copy `sh` | copy 5 small files | `ls -l /bin` | read all of `/bin` |
+|---|---|---|---|---|
+| no deadline | 3.38 | 0.88 | 10.79 | 58.25 |
+| fixed 1 s | 3.45 | 0.88 | 10.79 | 57.91 |
+| sliding 0.5 s, cap 5 s | 3.48 | 0.90 | 10.78 | 57.91 |
+| sliding 1 s, cap 5 s | 3.48 | 0.90 | 10.79 | 57.91 |
+
+What the numbers say:
+
+1. **Grouping is the largest gain on floppies:** a 45 KB copy goes from 15.1 s to 9.5 s (-37%), small files from 4.35 s to 3.26 s (-25%). Reads are unchanged.
+2. **A fixed deadline hurts floppies:** it cuts a long copy into pieces while the copy is still reading. At 0.5 s the copy is twice as slow as with grouping alone, at 1 s 41% slower. `init` with `sync=1` is as slow, and costs 2% even when nothing is written.
+3. **A sliding deadline costs nothing at 1 s:** the copy writes in full groups, as with no deadline, and the data reach the disk about 1 s after the last write instead of at the next `sync`. At 0.5 s it is 27% slower: the copy pauses longer than 0.5 s while reading, so the deadline falls in the middle of it.
+4. **On the hard disk every rule costs the same within 3%** (one run each, within the spread between runs). Writes there are cheap, so the rule only decides how much data a power cut can lose.
+
+**Recommendation:**
+- **Floppy:** grouped writes; deadline sliding 1 s after the last write, capped at 5 s after the first. It is as fast as no deadline at all, and data wait at most 1 s once writing stops, well before the BIOS stops the motor (about 2 s), as F5 needs. It is never more than 5 s during a long copy.
+- **Hard disk:** the same rule. Shorter or fixed rules give no measurable speed difference and no real gain in safety, and one rule for every disk is simpler to explain and to test.
+- Both values stay settable in `/bootopts` (`wdelay=`, `wmax=`). `wdelay=0` gives today's behaviour back.
+
+**Kernel cost of the prototype:** 2.3 KB resident (1.3 KB near code, 0.9 KB far code, 90 bytes of data). That is more than the estimate in section 3, because the prototype keeps the floppy write path in near code and turns `mark_buffer_dirty` into a function. In the final version the write path moves to the floppy driver's far code; target under 1 KB, measured before it is turned on by default.

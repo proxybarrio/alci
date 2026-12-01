@@ -1,0 +1,8 @@
+## B2: writes (t86.py --times); the files are compared on the host after the run
+cp /bin/sh /tmp/a
+cp /bin/ls /tmp/b
+cd /etc; cp passwd group inittab profile issue /tmp; cd /
+cat /tmp/a /tmp/b > /dev/null
+cp /tmp/a /tmp/a2
+rm /tmp/b
+sync

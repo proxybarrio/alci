@@ -139,7 +139,10 @@ if os.environ.get('SCREEN'):
         print('=== ' + c + (' [%.2f s]' % ((r['ms'] - t0) / 1000) if times else '') + ('' if r.get('matched') else ' TIMEOUT'))
         q('step 500')
     if os.environ.get('DEBUGLOG'): print(q('log').get('text','')[-3000:])
-    q('quit'); shutil.rmtree(vm, ignore_errors=True); sys.exit(0)
+    q('quit')
+    if os.environ.get('KEEPIMG'):
+        time.sleep(2); shutil.copy(hdfile if hd else vm + '/disk.img', os.environ['KEEPIMG'])
+    shutil.rmtree(vm, ignore_errors=True); sys.exit(0)
 out, ms = wait('# ', int(os.environ.get('BOOT_MS', 400000)))
 if out is None:
     q('screenshot /tmp/t86-boot.png'); print(json.dumps(q('info'))[:900]); print(q('log').get('text','')[-1500:]); print('BOOT TIMEOUT, screen in /tmp/t86-boot.png'); q('quit'); sys.exit(1)
@@ -183,5 +186,8 @@ try:
 except Exception as e: print('## raw log failed: %s' % e)
 if os.environ.get('DEBUGLOG'): print('## 86box log:'); print('\n'.join(l for l in q('log').get('text','').split('\n') if any(k in l.lower() for k in os.environ['DEBUGLOG'].split(',')))[-3000:])
 q('quit')
+# KEEPIMG=<file>: keep the disk image as the machine left it, to check it on the host
+if os.environ.get('KEEPIMG'):
+    time.sleep(2); shutil.copy(hdfile if hd else vm + '/disk.img', os.environ['KEEPIMG'])
 shutil.rmtree(vm, ignore_errors=True)
 sys.exit(1 if bad else 0)
