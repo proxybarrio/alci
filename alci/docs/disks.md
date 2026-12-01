@@ -283,7 +283,9 @@ layers:
 | `format -t minix` | MINIX v1, for system and program disks | `mkfs` |
 | `format -t alci` (later) | the new format of the B1b study | its `mkfs`, written with the host tools |
 
-Then `format` writes the label (section 3), and, for a Personal Storage
+Without `-t`, `format` asks which kind of disk to make (documents for
+any PC, Alci programs, and later the new format), with documents as the
+default answer. Then `format` writes the label (section 3), and, for a Personal Storage
 disk, takes the next number. `disk new` becomes `format -t fat` plus the
 Personal Storage number. `-q` skips the low level for a floppy that is
 already formatted.
