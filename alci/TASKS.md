@@ -1257,6 +1257,29 @@ Rules for the floppy set (decided 2026-11-19):
   entry). Drop the entry when the link count reaches zero.
 - [ ] F1 `TODO` CPU detection at boot and choice of routines (8088, 186,
   286); 286 extended memory for the disk cache.
+- [ ] F1b `TODO` (long term, added 2026-12-01, after F1, B2 and B3) Climbing
+  the CPU ladder: a strategy to use, step by step, what the 386, 486 and
+  Pentium offer, and the maths coprocessors (8087, 287, 387, the 486DX
+  built-in unit), without leaving the 8088. The principle stays one image
+  for every machine: the CPU and the coprocessor are detected at boot (F1)
+  and faster routines are chosen at run time; programs that need more come
+  as separate packages. To study, in order of likely gain:
+  1. 32-bit registers in real mode (386 and later): copies, clears and
+     the LZSA1 decoder that move 4 bytes at a time; block cache and screen
+     drawing (desktop) are the first candidates.
+  2. Memory above 1 MB: XMS through unreal mode (ELKS has it, B2 step 5
+     and B3), so the cache and the program text cache can live there.
+  3. The coprocessor: detection, its state saved and restored on task
+     switch when a program uses it, a maths library that uses it when
+     present and the software emulation otherwise; spreadsheet (D8) and
+     `bc` would gain the most.
+  4. 486 and Pentium: the internal cache (code laid out for it), `CPUID`
+     to tell models apart, faster block moves.
+  5. Protected mode (ELKS has an experimental 286 mode): larger programs
+     and memory protection, only if steps 1-4 leave a real need, and
+     without making the 8088 path worse.
+  Each step is measured on 86Box (386, 486, Pentium machines) against
+  the 8088 path, and accepted only if the 8088 loses nothing (`ACCEPTANCE.md`).
 
 ## Phase 7: modern PCs (very long term, FROZEN)
 
