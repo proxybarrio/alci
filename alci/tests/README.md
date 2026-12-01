@@ -22,6 +22,10 @@ measured separately on MartyPC (`alci/scripts`).
   command. Needs 86Box 7.0 built with `-DAUTOMATION=ON` (`B86`) and the
   86Box ROM set (`R86`), see `alci/scripts/setup.sh`.
 
+- `MEMKB=<kb>` for `t86.py`: conventional memory of the machine (256, 512...).
+- `b1-cache.txt`: block cache suite of task B1 (`alci/docs/memory.md`),
+  run with `--times` and `FDCTRACE=` on a fresh boot; `buf=N` added to the
+  image's `/bootopts` with `mfs` sets the buffer count.
 - Toshiba T1200 with its internal hard disk: `t86.py t1200 <label>-hd20t.img`
   with `HDGEOM=17,8,306,mfm,internal` (the BIOS presents it as 611/4/17).
 - Screen mode: build images with `CONSOLE=screen mkimg.sh ...` and run

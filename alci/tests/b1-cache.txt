@@ -1,0 +1,13 @@
+## B1: block cache timings (t86.py --times); run after a fresh boot
+ls -l /bin > /dev/null
+ls -l /bin > /dev/null
+grep root /etc/passwd
+grep root /etc/passwd
+sort /etc/passwd > /dev/null
+sort /etc/passwd > /dev/null
+cp /bin/sh /tmp/x; sync
+cp /bin/sh /tmp/y; sync
+cat /tmp/x > /dev/null
+cp /etc/passwd /tmp/p; sync
+rm /tmp/x /tmp/y /tmp/p; sync
+meminfo

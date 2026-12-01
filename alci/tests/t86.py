@@ -18,6 +18,9 @@ mach, img, cmdf = sys.argv[1:4]; times = '--times' in sys.argv
 B86 = os.environ.get('B86', '/home/claude/86box/86box/build/src/86Box')
 R86 = os.environ.get('R86', '/home/claude/86box/roms')
 vm = tempfile.mkdtemp(prefix='alci86-'); m, vid, fdt = MACHINES[mach]
+# MEMKB=<kb>: conventional memory of the machine (e.g. 256 on the XT)
+if os.environ.get('MEMKB'):
+    import re as _re; m = _re.sub(r'mem_size = \d+', 'mem_size = ' + os.environ['MEMKB'], m)
 shutil.copy(img, vm + '/disk.img')
 hd = img.endswith('hd32.img') or os.environ.get('HDGEOM') is not None
 # HDGEOM='spt,heads,cyls,bus,controller' overrides the hard disk: e.g. the

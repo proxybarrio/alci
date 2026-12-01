@@ -285,7 +285,8 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
 
 ## Phase 2: memory
 
-- [ ] B1 `TODO` Measure and document where kernel memory goes (code, data,
+- [ ] B1 `HUMAN` (measured 2026-12-01, `alci/docs/memory.md`; waiting for the
+  maintainer's choice of buffer defaults) Measure and document where kernel memory goes (code, data,
   heap, buffers, cache) in `alci/docs/memory.md`. Start with the block
   cache: today 64 KB of L2 buffers in main memory plus 8 KB of L1
   (`CONFIG_FS_NR_EXT_BUFFERS=64`, `buf=` in `/bootopts` overrides it).
@@ -307,6 +308,12 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   top and left holes above the daemons. `alci/tests/bigblk.c` measures
   it. ELKSWeb 0.7 runs with 64 buffers and the network up when the shell
   has nothing else running.
+- [ ] B1c `TODO` (found by B1, 2026-12-01) Hang on 256 KB: with `buf=16` in
+  `/bootopts`, `ls /bin` from the shell stops the machine for good (every
+  time); with the default 8 buffers the same command ends with "not enough
+  memory". Reproduce with `MEMKB=256 alci/tests/t86.py xt` on a serial
+  image built by `mkimg.sh` with `buf=16` added to `/bootopts`, find where
+  the kernel waits, fix, and add the case to a test.
 - [ ] B1b `TODO` Filesystem study (added 2026-12-01, right after B1, before
   F5 and B2): a more efficient filesystem than Minix v1 for 8088/8086
   machines. Efficiency means speed and space on disk, weighed equally:
@@ -345,7 +352,10 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   flushed on mount/umount and media change, at most 64 KB of conventional
   memory and given back to programs on demand; in EMS or extended memory
   when present. First a design document in `alci/docs/`, then the
-  implementation in steps.
+  implementation in steps. B1 input: floppy writes go out about
+  one block per controller command, each waiting most of a rotation
+  (1.8 sectors per command, 170 to 180 ms, about 5 KB/s): the design
+  writes the dirty blocks of a track in one command at sync.
 - [ ] B3 `TODO` Memory beyond 640 KB (added 2026-11-22, after B1, with B2).
   Two kinds: extended memory (XMS, above 1 MB, 286 and later only) and
   expanded memory (EMS, a bank-switched board, which works on an 8088 too:
