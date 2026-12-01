@@ -513,7 +513,7 @@ static int BFPROC do_readwrite(struct drive_infot *drivep, sector_t start, char 
     unsigned int segment, offset;
     unsigned int physaddr;
     size_t end;
-    int usedmaseg;
+    int usedmaseg, emsio = 0;
 
     drive = bios_drive_map[drivep - drive_info];
     get_chst(drivep, &start, &cylinder, &head, &sector, &this_pass, 0);
@@ -525,6 +525,17 @@ static int BFPROC do_readwrite(struct drive_infot *drivep, sector_t start, char 
 
 #pragma GCC diagnostic ignored "-Wshift-count-overflow"
     usedmaseg = seg >> 16; /* will be nonzero only if XMS configured and XMS buffer */
+#if defined(CONFIG_FS_XMS) && !defined(CONFIG_286_PMODE)
+    if (usedmaseg && xms_enabled == XMS_EMS) {
+        /* (ALCI, B3) EMS buffer: transfer straight to its page in the frame */
+        unsigned int room;
+        segment = ems_io_map(seg + (unsigned int)buf, &offset, &room);
+        if (this_pass > room / drivep->sector_size)
+            this_pass = room / drivep->sector_size;
+        usedmaseg = 0;
+        emsio = 1;
+    } else
+#endif
     if (!usedmaseg) {
         /* check for 64k I/O overlap */
         physaddr = (seg << 4) + (unsigned int)buf;
@@ -533,7 +544,9 @@ static int BFPROC do_readwrite(struct drive_infot *drivep, sector_t start, char 
         debug_blk("bioshd: %p:%p = %p count %d wrap %d\n",
             (unsigned int)seg, buf, physaddr, this_pass, usedmaseg);
     }
-    if (usedmaseg) {
+    if (emsio)
+        ;
+    else if (usedmaseg) {
         segment = DMASEG;           /* if xms buffer use DMASEG*/
         offset = 0;
         if (cmd == WRITE)           /* copy xms buffer down before write*/
@@ -562,6 +575,10 @@ static int BFPROC do_readwrite(struct drive_infot *drivep, sector_t start, char 
         }
     } while (error && ++errs < MAX_ERRS);       /* On error, retry up to MAX_ERRS times */
     last_drive = drivep;
+#if defined(CONFIG_FS_XMS) && !defined(CONFIG_286_PMODE)
+    if (emsio)
+        ems_io_done();
+#endif
 
     if (cmd == WRITE && drivep == cache_drive) {
 #ifdef CONFIG_TRACK_CACHE

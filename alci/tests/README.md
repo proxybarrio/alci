@@ -23,6 +23,8 @@ measured separately on MartyPC (`alci/scripts`).
   command. Needs 86Box 7.0 built with `-DAUTOMATION=ON` (`B86`) and the
   86Box ROM set (`R86`), see `alci/scripts/setup.sh`.
 
+- `EMSKB=<kb>` (and `EMSFRAME=E0000|D0000`) for `t86.py` and `st86.py`: adds
+  a Lo-tech EMS board at port 260h (B3).
 - `MEMKB=<kb>` for `t86.py`: conventional memory of the machine (256, 512...).
   On a command that does not end (`CMD_MS`, default 600 s) it prints what
   the machine wrote after the line; `HANGREGS=<n>` samples the CPU

@@ -128,6 +128,7 @@ struct ext_buffer_head_s {
     kdev_t                      b_dev;
     struct buffer_head          *b_next_lru;
     struct buffer_head          *b_prev_lru;
+    struct buffer_head          *b_hnext;   /* (ALCI, B3) next in its hash chain */
     unsigned char               b_count;
     unsigned char               b_locked;
     unsigned char               b_dirty;

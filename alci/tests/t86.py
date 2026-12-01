@@ -43,6 +43,10 @@ if hd and hdfile == vm + '/disk.img':
 else:
     cfg += '[Floppy and CD-ROM drives]\nfdd_01_type = %s\nfdd_01_fn = %s/disk.img\n' % (fdt, vm)
 cfg += 'fdd_02_type = none\n'
+if os.environ.get('EMSKB'):
+    # Lo-tech EMS board (EMSKB=<kb>, EMSFRAME=E0000 or D0000, port 260h)
+    cfg += '\n[Other peripherals]\nisamem0_type = lotechems\n\n[Lo-tech EMS Board #1]\nbase = 0260\nframe = %s\nsize = %s\n' % (
+        os.environ.get('EMSFRAME', 'E0000'), os.environ['EMSKB'])
 if os.environ.get('PICOMEM'):
     # PicoMEM card (os8088's 86Box patch and libpmhost): NE2000 over the
     # emulator's network (slirp: the host is 10.0.2.2), card IRQ 7, NE2000 300h/IRQ 3

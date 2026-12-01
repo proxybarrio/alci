@@ -60,6 +60,8 @@ kdev_t buffer_dev(struct buffer_head *bh)          { return EBH(bh)->b_dev; }
 
 #endif /* CONFIG_FAR_BUFHEADS */
 
+static void hash_remove(struct buffer_head *bh);
+
 /* Internal L1 buffers, allocated from kernel near heap, must be DS addressable */
 static char *L1buf;
 
@@ -230,8 +232,8 @@ int INITPROC buffer_init(void)
     if (xmsenabled) {
         bufs_to_alloc = nr_xms_bufs;
         /* (ALCI, B2) unless xmsbuf= sets it, at most half of extended memory */
-        if (nr_xms_bufs == CONFIG_FS_NR_XMS_BUFFERS && bufs_to_alloc > SETUP_XMS_KBYTES / 2)
-            bufs_to_alloc = SETUP_XMS_KBYTES / 2;
+        if (nr_xms_bufs == CONFIG_FS_NR_XMS_BUFFERS && bufs_to_alloc > xms_size_kb / 2)
+            bufs_to_alloc = xms_size_kb / 2;
 #ifdef CONFIG_BLK_DEV_FD
         /* must allocate direct floppy track cache before buffers to avoid any 64k wrap */
         df_cache_seg = xms_alloc(TRACKSEGSZ >> 10); /* in K, must match CACHE_SIZE */
@@ -615,7 +617,7 @@ int buffer_release_chunk(void)
             else bh_lru = ebh->b_next_lru;
             if (ebh->b_next_lru) EBH(ebh->b_next_lru)->b_prev_lru = ebh->b_prev_lru;
             else bh_llru = ebh->b_prev_lru;
-            ebh->b_dev = NODEV;
+            hash_remove(bh);
             ebh->b_uptodate = 0;
         }
         seg_free(chunk_seg[c]);
@@ -734,20 +736,57 @@ void bforget(struct buffer_head *bh)
     ebh = EBH(bh);
     ebh->b_dirty = 0;
     DCR_COUNT(ebh);
-    ebh->b_dev = NODEV;
+    hash_remove(bh);
 }
 #endif
 
+/* (ALCI, B3) buffers are found through a hash of device and block: a scan
+ * of the whole list cost the 8088 about 2 ms per missed block with 256
+ * buffers in expanded memory */
+#define NHASH   64
+static struct buffer_head *bh_hash[NHASH];
+#define HASH(dev, block)    (((unsigned int)(block) ^ (unsigned int)(dev)) & (NHASH - 1))
+
+static void hash_remove(struct buffer_head *bh)
+{
+    ext_buffer_head *ebh = EBH(bh);
+    struct buffer_head **pp;
+
+    if (ebh->b_dev == NODEV)
+        return;
+    for (pp = &bh_hash[HASH(ebh->b_dev, ebh->b_blocknr)]; *pp; pp = &EBH(*pp)->b_hnext)
+        if (*pp == bh) {
+            *pp = ebh->b_hnext;
+            break;
+        }
+    ebh->b_dev = NODEV;
+}
+
+/* give a buffer its device and block, or NODEV to drop it */
+static void set_id(struct buffer_head *bh, kdev_t dev, block32_t block)
+{
+    ext_buffer_head *ebh = EBH(bh);
+    unsigned int h;
+
+    hash_remove(bh);
+    ebh->b_dev = dev;
+    ebh->b_blocknr = block;
+    if (dev != NODEV) {
+        h = HASH(dev, block);
+        ebh->b_hnext = bh_hash[h];
+        bh_hash[h] = bh;
+    }
+}
+
 static struct buffer_head * FARPROC find_buffer(kdev_t dev, block32_t block)
 {
-    struct buffer_head *bh = bh_llru;
+    struct buffer_head *bh = bh_hash[HASH(dev, block)];
     ext_buffer_head *ebh;
 
-    do {
+    for (; bh; bh = ebh->b_hnext) {
         ebh = EBH(bh);
-
         if (ebh->b_blocknr == block && ebh->b_dev == dev) break;
-    } while ((bh = ebh->b_prev_lru) != NULL);
+    }
     return bh;
 }
 
@@ -822,8 +861,7 @@ struct buffer_head *getblk32(kdev_t dev, block32_t block)
  * and that it's unused (b_count=0), unlocked (b_locked=0), and clean
  */
     ebh = EBH(bh);
-    ebh->b_dev = dev;
-    ebh->b_blocknr = block;
+    set_id(bh, dev, block);
     debug_cache2("BM %lu ", block);
     goto return_it;
 

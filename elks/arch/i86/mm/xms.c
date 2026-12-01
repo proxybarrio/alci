@@ -13,6 +13,7 @@
 #include <arch/irq.h>
 #include <arch/segment.h>
 #include <arch/seg286.h>
+#include <arch/io.h>
 
 #ifdef CONFIG_FS_XMS
 
@@ -45,9 +46,163 @@ int loadall_block_op(struct gdt_table *gdtp, size_t bytes, int op); /* LOADALL *
 
 int xms_enabled;
 unsigned int xms_alloc_ptr = KBYTES(XMS_START_ADDR);
+unsigned int xms_size_kb;        /* (ALCI) extended or expanded memory usable, in K */
+
+#ifndef CONFIG_286_PMODE
+/*
+ * (ALCI, B3) Expanded memory (EMS) on a Lo-tech style board: 16K pages of the
+ * board are mapped into a 64K frame above 640K by writing the page number to
+ * one of four consecutive ports (Lo-tech EMS, PicoMEM). EMS is presented to
+ * the rest of the kernel as XMS: the same linear addresses from 1M up, which
+ * the copy functions below turn into a page and an offset in the frame.
+ * ems=off, ems=<port> or ems=<port>,<frame segment> (hex) in /bootopts;
+ * by default port 260 is probed with frames E000 and D000.
+ */
+unsigned int ems_port = 0x260;  /* 0: off */
+seg_t ems_frame;                /* 0: probe */
+static unsigned char ems_level; /* nesting: an interrupt copy uses slots 2-3 */
+
+static unsigned int INITPROC ems_probe(seg_t frame)
+{
+	unsigned int p, n;
+
+	for (p = 256; p-- > 0; ) {      /* written downwards: aliases end with the lower page */
+		outb(p, ems_port);
+		pokew(0, frame, 0x4D45);
+		pokew(2, frame, p);
+	}
+	for (n = 0; n < 256; n++) {
+		outb(n, ems_port);
+		if (peekw(0, frame) != 0x4D45 || peekw(2, frame) != n)
+			break;
+	}
+	return n;
+}
+
+static int INITPROC ems_init(void)
+{
+	unsigned int pages = 0;
+
+	printk("ems: ");
+	if (!ems_port) {
+		printk("off. ");
+		return XMS_DISABLED;
+	}
+	if (ems_frame)
+		pages = ems_probe(ems_frame);
+	else {
+		ems_frame = 0xE000;
+		if ((pages = ems_probe(ems_frame)) < 4) {
+			ems_frame = 0xD000;
+			pages = ems_probe(ems_frame);
+		}
+	}
+	if (pages < 4) {                /* less than a frame: not EMS */
+		printk("none. ");
+		return XMS_DISABLED;
+	}
+	xms_size_kb = pages * 16;
+	printk("%uK at %x/%x, ", xms_size_kb, ems_port, ems_frame);
+	return XMS_EMS;
+}
+
+/* map the EMS page holding linear address lin into slot, return the slot's
+ * segment, the offset in *off, and cut *room to the end of the page */
+static seg_t ems_map(addr_t lin, int slot, unsigned int *off, size_t *room)
+{
+	lin -= XMS_START_ADDR;
+	outb((unsigned int)(lin >> 14), ems_port + slot);
+	*off = (unsigned int)lin & 0x3FFF;
+	if (*room > 0x4000 - *off)
+		*room = 0x4000 - *off;
+	return ems_frame + (slot << 10);
+}
+
+/* map the page of an EMS buffer for a disk transfer: slot 0, with the
+ * nesting level raised so that copies at interrupt time use slots 2-3 */
+seg_t ems_io_map(ramdesc_t addr, unsigned int *off, unsigned int *room)
+{
+	size_t r = 0x4000;
+	flag_t flags;
+
+	save_flags(flags);
+	clr_irq();
+	ems_level++;
+	restore_flags(flags);
+	addr = ems_map(addr, 0, off, &r);
+	*room = r;
+	return (seg_t)addr;
+}
+
+void ems_io_done(void)
+{
+	ems_level--;
+}
+
+/* copy between EMS and far memory (both sides may be EMS) */
+static void ems_fmemcpy(void *dst_off, ramdesc_t dst_seg, void *src_off, ramdesc_t src_seg,
+	size_t bytes, int clear)
+{
+	flag_t flags;
+	int slot;
+	seg_t s, d;
+	unsigned int so, doff;
+	size_t n;
+
+	save_flags(flags);
+	clr_irq();
+	slot = ems_level++? 2: 0;
+	restore_flags(flags);
+	while (bytes) {
+		n = bytes;
+		if (dst_seg >> 16)
+			d = ems_map(dst_seg + (unsigned int)dst_off, slot + 1, &doff, &n);
+		else {
+			d = (seg_t)dst_seg;
+			doff = (unsigned int)dst_off;
+		}
+		if (clear)
+			fmemsetb((void *)doff, d, 0, n);
+		else {
+			if (src_seg >> 16)
+				s = ems_map(src_seg + (unsigned int)src_off, slot, &so, &n);
+			else {
+				s = (seg_t)src_seg;
+				so = (unsigned int)src_off;
+			}
+			if (n & 1)
+				fmemcpyb((void *)doff, d, (void *)so, s, n);
+			else
+				fmemcpyw((void *)doff, d, (void *)so, s, n >> 1);
+		}
+		bytes -= n;
+		dst_off = (char *)dst_off + n;
+		src_off = (char *)src_off + n;
+	}
+	ems_level--;
+}
+#endif
 
 /* try to enable XMS memory access using A20 gate and unreal mode or INT 15 block move */
+static int INITPROC xms_init2(void);
+
 int INITPROC xms_init(void)
+{
+	static char tried;
+	int r;
+
+	if (tried)
+		return xms_enabled;
+	tried = 1;
+	r = xms_init2();
+#ifndef CONFIG_286_PMODE
+	if (r == XMS_DISABLED)          /* (ALCI, B3) no extended memory: expanded? */
+		r = xms_enabled = ems_init();
+#endif
+	return r;
+}
+
+static int INITPROC xms_init2(void)
 {
 	int enabled, size;
 	static char xms_tried;
@@ -107,6 +262,7 @@ int INITPROC xms_init(void)
 #endif
 	if (kernel_cs == 0xffff)
 		xms_alloc_ptr += 64;    /* 64K reserved for HMA kernel */
+	xms_size_kb = size;
 	xms_enabled = enabled;
 	return xms_enabled;
 }
@@ -118,7 +274,7 @@ ramdesc_t xms_alloc(unsigned int kbytes)
 
 	if (!xms_enabled)
 		return 0;
-	if (xms_alloc_ptr - KBYTES(XMS_START_ADDR) + kbytes > SETUP_XMS_KBYTES)
+	if (xms_alloc_ptr - KBYTES(XMS_START_ADDR) + kbytes > xms_size_kb)
 		return 0;
 	xms_alloc_ptr += kbytes;
 	//printk("xms_alloc %lx size %uK\n", (unsigned long)mem<<10, kbytes);
@@ -205,6 +361,10 @@ void xms_fmemcpyw(void *dst_off, ramdesc_t dst_seg, void *src_off, ramdesc_t src
 
 	if (need_xms_src || need_xms_dst) {
 		if (!xms_enabled) panic("xms_fmemcpyw");
+		if (xms_enabled == XMS_EMS) {
+			ems_fmemcpy(dst_off, dst_seg, src_off, src_seg, count << 1, 0);
+			return;
+		}
 		if (!need_xms_src) src_seg <<= 4;
 		if (!need_xms_dst) dst_seg <<= 4;
 
@@ -230,6 +390,10 @@ void xms_fmemcpyb(void *dst_off, ramdesc_t dst_seg, void *src_off, ramdesc_t src
 
 	if (need_xms_src || need_xms_dst) {
 		if (!xms_enabled) panic("xms_fmemcpyb");
+		if (xms_enabled == XMS_EMS) {
+			ems_fmemcpy(dst_off, dst_seg, src_off, src_seg, count, 0);
+			return;
+		}
 		if (!need_xms_src) src_seg <<= 4;
 		if (!need_xms_dst) dst_seg <<= 4;
 
@@ -274,6 +438,10 @@ void xms_fmemset(void *dst_off, ramdesc_t dst_seg, size_t count)
 	int	need_xms_dst = dst_seg >> 16;
 
 	if (need_xms_dst) {
+		if (xms_enabled == XMS_EMS) {
+			ems_fmemcpy(dst_off, dst_seg, 0, 0, count, 1);
+			return;
+		}
 		if (xms_enabled == XMS_INT15) panic("xms_fmemset");
 		if (xms_enabled == XMS_UNREAL)
 			linear32_fmemset(dst_off, dst_seg, 0, count);

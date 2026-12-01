@@ -40,6 +40,7 @@ int enable_a20_gate(void);      /* returns 0 on fail */
 #define XMS_INT15       2   /* using BIOS INT 15 block move (or INT 1F on PC-98) */
 #define XMS_LOADALL     3   /* using LOADALL 286 opcode and loadall_block_move */
 #define XMS_PMODE       4   /* using protected mode selectors and fmemcpy */
+#define XMS_EMS         5   /* (ALCI) expanded memory board seen as XMS, page by page */
 extern int xms_bootopts;    /* xms=on or xms=int15 /bootopts setting, default off */
 
 #ifdef CONFIG_FS_XMS
@@ -51,6 +52,11 @@ extern ramdesc_t df_cache_seg;  /* track cache segment or linear address if XMS 
 /* allocate from XMS memory */
 ramdesc_t xms_alloc(unsigned int kbytes);
 extern unsigned int xms_alloc_ptr;  /* in kbyte increments */
+extern unsigned int xms_size_kb;     /* (ALCI) usable extended or expanded memory */
+extern unsigned int ems_port;       /* (ALCI) ems= in /bootopts */
+extern seg_t ems_frame;
+seg_t ems_io_map(ramdesc_t addr, unsigned int *off, unsigned int *room);
+void ems_io_done(void);
 #define KBYTES(n)   ((n) >> 10)
 
 /* copy to/from XMS or far memory - XMS requires unreal mode and A20 gate enabled */

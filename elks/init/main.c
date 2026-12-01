@@ -765,6 +765,15 @@ static int INITPROC parse_options(void)
             if (!strcmp(line+4, "off"))   xms_bootopts = XMS_DISABLED;
             continue;
         }
+#if defined(CONFIG_FS_XMS) && !defined(CONFIG_286_PMODE)
+        if (!strncmp(line,"ems=",4)) {          /* (ALCI, B3) off, port[,frame] */
+            char *q = line + 4;
+            ems_port = strcmp(q, "off")? (unsigned int)simple_strtol(q, 16): 0;
+            while (*q && *q != ',') q++;
+            if (*q) ems_frame = (seg_t)simple_strtol(q + 1, 16);
+            continue;
+        }
+#endif
         if (!strncmp(line,"xmsbuf=",7)) {
             nr_xms_bufs = (int)simple_strtol(line+7, 10);
             continue;

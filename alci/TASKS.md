@@ -407,7 +407,12 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   back, against 5.4 ms for a cached 1 KB `read()` in the kernel: 2 to 3
   times the kernel path per operation, about 15% slower reading a file
   from floppy and 30% from hard disk.
-- [ ] B3 `TODO` Memory beyond 640 KB (added 2026-11-22, after B1, with B2).
+- [ ] B3 `DOING` (study `alci/docs/extra-memory.md`, 2026-12-01; done: EMS
+  on Lo-tech/PicoMEM boards seen as XMS, disk cache in EMS, buffer lookup
+  by hash; next, in order: kept program texts in extra memory, Intel Above
+  Board and AST RAMpage drivers, RAM disk for /tmp on EMS, freeing the copy
+  code when no extra memory is found, after F1)
+  Memory beyond 640 KB (added 2026-11-22, after B1, with B2).
   Two kinds: extended memory (XMS, above 1 MB, 286 and later only) and
   expanded memory (EMS, a bank-switched board, which works on an 8088 too:
   Lo-tech EMS, Intel Above Board, AST, and PicoMEM, which emulates one).

@@ -472,7 +472,7 @@ void mm_get_usage (struct mem_usage *mu)
     mu->main_used = ((used + 31) >> 6);
 #ifdef CONFIG_FS_XMS
     mu->xms_used = xms_alloc_ptr - KBYTES(XMS_START_ADDR) + (xmsused >> 6);
-    mu->xms_free = SETUP_XMS_KBYTES - mu->xms_used;
+    mu->xms_free = xms_size_kb - mu->xms_used;
 #else
     mu->xms_free = 0;
     mu->xms_used = 0;
