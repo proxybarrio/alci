@@ -688,8 +688,19 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   1.x has no word processor, only a text editor sketch (`apps/editor.c`,
   16 lines of 60 characters, plain text), from which Alci's desktop editor
   (`alci/contiki/edit.c`) comes; it cannot read Word files. PC/GEOS had
-  GeoWrite and GeoCalc, but FreeGEOS is Apache 2.0 and runs only as a
-  separate GEOS program (D6), outside CTK: ideas only for these. Since
+  GeoWrite and GeoCalc (FreeGEOS, Apache 2.0). Licence (checked
+  2026-12-01): Contiki 1.x and Alci's desktop code are BSD 3-clause, not
+  GPL, and Apache 2.0 code may be combined with BSD code; so parts of
+  GeoWrite and GeoCalc may go into CTK programs, with their LICENSE and
+  NOTICE kept and changed files marked, as long as the desktop links no
+  GPLv2 code (audit of the ELKS libc parts it links, as in `STRATEGY.md`:
+  first step before taking any Apache code). Technically, GeoWrite and
+  GeoCalc are built on the GEOS object system and its text and
+  spreadsheet libraries; a layer that runs them unchanged on CTK, as Wine
+  does for Windows programs, would mean rewriting a large part of GEOS.
+  What is practical: take their engines (text layout, formula parser and
+  recalculation) into our CTK programs, and run all of PC/GEOS as a
+  separate program (D6) for those who want the originals. Since
   `sc` and CU Writer are public domain, their engines (formulas and
   recalculation; text layout) can be taken into CTK programs with a new
   window layer. File formats: the word processor saves RTF (a text format
