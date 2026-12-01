@@ -661,6 +661,28 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   4. "GEOS" is a trademark: never name the Alci desktop GEOS, and never copy
      its screens pixel by pixel. Say "inspired by GEOS".
   Depends on D1, D2 and I2.
+- [ ] D8 `TODO` (future, added 2026-12-01) Office programs: a word
+  processor and a spreadsheet that run on an 8088, at first for
+  hard-disk systems. Look for existing free programs that ran on
+  8088/8086/80186 and port them before writing new ones. Candidates found
+  2026-12-01:
+  - Word processor: CU Writer 1.41 (WordStar clone, Chulalongkorn
+    University, public domain since 1989, C and assembler for Turbo C,
+    8086/8088 with 512 KB, graphics mode), and Thai Write, its GPL v3
+    continuation (`github.com/kytulendu/TW`). Both draw in graphics and
+    call DOS and the BIOS directly, so a port means a new screen and file
+    layer (CTK, D7, or text mode). Other routes to compare: a CTK word
+    processor of our own on the Contiki desktop, or an editor plus a
+    formatter (`roff` style). VDE (WordStar-like, freeware) is not free
+    software: ideas only.
+  - Spreadsheet: `sc` (James Gosling's spreadsheet, public domain, curses,
+    keys like `vi`); version 5.1 was ported in 1988 to Microport System
+    V/AT, a 16-bit 286 Unix, so an old version should fit the 64 KB code
+    limit. ELKS already has a small curses (`elkscmd/tui/curses.c`).
+  First step: build `sc` (an old version) with the small curses and
+  measure size and speed on the 86Box XT; for the word processor, compare
+  the three routes on size, memory and file format (plain text, or a
+  format that a PC can open).
 - [ ] D5 `TODO` Boot logo (decided 2026-11-20). Image: the maintainer's
   320x200 drawing (two moose, a penguin wearing antlers, sun, ALCI, a PC
   with `#`), CGA mode 5, ready as `alci/img/alci-logo-cga5.bin` (16 KB,
