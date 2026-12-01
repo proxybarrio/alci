@@ -230,7 +230,7 @@ endif
 .S.s: ;
 
 .S.o:
-	$(CC) -E -traditional $(INCLUDES) $(CCDEFS) -o $*.tmp $<
+	$(CC) -E -traditional $(INCLUDES) $(CCDEFS) -MMD -MP -MT $*.o -MF $*.d -o $*.tmp $<
 	$(AS) $(ASFLAGS) -o $*.o $*.tmp
 	rm $*.tmp
 
@@ -239,7 +239,7 @@ endif
 
 ifneq ($(USEBCC), N)
 .c.o:
-	$(CC) $(CFLAGS) -c -o $*.o $<
+	$(CC) $(CFLAGS) -MMD -MP -c -o $*.o $<
 endif
 
 #########################################################################
@@ -254,7 +254,7 @@ elks:
 # Standard commands.
 
 dokclean: $(CLEANDEP)
-	rm -f *~ *.a *.map *.o *.tmp $(CLEANME)
+	rm -f *~ *.a *.map *.o *.d *.tmp $(CLEANME)
 	@for DIR in */ ; do \
 		if [ -f "$$DIR/Makefile" -a "$$DIR" != "tools" ]; then \
 			${MAKE} -C "$$DIR" dokclean ; \
@@ -262,7 +262,7 @@ dokclean: $(CLEANDEP)
 	done
 
 doclean: $(CLEANDEP)
-	rm -f *~ *.a *.bak *.lint *.map *.o *.tmp core $(CLEANME)
+	rm -f *~ *.a *.bak *.lint *.map *.o *.d *.tmp core $(CLEANME)
 #	@for FILE in *.s ; do \
 #		BASE=`basename "$$FILE" .s` ; \
 #		if [ -f "$$BASE.c" -o -f "$$BASE.S" ]; then \
@@ -348,3 +348,9 @@ indent:	doindent
 
 #########################################################################
 # End of standard rules file.
+
+#########################################################################
+# (ALCI) header dependencies written by the compiler: a changed header
+# rebuilds the objects that include it (a struct changed in a header left
+# objects with the old layout, and the kernel crashed at boot)
+-include $(wildcard *.d */*.d)
