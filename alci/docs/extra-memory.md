@@ -102,6 +102,32 @@ on the host, `mfsck` clean. 512 KB at E000 and 1 MB at D000 are detected.
 On the hard disk test machine D000 holds the XT-IDE ROM, so the board must
 be at E000 there, as on a real machine.
 
+## 3b. Measured and set aside: kept program texts in extra memory
+
+Before writing it, the gain was measured on the 86Box XT, 720K floppy,
+2 MB EMS (seconds to start the program):
+
+| `ls /bin` | time |
+|---|---|
+| first start, read from the floppy | 3.57 |
+| started again at once (text kept in main memory) | 1.54 |
+| started after five other programs (text no longer kept, blocks in the cache) | 1.71 |
+
+The disk cache, 256 KB in EMS, already gives almost all of it. Keeping the
+texts in extra memory would save only the reread from the cache and the
+decompression, 0.1 to 0.2 s per start, for about 200 lines of kernel. Set
+aside.
+
+## 3c. Done: /tmp in extra memory for write-protected disks
+
+ELKS's XMS RAM disk (`/dev/ssd`, `CONFIG_FS_XMS_RAMDISK`) is now built in;
+through the EMS layer of section 3 it works on the 8088 too. When the boot
+disk is write-protected (`docs/disks.md` section 11), `rc.sys` puts `/tmp`
+on `/dev/ssd` (256 KB) when there is extended or expanded memory, and on
+the main-memory RAM disk (64 or 24 KB) otherwise. On the XT with 2 MB EMS:
+380 KB of main memory free with `/tmp` mounted, 252 KB without EMS.
+Kernel cost: 1.2 KB.
+
 ## 4. Cost where the memory is absent
 
 Resident on every machine with the release kernel: the XMS/EMS copy code
@@ -119,10 +145,8 @@ knows the machine class in one place.
 
 ## 5. Next
 
-1. Kept program texts in extra memory (section 2, item 2).
-2. Drivers for Intel Above Board and AST RAMpage, from their documentation.
-3. RAM disk for `/tmp` on EMS.
-4. Freeing the copy code when no extra memory is found (section 4).
+1. Drivers for Intel Above Board and AST RAMpage, from their documentation.
+2. Freeing the copy code when no extra memory is found (section 4).
 
 Test tools: `EMSKB=<kb>` (and `EMSFRAME=E0000|D0000`) adds a Lo-tech EMS
 board at port 260h to the 86Box machine of `t86.py` and `st86.py`.

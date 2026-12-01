@@ -336,8 +336,9 @@ write-protected, status 03):
   B2) it was lost after five retries per block, each one printed;
 - at boot this happens when the kernel marks the root filesystem in use,
   before `init`: the root is reported as `readonly`, and `rc.sys` makes a
-  64K RAM disk (24K if memory is short) on `/tmp`, so `vi`, `sort` and the
-  shell's temporary files work. Login on the 720K disk 1: 2 s longer;
+  RAM disk on `/tmp` (256K in extended or expanded memory when there is
+  some, else 64K or 24K of main memory), so `vi`, `sort` and the shell's
+  temporary files work. Login on the 720K disk 1: 2 s longer;
 - a disk changed for a writable one stays read-only until it is mounted
   again.
 

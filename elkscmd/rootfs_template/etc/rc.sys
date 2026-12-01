@@ -20,12 +20,16 @@ fi
 if (: > /tmp/.rw) 2>/dev/null; then
 	rm -f /tmp/.rw
 else
-	for k in 64 24; do
-		ramdisk /dev/rd0 make $k >/dev/null 2>&1 || continue
-		mkfs /dev/rd0 $k >/dev/null && mount /dev/rd0 /tmp && chmod 1777 /tmp &&
-			echo "Write-protected disk: /tmp in memory (${k}K)"
-		break
-	done
+	# in extended or expanded memory if there is some, else in main memory
+	d=
+	if ramdisk /dev/ssd make 256 >/dev/null 2>&1; then d=/dev/ssd; k=256
+	elif ramdisk /dev/rd0 make 64 >/dev/null 2>&1; then d=/dev/rd0; k=64
+	elif ramdisk /dev/rd0 make 24 >/dev/null 2>&1; then d=/dev/rd0; k=24
+	fi
+	if test -n "$d" && mkfs $d $k >/dev/null && mount $d /tmp; then
+		chmod 1777 /tmp
+		echo "Write-protected disk: /tmp in memory (${k}K)"
+	fi
 fi
 
 #
