@@ -157,7 +157,21 @@ must pass on every machine.
 ## 5. Decisions and open points
 
 1. Chunks of 8 KB, floor 8 KB: decided 2026-12-01.
-2. Hard disks, writes by deadline: open, pros and cons sent to the
-   maintainer.
+2. Hard disks, writes by deadline: open. Measured 2026-12-01 on the
+   86Box XT with the 32 MB hard disk (XT-IDE), a shell loop running
+   `sleep N; sync` beside the work (the kernel version would act only
+   when blocks are dirty and start no process):
+
+   | `sync` every | 3 copies of 8 programs, s | read all of `/bin`, s (no writes) |
+   |---|---|---|
+   | never | 32.31 | 49.73 |
+   | 1 s | 36.80 (+13.9%) | 58.20 (+17.0%) |
+   | 5 s | 34.82 (+7.8%) | 52.92 (+6.4%) |
+   | 30 s | 33.55 (+3.8%) | 51.16 (+2.9%) |
+
+   The cost is the same with and without writes: it is the loop's two
+   programs started every period, not the extra writes. The writes
+   themselves cost nothing measurable on the hard disk, so a one-second
+   deadline done in the kernel should cost about nothing there too.
 3. XMS buffers on by default when XMS is present, after tests on 286 and
    386: decided 2026-12-01.
