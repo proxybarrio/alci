@@ -28,6 +28,11 @@
 #include <arch/irq.h>
 #include <arch/io.h>
 
+#ifdef XMS_FREEABLE
+extern void XMSPROC __start_fartext_xms(void);
+extern void XMSPROC __end_fartext_xms(void);
+#endif
+
 #if defined(CONFIG_FARTEXT_KERNEL) && defined(CONFIG_ETH)
 /* ALCI: network driver code areas, defined in elks-small.ld */
 extern void NE2KPROC __start_fartext_ne2k(void);
@@ -323,7 +328,7 @@ static void INITPROC kernel_init(void)
         s = init_seg + (((word_t)(void *)__start_fartext_edd + 15) >> 4);
 #endif
     seg_t e = init_seg + (((word_t)(void *)  __end_fartext_init + 15) >> 4);
-#if defined(CONFIG_ETH) || defined(CONFIG_FS_FAT)
+#if defined(CONFIG_ETH) || defined(CONFIG_FS_FAT) || defined(XMS_FREEABLE)
     /* release the code of the network drivers whose card was not found, and
      * of FAT with "nofat", from the highest area down, joining areas that
      * touch (ALCI) */
@@ -350,6 +355,10 @@ static void INITPROC kernel_init(void)
     if (nofat)
         fat_given_back();               /* mount knows it no longer */
     AREA_FREE(nofat, __start_fartext_fatfs, __end_fartext_fatfs)
+#endif
+#ifdef XMS_FREEABLE
+    /* (ALCI, B3) no extended or expanded memory: the XMS/EMS copy code */
+    AREA_FREE(!xms_enabled, __start_fartext_xms, __end_fartext_xms)
 #endif
     if (fe > fs)
         seg_add(fs, fe);

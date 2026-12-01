@@ -410,9 +410,9 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
 - [ ] B3 `DOING` (study `alci/docs/extra-memory.md`, 2026-12-01; done: EMS
   on Lo-tech/PicoMEM boards seen as XMS, disk cache in EMS, buffer lookup
   by hash; /tmp on the XMS/EMS RAM disk for write-protected disks; kept
-  program texts measured and set aside (0.1-0.2 s per start); next: Intel
-  Above Board and AST RAMpage drivers, freeing the copy code when no extra
-  memory is found)
+  program texts measured and set aside (0.1-0.2 s per start); the XMS/EMS
+  copy code given back at boot when there is no extra memory; next: Intel
+  Above Board and AST RAMpage drivers)
   Memory beyond 640 KB (added 2026-11-22, after B1, with B2).
   Two kinds: extended memory (XMS, above 1 MB, 286 and later only) and
   expanded memory (EMS, a bank-switched board, which works on an 8088 too:

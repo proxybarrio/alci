@@ -55,6 +55,8 @@ SECTIONS {
 		"__end_fartext_wd!" = .;
 		"__start_fartext_el3!" = .;
 		"__end_fartext_el3!" = .;
+		"__start_fartext_xms!" = .;
+		"__end_fartext_xms!" = .;
 		"__start_fartext_edd!" = .;
 		"__start_fartext_init!" = .;
 		"__end_fartext_init!" = .;
@@ -87,6 +89,11 @@ SECTIONS {
 		*(.fartext.drv.el3)
 		. = ALIGN(0x10);
 		__end_fartext_el3 = .;
+		/* ALCI: the XMS and EMS copy code, released when there is neither */
+		__start_fartext_xms = .;
+		*(.fartext.drv.xms)
+		. = ALIGN(0x10);
+		__end_fartext_xms = .;
 		/* ALCI: .fartext.edd sits just before .fartext.init, so that it can be
 		 * released together with it when no disk uses INT 13h extensions */
 		__start_fartext_edd = .;

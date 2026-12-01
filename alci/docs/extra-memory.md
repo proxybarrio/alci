@@ -143,10 +143,20 @@ The two ways out, as decided in `STRATEGY.md`:
 Recommendation: the first, after F1 (CPU detection), when the boot code
 knows the machine class in one place.
 
+**Done (2026-12-01).** The XMS and EMS copy work (EMS page mapping, the
+INT 15h/LOADALL moves, the dispatch by kind) is now in its own far area,
+`.fartext.drv.xms`, given back at boot like the drivers of absent network
+cards when neither kind of memory is found. Small near entry points stay
+(`xms_fmemcpyw`, `xms_fmemcpyb`, `xms_fmemset`): for ordinary memory they
+call the plain copy at once. Freed: 1456 bytes; net, against the kernel
+before the change, about 0.9 KB more main memory on a machine without
+extra memory. What stays resident: the 32-bit buffer addresses, the hash
+and the `/dev/ssd` driver (its file operations are near pointers, so it
+cannot move to a far area without a larger change).
+
 ## 5. Next
 
 1. Drivers for Intel Above Board and AST RAMpage, from their documentation.
-2. Freeing the copy code when no extra memory is found (section 4).
 
 Test tools: `EMSKB=<kb>` (and `EMSFRAME=E0000|D0000`) adds a Lo-tech EMS
 board at port 260h to the 86Box machine of `t86.py` and `st86.py`.

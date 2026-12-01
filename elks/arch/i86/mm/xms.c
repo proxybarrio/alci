@@ -108,7 +108,7 @@ static int INITPROC ems_init(void)
 
 /* map the EMS page holding linear address lin into slot, return the slot's
  * segment, the offset in *off, and cut *room to the end of the page */
-static seg_t ems_map(addr_t lin, int slot, unsigned int *off, size_t *room)
+static seg_t XMSPROC ems_map(addr_t lin, int slot, unsigned int *off, size_t *room)
 {
 	lin -= XMS_START_ADDR;
 	outb((unsigned int)(lin >> 14), ems_port + slot);
@@ -120,7 +120,7 @@ static seg_t ems_map(addr_t lin, int slot, unsigned int *off, size_t *room)
 
 /* map the page of an EMS buffer for a disk transfer: slot 0, with the
  * nesting level raised so that copies at interrupt time use slots 2-3 */
-seg_t ems_io_map(ramdesc_t addr, unsigned int *off, unsigned int *room)
+seg_t XMSPROC ems_io_map(ramdesc_t addr, unsigned int *off, unsigned int *room)
 {
 	size_t r = 0x4000;
 	flag_t flags;
@@ -134,13 +134,13 @@ seg_t ems_io_map(ramdesc_t addr, unsigned int *off, unsigned int *room)
 	return (seg_t)addr;
 }
 
-void ems_io_done(void)
+void XMSPROC ems_io_done(void)
 {
 	ems_level--;
 }
 
 /* copy between EMS and far memory (both sides may be EMS) */
-static void ems_fmemcpy(void *dst_off, ramdesc_t dst_seg, void *src_off, ramdesc_t src_seg,
+static void XMSPROC ems_fmemcpy(void *dst_off, ramdesc_t dst_seg, void *src_off, ramdesc_t src_seg,
 	size_t bytes, int clear)
 {
 	flag_t flags;
@@ -349,11 +349,11 @@ void xms_fmemset(void *dst_off, ramdesc_t dst_seg, size_t count)
 
 #else /* !CONFIG_286_PMODE */
 
-static void int15_fmemcpy(void *dst_off, addr_t dst_seg, void *src_off, addr_t src_seg,
+static void XMSPROC int15_fmemcpy(void *dst_off, addr_t dst_seg, void *src_off, addr_t src_seg,
         size_t bytes, int op);
 
 /* copy words between XMS and far memory */
-void xms_fmemcpyw(void *dst_off, ramdesc_t dst_seg, void *src_off, ramdesc_t src_seg,
+static void XMSPROC far_fmemcpyw(void *dst_off, ramdesc_t dst_seg, void *src_off, ramdesc_t src_seg,
 		size_t count)
 {
 	int	need_xms_src = src_seg >> 16;
@@ -382,7 +382,7 @@ void xms_fmemcpyw(void *dst_off, ramdesc_t dst_seg, void *src_off, ramdesc_t src
 }
 
 /* copy bytes between XMS and far memory */
-void xms_fmemcpyb(void *dst_off, ramdesc_t dst_seg, void *src_off, ramdesc_t src_seg,
+static void XMSPROC far_fmemcpyb(void *dst_off, ramdesc_t dst_seg, void *src_off, ramdesc_t src_seg,
 		size_t count)
 {
 	int	need_xms_src = src_seg >> 16;
@@ -433,7 +433,7 @@ void xms_fmemcpyb(void *dst_off, ramdesc_t dst_seg, void *src_off, ramdesc_t src
 }
 
 /* clear XMS or far memory, INT 15/1F not supported */
-void xms_fmemset(void *dst_off, ramdesc_t dst_seg, size_t count)
+static void XMSPROC far_fmemset(void *dst_off, ramdesc_t dst_seg, size_t count)
 {
 	int	need_xms_dst = dst_seg >> 16;
 
@@ -465,7 +465,7 @@ static struct gdt_table gdt_table[8];   /* static table requires mutex below */
 
 /* move/clear data between XMS and main memory using either BIOS INT 15/1F or LOADALL */
 /* NOTE: BIOS INT 15/1F can't handle odd bytes or memory clear! */
-static void int15_fmemcpy(void *dst_off, addr_t dst_seg, void *src_off, addr_t src_seg,
+static void XMSPROC int15_fmemcpy(void *dst_off, addr_t dst_seg, void *src_off, addr_t src_seg,
 	size_t bytes, int op)
 {
 	struct gdt_table *gp;
@@ -497,6 +497,33 @@ static void int15_fmemcpy(void *dst_off, addr_t dst_seg, void *src_off, addr_t s
 		loadall_block_op(gdt_table, bytes, op); /* block move/clear bytes */
 	else 
 		bios_block_movew(gdt_table, bytes >> 1);
+}
+/* (ALCI, B3) near entry points: the XMS and EMS work above is in a far area
+ * that is given back at boot when there is no extended or expanded memory */
+void xms_fmemcpyw(void *dst_off, ramdesc_t dst_seg, void *src_off, ramdesc_t src_seg,
+		size_t count)
+{
+	if ((dst_seg | src_seg) >> 16)
+		far_fmemcpyw(dst_off, dst_seg, src_off, src_seg, count);
+	else
+		fmemcpyw(dst_off, (seg_t)dst_seg, src_off, (seg_t)src_seg, count);
+}
+
+void xms_fmemcpyb(void *dst_off, ramdesc_t dst_seg, void *src_off, ramdesc_t src_seg,
+		size_t count)
+{
+	if ((dst_seg | src_seg) >> 16)
+		far_fmemcpyb(dst_off, dst_seg, src_off, src_seg, count);
+	else
+		fmemcpyb(dst_off, (seg_t)dst_seg, src_off, (seg_t)src_seg, count);
+}
+
+void xms_fmemset(void *dst_off, ramdesc_t dst_seg, size_t count)
+{
+	if (dst_seg >> 16)
+		far_fmemset(dst_off, dst_seg, count);
+	else
+		fmemsetb(dst_off, (seg_t)dst_seg, 0, count);
 }
 #endif /* !CONFIG_286_PMODE */
 

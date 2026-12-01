@@ -44,6 +44,13 @@ int enable_a20_gate(void);      /* returns 0 on fail */
 extern int xms_bootopts;    /* xms=on or xms=int15 /bootopts setting, default off */
 
 #ifdef CONFIG_FS_XMS
+/* (ALCI, B3) XMS/EMS code in a far area given back when there is neither */
+#if !defined(CONFIG_286_PMODE) && defined(CONFIG_ARCH_IBMPC)
+#define XMSPROC __far __attribute__ ((far_section, noinline, section (".fartext.drv.xms")))
+#define XMS_FREEABLE
+#else
+#define XMSPROC
+#endif
 extern int xms_enabled;
 
 typedef __u32 ramdesc_t;	/* special physical ram descriptor */
@@ -55,8 +62,8 @@ extern unsigned int xms_alloc_ptr;  /* in kbyte increments */
 extern unsigned int xms_size_kb;     /* (ALCI) usable extended or expanded memory */
 extern unsigned int ems_port;       /* (ALCI) ems= in /bootopts */
 extern seg_t ems_frame;
-seg_t ems_io_map(ramdesc_t addr, unsigned int *off, unsigned int *room);
-void ems_io_done(void);
+seg_t XMSPROC ems_io_map(ramdesc_t addr, unsigned int *off, unsigned int *room);
+void XMSPROC ems_io_done(void);
 #define KBYTES(n)   ((n) >> 10)
 
 /* copy to/from XMS or far memory - XMS requires unreal mode and A20 gate enabled */
