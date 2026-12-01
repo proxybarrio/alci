@@ -387,6 +387,11 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   on `/mnt/a`, `/mnt/b` when the media changes. First a study with a
   prototype (FAT as a module), measured on the 86Box XT against FAT built
   in: speed, resident kernel size, load time. Output `alci/docs/modules.md`.
+  Network card drivers too (added 2026-12-01): today the NE2000, WD8003
+  and 3C509 drivers (6.9 KB resident, B1) all stay in the kernel even when
+  one card or none is present; as modules only the driver of the card
+  found is loaded, when the network is started. The study covers both
+  kinds with one loader and measures the memory given back on 256 KB.
   Alternative measured and set aside (2026-12-01, `alci/tests/rt.c`, 86Box
   XT): filesystems served by programs, as FUSE on Linux. A round trip
   between two processes costs 8.5 ms (1 byte) and about 16 ms with 1 KB
