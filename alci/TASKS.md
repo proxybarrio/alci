@@ -6,7 +6,7 @@ The agent takes the first `TODO` from the top, except for the order
 agreed with the maintainer on 2026-11-19: F4c (done), then E7 (network
 time, time zone, summer time), then F4e (added 2026-11-21), then E6b (added 2026-11-27), then F4d,
 then B1 (memory survey, block cache first: 64 KB of buffers in main
-memory, added 2026-11-22), then D2, I2 and D7 (GUI benchmark on Nano-X,
+memory, added 2026-11-22), then B1b (filesystem study, added 2026-12-01), then D2, I2 and D7 (GUI benchmark on Nano-X,
 Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
 2026-11-22), then D5 (boot logo), then I1, I3 and I4 (integrations).
 
@@ -307,6 +307,37 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   top and left holes above the daemons. `alci/tests/bigblk.c` measures
   it. ELKSWeb 0.7 runs with 64 buffers and the network up when the shell
   has nothing else running.
+- [ ] B1b `TODO` Filesystem study (added 2026-12-01, right after B1, before
+  F5 and B2): a filesystem faster and smaller on disk than Minix v1 for
+  8088/8086 machines, measured on both the floppies and the hard-disk
+  install. Study and design, no kernel code. Starting figures (disk 1 of
+  the 720K release, Minix v1, 1 KB blocks): 88 files, 595 KB of data in
+  633 KB of blocks, 38 KB lost in the last block of each file and 16 KB
+  of indirect blocks, about 7.5%; with 512-byte blocks the tail loss
+  would be about 18 KB. Existing designs reviewed: OS-9 RBF (segment
+  lists), LEAN (extents, 512-byte sectors, 64-bit fields), littlefs (made
+  for flash, about 14 KB of code), Fuzix and V7 (close to Minix). None
+  fits as is; the working direction is our own design: extents instead
+  of indirect blocks, 512-byte blocks, very small files stored in the
+  inode, longer names, layout that follows tracks and cylinders.
+  Steps:
+  1. Design document `alci/docs/fs.md`: on-disk layout, allocation,
+     directories, consistency after a crash or a disk pulled out, kernel
+     code and memory cost (near and far code, buffers), fsck.
+  2. Host simulator (`alci/tools/`) that lays out the real release
+     images (720K disks 1 to 3, 1.2M, 1.44M, 360K, the 256 KB images and
+     the hard-disk image) in the proposed format and reports space used
+     and head movements (seeks, track changes) for boot, starting the
+     main programs, `ls -l` of a large directory and a file copy,
+     compared with Minix v1 on the same files.
+  3. Hard disk: the same figures on a 32 MB and a larger partition (big
+     directories, many files, fragmentation after use), since the choice
+     must suit the installed system as well as the floppies.
+  4. Compatibility: Alci keeps reading and writing DOS FAT12/16 and Minix
+     v1 (ELKS) disks. For ELKS, a translator to read the new format: a
+     user program like `dos` first, a kernel module only if worth it.
+  Output for the maintainer: the document, the simulator tables and a
+  go/no-go proposal with the kernel size cost.
 - [ ] B2 `TODO` Elastic disk cache: reads only, writes go to disk at once,
   flushed on mount/umount and media change, at most 64 KB of conventional
   memory and given back to programs on demand; in EMS or extended memory
