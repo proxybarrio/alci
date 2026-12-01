@@ -140,9 +140,9 @@ What this says:
    program starts.** On `ls -l` the directory already holds what `ls`
    needs, so there is no trip to the inode table at the start of the
    disk.
-2. **Layout alone gives a good part of it** (`minix-sort`): the release
-   images place files in an order unrelated to boot. Writing them in
-   boot order is possible today, with MINIX, in the image tools.
+2. **In the model, layout alone gives a good part of it** (`minix-sort`).
+   Measured on 86Box the gain of a better layout on MINIX is about 10%
+   (section 10): the release images already had the boot files in order.
 3. **512-byte blocks need writes grouped by track.** Written block by
    block, as the kernel does today, they make writes 1.6 times slower:
    twice the commands, each waiting most of a rotation. With track-grouped
@@ -281,8 +281,7 @@ The study shows a real gain on both sides, so the answer is yes, in this
 order:
 
 1. **Now, on MINIX, no new format:** write the release images in boot
-   order (image tools). That brings boot and program starts most of the
-   way the new layout would on floppies.
+   order (image tools). Done, about 10% on the XT (section 10).
 2. **B2:** track-grouped writes at sync, and a multi-sector read path for
    program loading. This speeds up MINIX at once (writes on floppy 2.5
    times faster, programs from hard disk 3 times faster) and is the
