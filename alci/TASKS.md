@@ -542,8 +542,7 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   from the smallest machine to the largest).
   Icons (decided 2026-11-22): on the 8088 the Contiki icons keep their
   shape and idea, only a little cleaner; the stronger the machine, the more
-  refined, same idea. A set per screen profile (P1-P13, private brief in
-  alci-private/icone/), drawn for each pixel shape and colour count; the
+  refined, same idea. A set per screen profile (P1-P13), drawn for each pixel shape and colour count; the
   disks carry only the family defaults, the other sets are packages that
   ept installs on request, like the display drivers of old Windows.
   Contiki 1.x has only 5 distinct icon drawings for its 16 programs (and

@@ -1,5 +1,5 @@
 From 7ecbce5d14fa85e1a589d154503c4bcd1f516302 Mon Sep 17 00:00:00 2001
-From: Claude <noreply@anthropic.com>
+From: proxybarrio <proxybarrio@users.noreply.github.com>
 Date: Fri, 27 Nov 2026 16:54:54 +0000
 Subject: [PATCH] [kernel] Don't draw disk wheel while console is held for
  graphics
@@ -16,7 +16,6 @@ Keep the wheel off from DCGET_GRAPH until DCREL_GRAPH.
 Tested in QEMU (CGA) with a desktop program listing a directory: the
 corner is now unchanged; without the fix it shows the stray pixels.
 
-Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
  elks/arch/i86/drivers/char/console.c | 4 ++++
  elks/arch/i86/kernel/timer.c         | 5 +++--
