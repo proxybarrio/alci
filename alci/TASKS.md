@@ -702,7 +702,9 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   does for Windows programs, would mean rewriting a large part of GEOS.
   What is practical: take their engines (text layout, formula parser and
   recalculation) into our CTK programs, and run all of PC/GEOS as a
-  separate program (D6) for those who want the originals. Since
+  separate program (D6) for those who want the originals.
+  Study reference for the word processor: the reverse-engineered source
+  of C64 geoWrite 2.1 (`RELATED.md`), ideas only. Since
   `sc` and CU Writer are public domain, their engines (formulas and
   recalculation; text layout) can be taken into CTK programs with a new
   window layer. File formats: the word processor saves RTF (a text format
