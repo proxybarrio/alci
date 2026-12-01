@@ -198,6 +198,8 @@ static void list_buffer_status(void)
 }
 #endif
 
+void INITPROC write_rules_init(void);
+
 int INITPROC buffer_init(void)
 {
     if (nr_map_bufs > MAX_NR_MAPBUFS) nr_map_bufs = MAX_NR_MAPBUFS;
@@ -254,6 +256,7 @@ int INITPROC buffer_init(void)
     int bufs_to_alloc = nr_map_bufs;
 #endif
 
+    write_rules_init();
     nr_bh = nr_free_bh = bufs_to_alloc;
 #if defined(CHECK_FREECNTS) && DEBUG_EVENT
     debug_setcallback(1, list_buffer_status);   /* ^O will generate buffer list */
@@ -422,45 +425,54 @@ static void FARPROC sync_buffers(kdev_t dev, int wait)
 }
 
 /*
- * (ALCI, B2 prototype) Writes by deadline and grouped by track.
- * wdelay=<ms> in /bootopts: dirty blocks are written at most that long after
- * the first one became dirty, when a process goes back to user mode
- * (do_signal). 0 (the default) keeps the old behaviour: only sync().
- * wgroup=1: sync() writes the dirty blocks of a BIOS floppy sorted, each run
- * of adjacent blocks on one track in one command (bioshd_write_run).
+ * (ALCI, B2) Writes by deadline and grouped by track (alci/docs/cache.md).
+ * wdelay=<ms>: dirty blocks are written that long after the last write
+ * (sliding), but no later than wmax=<ms> after the first; wmax=0 makes the
+ * deadline fixed from the first write; wdelay=0 gives the old behaviour,
+ * writes only on sync(). When the deadline passes, the timer asks init to
+ * sync (write_deadline). wgroup=1: sync() writes the dirty blocks of a BIOS
+ * floppy sorted, each run of adjacent blocks on one track in one command
+ * (bioshd_write_run). Defaults measured in cache.md section 6.
  */
-unsigned int write_delay;
-char write_group;
+unsigned int write_delay = 1000;          /* wdelay=, ms */
+char write_group = 1;                     /* wgroup= */
 static jiff_t wdue;
 
-unsigned int write_max;                 /* wmax=<ms>: 0 = fixed deadline */
+unsigned int write_max = 5000;          /* wmax=<ms>: 0 = fixed deadline */
 static jiff_t wfirst;
+static unsigned int wd_ticks, wm_ticks;
+
+void INITPROC write_rules_init(void)    /* after /bootopts */
+{
+    wd_ticks = (unsigned)(((unsigned long)write_delay * HZ + 999) / 1000);
+    wm_ticks = (unsigned)(((unsigned long)write_max * HZ + 999) / 1000);
+}
 
 void mark_buffer_dirty(struct buffer_head *bh)
 {
     jiff_t now;
 
     EBH(bh)->b_dirty = 1;
-    if (!write_delay)
+    if (!wd_ticks)
         return;
     now = jiffies();
     if (!wpending) {
         wpending = 1;
         wfirst = now;
-        wdue = now + ((unsigned long)write_delay * HZ + 999) / 1000;
-    } else if (write_max && !wsignalled) {
+        wdue = now + wd_ticks;
+    } else if (wm_ticks && !wsignalled) {
         /* sliding: the deadline follows the last write, so a long copy is
          * written in large groups, but never later than wmax after the first */
-        jiff_t cap = wfirst + ((unsigned long)write_max * HZ + 999) / 1000;
-        wdue = now + ((unsigned long)write_delay * HZ + 999) / 1000;
-        if ((long)(wdue - cap) > 0)
-            wdue = cap;
+        wdue = now + wd_ticks;
+        if ((long)(wdue - wfirst) > (long)wm_ticks)
+            wdue = wfirst + wm_ticks;
     }
 }
 
 #ifdef CONFIG_BLK_DEV_BFD
-int bioshd_floppy_spt(kdev_t dev, sector_t *start);
-int bioshd_write_run(kdev_t dev, block32_t block, int n, seg_t *segs, unsigned *offs);
+#include <linuxmt/biosparm.h>
+int BFPROC bioshd_floppy_spt(kdev_t dev);
+int BFPROC bioshd_write_run(kdev_t dev, unsigned int block, int n, seg_t *segs, unsigned *offs);
 
 #define RUNMAX  9                       /* blocks: one 1.44M track */
 
@@ -470,7 +482,7 @@ static void FARPROC sync_grouped(kdev_t dev)
     ext_buffer_head *ebh, *e2;
     seg_t segs[RUNMAX];
     unsigned offs[RUNMAX];
-    sector_t ps;
+    unsigned int blk;
     int n = 0, i, j, k, spt;
 
     if (xmsenabled) return;
@@ -478,7 +490,7 @@ static void FARPROC sync_grouped(kdev_t dev)
         ebh = EBH(bh);
         if (!ebh->b_dirty || ebh->b_locked || (dev && ebh->b_dev != dev))
             continue;
-        if (MAJOR(ebh->b_dev) != BIOSHD_MAJOR || !bioshd_floppy_spt(ebh->b_dev, &ps))
+        if (MAJOR(ebh->b_dev) != BIOSHD_MAJOR || !bioshd_floppy_spt(ebh->b_dev))
             continue;
         for (i = n; i > 0; i--) {       /* insertion sort by device, block */
             e2 = EBH(list[i-1]);
@@ -491,29 +503,22 @@ static void FARPROC sync_grouped(kdev_t dev)
         if (++n == 64) break;
     } while ((bh = ebh->b_next_lru) != NULL);
 
-    for (i = 0; i < n; i = j) {
+    for (i = 0; i < n; i = j) {         /* runs of adjacent blocks on one track */
         ebh = EBH(list[i]);
-        spt = bioshd_floppy_spt(ebh->b_dev, &ps);
+        blk = (unsigned int)ebh->b_blocknr;
+        spt = bioshd_floppy_spt(ebh->b_dev);
         for (j = i + 1; j < n && j - i < RUNMAX; j++) {
             e2 = EBH(list[j]);
-            if (e2->b_dev != ebh->b_dev || e2->b_blocknr != ebh->b_blocknr + (j - i))
+            if (e2->b_dev != ebh->b_dev || (unsigned int)e2->b_blocknr != blk + (j - i) ||
+                (blk * 2) / spt != ((blk + (j - i)) * 2 + 1) / spt)
                 break;
-            if ((ps + ebh->b_blocknr * 2) / spt != (ps + e2->b_blocknr * 2 + 1) / spt)
-                break;                  /* next track */
         }
-        if ((ps + ebh->b_blocknr * 2) / spt != (ps + ebh->b_blocknr * 2 + 1) / spt)
-            continue;                   /* block across two tracks: normal path */
         for (k = i; k < j; k++) {
             t = list[k];
-            if (t->b_data) {
-                segs[k-i] = kernel_ds;
-                offs[k-i] = (unsigned)t->b_data;
-            } else {
-                segs[k-i] = (seg_t)EBH(t)->b_L2seg;
-                offs[k-i] = 0;
-            }
+            segs[k-i] = t->b_data? kernel_ds: (seg_t)EBH(t)->b_L2seg;
+            offs[k-i] = (unsigned)t->b_data;
         }
-        if (bioshd_write_run(ebh->b_dev, ebh->b_blocknr, j - i, segs, offs))
+        if (bioshd_write_run(ebh->b_dev, blk, j - i, segs, offs))
             for (k = i; k < j; k++)
                 EBH(list[k])->b_dirty = 0;
     }

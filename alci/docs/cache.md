@@ -232,3 +232,37 @@ What the numbers say:
 - Both values stay settable in `/bootopts` (`wdelay=`, `wmax=`). `wdelay=0` gives today's behaviour back.
 
 **Kernel cost of the prototype:** 2.3 KB resident (1.3 KB near code, 0.9 KB far code, 90 bytes of data). That is more than the estimate in section 3, because the prototype keeps the floppy write path in near code and turns `mark_buffer_dirty` into a function. In the final version the write path moves to the floppy driver's far code; target under 1 KB, measured before it is turned on by default.
+
+## 7. Steps 1 and 2 done (2026-12-01)
+
+The rule recommended in section 6 is on by default: grouped floppy
+writes, deadline sliding 1 s after the last write, at most 5 s after the
+first (`wgroup=1 wdelay=1000 wmax=5000`; `wdelay=0` gives the old
+behaviour back).
+
+**Final version against the prototype.**
+- The floppy write path is in the driver's far code.
+- One routine now chooses the track cache units for both reads and writes.
+- Floppy sector arithmetic is done in 16 bits.
+- The deadline is computed once at boot, in timer ticks.
+
+**Kernel cost:** +1.6 KB resident against the kernel without B2 (near
+code +247 bytes, far code +1313, data and bss +42). It is above the 1 KB
+target; the largest parts are the run writer (556 bytes) and the sort of
+dirty blocks (484). Floppy images: 2 KB less free space, every image
+still above its threshold.
+
+**Tests on the 86Box XT:**
+- `functional-fd.txt` on the 720K floppy with disk 2: 34/34.
+- `functional.txt` on the hard disk: 34/34.
+- Release disk 1 with the defaults:
+  - copy of `sh` 9.85 s (15.07 before B2);
+  - five small files 2.90 s (4.35);
+  - the small files reach the disk about 1 s after they are written, not
+    at the next `sync`;
+  - `mfsck` clean and the copies identical.
+- Hard disk with the defaults: the same times as without a deadline.
+
+**Limit.** The deadline needs `init` (it asks `init` to sync). The test
+images that start a shell as process 1 have no deadline, only the
+grouping. Release systems always run `init`.
