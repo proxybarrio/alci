@@ -84,6 +84,43 @@ static segext_t fast_src_para(size_t dlen, size_t clen)
 
 static void FARPROC finalize_exec(struct inode *inode, segment_s *seg_code,
     segment_s *seg_data, segment_s *seg_ftext, word_t entry, int multisegment);
+#define EXEC_OS2        1       /* finalize_exec: multisegment program */
+#define EXEC_DATA_FIXED 2       /* finalize_exec: data segment base relocated in */
+
+#if defined(CONFIG_EXEC_LOWMEM) && !defined(CONFIG_286_PMODE)
+/* (ALCI, M10) Once the old program's memory is given back, move the new data
+ * segment to the top of the free block it is in, or of a higher one: the
+ * data of the shell started by login then does not stay below the hole left
+ * by login's, and the free memory is one block. Not for init, whose data is
+ * best low. Returns the segment, moved or not. */
+static segment_s * FARPROC data_move_up(segment_s *seg)
+{
+    seg_t old = seg->base;
+    segext_t size = seg->size;
+    size_t len, d, n;
+    segment_s *nseg;
+
+    if (current->pid == 1 || seg->ref_count != 1)
+        return seg;
+    seg_free(seg);                      /* the content stays where it is */
+    nseg = seg_alloc(size, SEG_FLAG_DSEG);  /* found again: it was free */
+    if (!nseg)
+        panic("exec: data");
+    len = (size_t)size << 4;
+    if (nseg->base < old)               /* whole block given: down, forward */
+        fmemcpyb(0, nseg->base, 0, old, len);
+    else if (nseg->base > old) {        /* up: backward, by pieces that do
+                                         * not overlap themselves */
+        d = (nseg->base - old) < 0x800? (size_t)(nseg->base - old) << 4: 0x8000;
+        while (len) {
+            n = len < d? len: d;
+            len -= n;
+            fmemcpyb((char *)len, nseg->base, (char *)len, old, n);
+        }
+    }
+    return nseg;
+}
+#endif
 
 #ifdef CONFIG_EXEC_OS2
 static int FARPROC execve_os2(struct inode *inode, struct file *filp,
@@ -726,7 +763,11 @@ static int FARPROC execve_aout(struct inode *inode, struct file *filp,
     desc_chaccess(seg_code->base, DESC_KCODE);
     if (seg_ftext) desc_chaccess(seg_ftext->base, DESC_KCODE);
 #endif
-    finalize_exec(inode, seg_code, seg_data, seg_ftext, (word_t)mh.entry, 0);
+    finalize_exec(inode, seg_code, seg_data, seg_ftext, (word_t)mh.entry,
+#ifdef CONFIG_EXEC_MMODEL
+        (esuph.msh_trsize || esuph.esh_ftrsize || esuph.msh_drsize)? EXEC_DATA_FIXED:
+#endif
+        0);
     return 0;           /* success */
 
   error_exec5:
@@ -754,7 +795,7 @@ static void FARPROC finalize_exec(struct inode *inode, segment_s *seg_code,
     for (i = 0; i < MAX_SEGS; i++) {
         if (currentp->mm[i]) {
 #ifdef CONFIG_EXEC_TEXT_CACHE
-            if (i == SEG_CODE && !multisegment) {   /* keep the old text */
+            if (i == SEG_CODE && multisegment != EXEC_OS2) {    /* keep the old text */
                 text_cache_put(currentp->mm[i], currentp->mm[SEG_FTEXT], currentp->t_inode);
                 currentp->mm[SEG_FTEXT] = 0;
             } else
@@ -764,8 +805,12 @@ static void FARPROC finalize_exec(struct inode *inode, segment_s *seg_code,
         }
     }
 
+#if defined(CONFIG_EXEC_LOWMEM) && !defined(CONFIG_286_PMODE)
+    if (!multisegment)
+        seg_data = data_move_up(seg_data);
+#endif
 #ifdef CONFIG_EXEC_OS2
-    if (multisegment) {
+    if (multisegment == EXEC_OS2) {
         for (i = 0; i < MAX_SEGS; i++) {
             currentp->mm[i] = mm_table[i];
             mm_table[i] = 0;
@@ -1013,7 +1058,7 @@ static int FARPROC execve_os2(struct inode *inode, struct file *filp,
     debug_os2("fmemcpy %04x:%04x <- %d\n", seg_data->base, current->t_begstack, slen);
     fmemcpyb((char *)current->t_begstack, seg_data->base, sptr, ds, slen);
 
-    finalize_exec(inode, seg_code, seg_data, 0, os2hdr.reg_ip, 1);
+    finalize_exec(inode, seg_code, seg_data, 0, os2hdr.reg_ip, EXEC_OS2);
     return 0;       /* success */
 
 errout3:

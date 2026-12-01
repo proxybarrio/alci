@@ -88,6 +88,7 @@ segment_s *text_cache_take(struct inode *, segment_s **);
 void text_cache_drop(struct inode *);
 void text_cache_flush(unsigned short dev);     /* kdev_t */
 int text_cache_evict(void);
+int text_cache_evict_seg(segment_s *);
 #endif
 void seg_free_pid(pid_t pid);
 

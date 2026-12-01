@@ -134,6 +134,21 @@ void text_cache_flush(kdev_t dev)
     }
 }
 
+/* (ALCI, M10) free the entry holding seg (its text or far text); 0 if none
+ * does */
+int text_cache_evict_seg(segment_s *seg)
+{
+    int n;
+
+    for (n = 0; n < TC_SIZE && tc[n].seg; n++) {
+        if (tc[n].seg == seg || tc[n].fseg == seg) {
+            tc_free(n);
+            return 1;
+        }
+    }
+    return 0;
+}
+
 /* memory is short: free the oldest entry; 0 when the cache is empty */
 int text_cache_evict(void)
 {

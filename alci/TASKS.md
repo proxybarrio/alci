@@ -318,7 +318,7 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   segment and keeps 64 buffers). Done: ash now says `Cannot fork: not
   enough memory`; `t86.py` prints what came after the line on a timeout
   and has `HANGREGS=` and `HANGDUMP=` to look at a machine that stops.
-- [ ] M10 `TODO` (planned 2026-12-01) The 256 KB images, in one pass. Until
+- [x] M10 `DONE` (2026-12-01, `alci/docs/memory.md` section 5) The 256 KB images, in one pass. Until
   then they are left as they are: built from the same tree with the
   reduced kernel, not improved on their own, so that the work on the other
   machines is not slowed by them. Measured 2026-12-01 on the 86Box XT with
@@ -337,10 +337,22 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   commands with redirections), the memory map after login, the kernel's
   growth since 2026-11-28 on the reduced kernel, and the commands that
   need more data than is left.
-- [ ] B1d `TODO` (proposed 2026-12-01, after B1c) ash: start commands with
-  redirections (`cmd > file`, `cmd < file`) with vfork as plain commands
-  already are, so no copy of the shell is made: 22 KB less needed for
-  each such command, which on 256 KB decides whether it runs.
+  Done: B1d below; in the reduced kernel code low and data high, kept
+  texts in the way given back, the data of a new program moved to the top
+  after exec; smaller heaps for sh, ls and sort on these images. 50 KB
+  free in one block after login; redirections, here documents, `ls` and
+  `sort`, and pipes of one large and one small program work.
+  `smoke-256.txt` now checks them (a failed check waits for input, so it
+  shows as a timeout). Left: two large programs in one pipe (`ls -l |
+  sort`) do not fit.
+- [ ] M11 `TODO` (found 2026-12-01) `mkrelease.sh` stops: the 720K first
+  disk has 31 KB free, the script asks 32 (0.2 preview: 42 KB). The
+  kernel grew by 10.8 KB since (B2, B3, F1), rc.sys and sh a little.
+  Options: move a program not needed to boot (`ftpd`, 13 KB) to the
+  second disk, or lower the floor.
+- [x] B1d `DONE` (2026-12-01) ash starts commands with redirections and
+  here documents with vfork, alone or in a pipe; short here documents are
+  written without a fork. No copy of the shell for them.
 - [x] B1b `DONE` (2026-12-01: `alci/docs/fs.md`, `alci/scripts/fssim.py`;
   proposal in section 9 of the document, waiting for the maintainer)
   Filesystem study (added 2026-12-01, right after B1, before

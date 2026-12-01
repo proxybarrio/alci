@@ -170,3 +170,54 @@ running goes from 197 KB to 229 KB.
 Then, by value: track-sized floppy writes (into B2), freeing the unused
 floppy and network drivers after boot, fewer tasks and inodes on
 machines up to 288 KB, the 256 KB hang above, and `ktcp` buffers.
+
+## 5. 256 KB after login (task M10)
+
+Measured 2026-12-01 on the 86Box XT with 256 KB, `fd720-256k` image.
+
+Before: the kernel had grown by about 3 KB since the 0.2 preview (138 KB
+left for programs instead of 141 KB), and even `ls /etc` failed with
+"not enough memory". After login init takes 13 KB, the shell 45.6 KB of
+code and 22.8 KB of data, the first chunk of block buffers 8 KB; the
+44 KB left were in pieces of 26, 16 and a few KB, because the shell's
+data sat between the holes left by `getty` and `login`. `ls` needs 10 KB
+of code and 29 KB of data (20 KB of it heap). Any command with a
+redirection made ash copy itself (22.8 KB) and failed.
+
+Changes, in the reduced kernel only (`CONFIG_EXEC_LOWMEM`, the 256 KB
+images):
+
+- Placement (`seg_free_get1` in `arch/i86/mm/malloc.c`): a program's code
+  goes in the lowest free block that holds it, its data at the top of the
+  highest one; init's data stays low. Code packs from the bottom, data
+  from the top, and the free memory stays in one block between them.
+- Kept program texts (text cache, `fmemkeep`) count as free when the
+  place is chosen: the ones in the way are given back first. Without this
+  a kept text pushed new code up, and the hole it left later split the
+  free memory again.
+- exec (`data_move_up` in `fs/exec.c`): once the old program's memory is
+  given back, the new data segment moves to the top of the block it is
+  in. The shell started by `login` then sits at the top of memory, not
+  under the hole of `login`'s data. Not for programs with relocations.
+
+In ash (all images):
+
+- Commands with redirections start with vfork, alone or in a pipe: the
+  child opens the files itself (`vfork_redirect` in `jobs.c`), and the
+  shell reports a file that cannot be opened as before (`cannot create`,
+  `cannot open`, status 2).
+- Here documents: a short one (up to a pipe, 512 bytes) whose expansion
+  has no side effect is written by the shell itself, without a fork; a
+  command with a here document also starts with vfork.
+
+On the 256 KB images only, smaller heaps (`mkrelease.sh`): sh 6 KB (it
+uses under 2 KB at the prompt), ls 8 KB (directories of a few hundred
+files), sort 22 KB (it keeps its 20 KB work area).
+
+After: the shell's data is 16.6 KB, 50 KB are free in one block. Work:
+`ls -l /bin > file`, `cat file | grep x | grep y > file`, `>>`, `<`,
+`2>`, `2>&1`, `ls -l /bin | grep sh`, `sort file`, `ls -lR /`, here
+documents in scripts, `sh script`. Still too big together: two large
+programs in one pipe (`ls -l | sort` needs about 75 KB, `sort | grep`
+57 KB). The text cache keeps its effect: a second `ls /etc` takes
+0.4-0.6 s instead of 2 s.

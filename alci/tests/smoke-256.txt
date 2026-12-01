@@ -2,3 +2,12 @@ ls /bin
 cat /etc/passwd | grep root
 cat /etc/passwd | grep root | grep sh
 ps
+## from here a failed check waits for input (read): a TIMEOUT
+ls -l /bin > /tmp/s1; grep sh /tmp/s1 > /dev/null || read x
+cat /etc/passwd | grep root | grep sh > /tmp/s2
+echo more >> /tmp/s2; grep -c o < /tmp/s2 > /tmp/s3
+grep 3 /tmp/s3 > /dev/null || read x
+ls /nodir 2> /dev/null; test $? = 1 || read x
+ls -l /bin | grep sh > /dev/null || read x
+sh -c 'exec ps' | grep ps > /dev/null || read x
+rm /tmp/s1 /tmp/s2 /tmp/s3

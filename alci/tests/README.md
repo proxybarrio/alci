@@ -7,8 +7,9 @@ measured separately on MartyPC (`alci/scripts`).
   `-hd32.img` with the console on the serial port and `/bin/sh` as init.
 - `functional.txt`: the suite, one command per line, under 60 characters
   (the ELKS tty input line is 80 and the drivers add a marker).
-- `smoke-256.txt`: four short checks for the 256 KB images (task M10), run
-  with `MEMKB=256 LOGIN=1 SCREEN=1 st86.py xt <fd720-256k image>`; a
+- `smoke-256.txt`: short checks for the 256 KB images (task M10): plain
+  commands, pipes, redirections; run with `MEMKB=256 LOGIN=1 SCREEN=1
+  st86.py xt <fd720-256k image>`. A failed check waits for input, so any
   timeout means a regression on the smallest machines.
 - `functional-fd.txt`: the same suite for the 720K floppy image, on small
   files (`/tmp` is on the floppy). The programs it needs that are not on the

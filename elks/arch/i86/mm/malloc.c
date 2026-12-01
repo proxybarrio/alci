@@ -112,6 +112,76 @@ static segment_s * seg_split (segment_s * s1, SELEXT_T size0)
 }
 
 
+#ifdef CONFIG_EXEC_LOWMEM
+/* (ALCI, M10) A program's code goes low and its data high (seg_free_get1).
+ * Kept program texts (text cache, fmemkeep) count as free when choosing
+ * where: those in the way are given back first, so that a kept text does
+ * not push code up or data down and leave holes when it goes later. */
+
+static int seg_givable (segment_s * s)
+{
+    return s->flags == SEG_FLAG_FREE
+        || ((s->flags & SEG_FLAG_TYPE) == SEG_FLAG_KEPT && s->ref_count == 1);
+}
+
+static segment_s * seg_next_to (segment_s * s)    /* the segment just above */
+{
+    list_s * n = s->all.next;
+    segment_s * t;
+
+    if (n == &_seg_all)
+        return 0;
+    t = structof (n, segment_s, all);
+    return (BASE(t) == BASE(s) + s->size)? t: 0;
+}
+
+static void seg_make_room (SELEXT_T size0, int high)
+{
+    list_s * n;
+    segment_s * s, * t, * start = 0;
+    seg_t lo = 0, hi = 0, from, to;
+    unsigned long total;
+
+    for (n = _seg_all.next; n != &_seg_all; n = n->next) {
+        s = structof (n, segment_s, all);
+        if (!seg_givable(s))
+            continue;
+        /* a run of free or givable segments from s, as far as it goes */
+        total = 0;
+        for (t = s; t && seg_givable(t); t = seg_next_to(t))
+            total += t->size;
+        if (total < size0)
+            continue;
+        from = BASE(s);
+        to = BASE(s) + (seg_t)total;
+        if (!start || (high? to > hi: from < lo)) {
+            start = s;
+            lo = from;
+            hi = to;
+        }
+    }
+    if (!start)
+        return;
+    /* give back the kept texts that are in the part to be used */
+    from = high? hi - (seg_t)size0: lo;
+    to = from + (seg_t)size0;
+    for (s = start; s && BASE(s) < to; ) {
+        t = seg_next_to(s);
+        if (s->flags != SEG_FLAG_FREE && BASE(s) + s->size > from) {
+#ifdef CONFIG_EXEC_TEXT_CACHE
+            if (!s->pid && text_cache_evict_seg(s))
+                return seg_make_room(size0, high);  /* the list has changed */
+#endif
+            if (s->pid) {
+                seg_free(s);
+                return seg_make_room(size0, high);
+            }
+        }
+        s = t;
+    }
+}
+#endif
+
 // Get free segment
 
 static segment_s * seg_free_get1 (SELEXT_T size0, word_t type)
@@ -122,6 +192,58 @@ static segment_s * seg_free_get1 (SELEXT_T size0, word_t type)
     SELEXT_T best_size = (SELEXT_T)-1;
     list_s * n = _seg_free.next;
     SELEXT_T size00 = size0, incr = 0;
+
+#ifdef CONFIG_EXEC_LOWMEM
+    /* (ALCI, M10) a program's data segment at the top of the highest free
+     * block that holds it, its code low (smallest block): the shell's data
+     * then does not sit between the holes left by login and getty, and a
+     * program started from it finds one free block for its code and data.
+     * Not init's: it is there for good, best low. Code in the lowest block
+     * that holds it: code low, data high, the free memory between. */
+    if ((type & SEG_FLAG_TYPE) == SEG_FLAG_CSEG && !(type & SEG_FLAG_ALIGN1K)) {
+        seg_make_room(size0, 0);
+        n = _seg_free.next;               /* the list may have changed */
+        while (n != &_seg_free) {
+            segment_s * seg = structof (n, segment_s, free);
+            if (seg->flags == SEG_FLAG_FREE && seg->size >= size0
+                    && (!best_seg || BASE(seg) < BASE(best_seg)))
+                best_seg = seg;
+            n = seg->free.next;
+        }
+        if (best_seg) {
+            seg_split (best_seg, size0);
+            best_seg->flags = SEG_FLAG_USED | type;
+            best_seg->ref_count = 1;
+            list_remove (&(best_seg->free));
+        }
+        return best_seg;
+    }
+    if ((type & SEG_FLAG_TYPE) == SEG_FLAG_DSEG && current->pid != 1) {
+        seg_make_room(size0, 1);
+        n = _seg_free.next;               /* the list may have changed */
+        while (n != &_seg_free) {
+            segment_s * seg = structof (n, segment_s, free);
+            if (seg->flags == SEG_FLAG_FREE && seg->size >= size0
+                    && (!best_seg || BASE(seg) > BASE(best_seg)))
+                best_seg = seg;
+            n = seg->free.next;
+        }
+        if (best_seg) {
+            if (best_seg->size - size0 >= SEG_MIN_SIZE) {
+                segment_s * up = seg_split (best_seg, best_seg->size - size0);
+                if (up && up != best_seg) {
+                    list_remove (&(up->free));
+                    best_seg = up;
+                } else
+                    list_remove (&(best_seg->free));
+            } else
+                list_remove (&(best_seg->free));
+            best_seg->flags = SEG_FLAG_USED | type;
+            best_seg->ref_count = 1;
+        }
+        return best_seg;
+    }
+#endif
 
     while (n != &_seg_free) {
         segment_s * seg = structof (n, segment_s, free);

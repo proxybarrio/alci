@@ -188,23 +188,36 @@ $MFS $OUT/$N-fd360-256k.img rm /bin/matrix > /dev/null
 # an editor that fits: kilo with 12 KB of working memory (files up to about
 # 10 KB), started in place of the shell (`kilo file` runs `exec kilo file`;
 # when it quits, login comes back)
-python3 - elkscmd/misc_utils/kilo /tmp/alci-kilo <<'EOF'
+heap() {    # heap <program> <copy> <bytes>: the same program with another heap
+  python3 - "$@" <<'EOF'
 import struct, sys
 d = bytearray(open(sys.argv[1], 'rb').read())
 total = struct.unpack('<I', d[24:28])[0]
-d[24:28] = struct.pack('<I', (total & 0xffff0000) | 12288)    # heap 12 KB
+d[24:28] = struct.pack('<I', (total & 0xffff0000) | int(sys.argv[3]))
 open(sys.argv[2], 'wb').write(d)
 EOF
-chmod 755 /tmp/alci-kilo
-# kilo, and dos (their kernel has no FAT: the only way to DOS disks),
-# packed like the other programs
+  chmod 755 "$2"
+}
 K=$CTK/k256; mkdir -p $K
-cp /tmp/alci-kilo $K/kilo; cp elkscmd/disk_utils/dos $K/dos
-( cd $K && LZSA=$ROOT/elks/tools/bin/lzsa python3 $ROOT/elks/tools/elks-compress/elks-pack.py kilo dos ) >> $LOG 2>&1
+heap elkscmd/misc_utils/kilo $K/kilo 12288     # heap 12 KB
+# smaller heaps, so that the shell's data, a program and a pipeline fit in
+# the free memory after login (M10): sh uses under 2 KB of its heap at the
+# prompt; ls 8 KB lists directories of a few hundred files; sort keeps its
+# 20 KB work area (bigger inputs go through temporary files)
+heap elkscmd/ash/ash $K/sh 6144
+heap elkscmd/file_utils/ls $K/ls 8192
+heap elkscmd/minix3/sort $K/sort 22528
+# kilo, dos (their kernel has no FAT: the only way to DOS disks), sh and
+# sort packed like the other programs
+cp elkscmd/disk_utils/dos $K/dos
+( cd $K && LZSA=$ROOT/elks/tools/bin/lzsa python3 $ROOT/elks/tools/elks-compress/elks-pack.py kilo dos sh sort ) >> $LOG 2>&1
 for I in $OUT/$N-fd720-256k.img $OUT/$N-fd360-256k.img; do
   # ls uncompressed here: unpacking it needs memory 256 KB does not have
-  $MFS $I rm /bin/ls > /dev/null
-  $MFS $I cp elkscmd/file_utils/ls /bin/ls > /dev/null
+  for P in ls sh sort; do
+    has $I /bin/$P || continue
+    $MFS $I rm /bin/$P > /dev/null
+    $MFS $I cp $K/$P /bin/$P > /dev/null
+  done
   ! has $I /bin/kilo || $MFS $I rm /bin/kilo > /dev/null
   $MFS $I cp $K/kilo /bin/kilo > /dev/null
   $MFS $I cp $K/dos /bin/dos > /dev/null
