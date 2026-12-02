@@ -1,6 +1,6 @@
 # Word processor (task D8): design
 
-Status: proposal of 2026-12-02, to be approved before any code.
+Status: approved 2026-12-02 (section 5).
 
 The word processor is a program of the Contiki desktop (D7), loaded like the
 editor and the calculator (`alci/contiki/README.md`). It runs on an 8088 at
@@ -140,8 +140,19 @@ Fonts, in two stages:
    gives styles, alignment, margins, tabs and pages.
 2. Proportional bitmap fonts in a few sizes, with the two caches of the
    C64 (metrics for layout, glyphs for drawing, least recently used out
-   first). Where the fonts come from is to be decided: FreeGEOS fonts if
-   their licence allows, or free bitmap fonts converted.
+   first). From FreeGEOS (`FontData`, decided 2026-12-02):
+   - GEOS's own bitmap fonts (Berkeley, University, Esquire, Bison, LED):
+     already drawn for the screen, in several sizes each (Berkeley 9, 10,
+     12, 14 and more), under the Apache 2.0 of the whole tree. Read
+     directly, nothing to compute on the 8088.
+   - URW Nimbus Roman, Sans and Mono (the families of Times, Helvetica and
+     Courier, under the GPL in FreeGEOS): outlines there, too slow to draw
+     on an 8088; converted to bitmaps in a few sizes when the images are
+     built, on the PC, and shipped as separate font files with their
+     licence. The word processor reads them as data and links none of
+     their code, so their licence does not reach the program.
+   If a font's licence ever turns out not to allow this, the fallback is
+   the fonts that AbiWord or LibreOffice ship, converted the same way.
 
 ### Files
 
@@ -190,10 +201,15 @@ the next.
   files of the ELKS libc (`time/mktime.c`, `termcap/termcap.c`,
   `termcap/tparam.c`) (TASKS D8, decided 2026-12-02).
 
-## 5. To decide
+## 5. Decided (2026-12-02)
 
-- Step 2 first with the desktop font (WYSIWYG for styles and layout,
-  proportional fonts at step 7), or proportional fonts from the start.
-- The smallest machine: 512 KB with a hard disk, or also 640 KB floppy
-  systems.
-- The font source for step 7.
+- Step 2 starts with the desktop's own font; proportional fonts come at
+  step 7.
+- Smallest machine: 512 KB, with a hard disk or with floppies only. With
+  the desktop loaded (about 47 KB of code and its data segment) and the
+  kernel, about 250 KB stay free on 512 KB: room for the program, its
+  modules and a document of more than 100 KB in memory. Below 512 KB the
+  desktop and a document do not fit together. On floppies the word
+  processor and its fonts go on a disk of the 720K set with room (disk 3
+  has about 220 KB free).
+- Fonts: FreeGEOS (section 2, Screen and fonts).
