@@ -119,15 +119,6 @@ drop_closed(void)
   return 1;
 }
 
-/* n bytes from src to the start of segment seg */
-static void
-copy_far(unsigned seg, void *src, unsigned n)
-{
-  unsigned dst = 0;
-
-  __asm__ volatile ("pushw %%es\n\tmovw %3, %%es\n\tcld\n\trep movsb\n\tpopw %%es"
-                    : "+S" (src), "+D" (dst), "+c" (n) : "r" (seg) : "memory");
-}
 
 /* n bytes of the file read to segment seg, offset off, through a small
    buffer (read() takes near addresses only) */
@@ -194,7 +185,7 @@ load(unsigned char m, int fd)
     size = (size + 15) & ~15;
     cstart = (size - ctext) & ~15;
   } else {
-    buf = malloc(h.text + n + 15);
+    buf = malloc(n + 15);               /* the fixes only: the code is read far */
     size = h.text + 32;                 /* 32 bytes more: the decoder may write a little past the end */
   }
   mods[m].data = malloc(h.data + h.bss);
@@ -225,32 +216,52 @@ load(unsigned char m, int fd)
     fixes = code + h.data;
     infar = 1;
   } else {
-    if(read(fd, code, h.text) != (int)h.text ||
+    if(!read_far(fd, mods[m].seg, 0, h.text) ||
        read(fd, mods[m].data, h.data) != (int)h.data ||
-       read(fd, code + h.text, n) != (int)n) {
+       read(fd, code, n) != (int)n) {
       goto out;
     }
-    fixes = code + h.text;
-    infar = 0;
+    fixes = code;
+    infar = 1;
   }
   memset(mods[m].data + h.data, 0, h.bss);
   /* the fixes: data addresses, program functions, desktop symbols */
   err = LOADER_ERR_MEM;
+  {
+  unsigned char *dat = mods[m].data;
+  unsigned char __far *cbase = (unsigned char __far *)((unsigned long)mods[m].seg << 16);
+  if(infar) {
+    /* most fixes add the data's address to a word of the code: done
+       first in a loop of the processor's own (in C they cost the XT
+       half a second for a large program, 2500 fixes) */
+    unsigned short sf = (unsigned short)fixes, ef = (unsigned short)(fixes + n);
+    __asm__ volatile ("push %%es\n\tmov %%dx,%%es\n"
+                      "1:\tcmp %%cx,%%si\n\tjae 2f\n\t"
+                      "mov (%%si),%%bx\n\tmov 2(%%si),%%ax\n\tadd $4,%%si\n\t"
+                      "or %%ax,%%ax\n\tjnz 1b\n\t"
+                      "add %%di,%%es:(%%bx)\n\tjmp 1b\n"
+                      "2:\tpop %%es"
+                      : "+S" (sf)
+                      : "c" (ef), "d" (mods[m].seg), "D" ((unsigned)dat)
+                      : "ax", "bx", "memory", "cc");
+  }
   for(f = fixes; f < fixes + n; f += 4) {
+    if(infar && f[2] == 0 && f[3] == 0) {
+      continue;                         /* (done above) */
+    }
     off = f[0] | f[1] << 8;
     if(f[2]) {
-      w = (unsigned *)(mods[m].data + off);
+      w = (unsigned *)(dat + off);
       v = *w;
     } else if(infar) {                  /* the code, already in its segment */
-      fw = (unsigned __far *)((unsigned char __far *)
-                              ((unsigned long)mods[m].seg << 16) + off);
+      fw = (unsigned __far *)(cbase + off);
       v = *fw;
     } else {
       w = (unsigned *)(code + off);
       v = *w;
     }
     if(f[3] == 0) {
-      v += (unsigned)mods[m].data;
+      v += (unsigned)dat;
     } else if(f[3] == 1) {
       v = slot_for(m, v);
       if(v == 0) {
@@ -265,9 +276,8 @@ load(unsigned char m, int fd)
       *w = v;
     }
   }
-  if(!infar) {
-    copy_far(mods[m].seg, code, h.text);
   }
+
   mods[m].text = h.text;
   mods[m].datalen = h.data;
   mods[m].bss = h.bss;

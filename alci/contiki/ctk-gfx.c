@@ -5106,9 +5106,32 @@ draw_widget(struct ctk_widget *w, unsigned char x, unsigned char y,
           continue;
         }
         if(rows) {                      /* pixel rows one after the other */
+          static unsigned char zc[SW];  /* the cells of the row with ink */
           bm = w->widget.bitmap.bitmap + (unsigned short)i * CH * stride + px1;
+          if(gfresh) {                  /* (the window just cleared: blank cells are paper
+                                           already; which are, found a row at a time) */
+            unsigned short n = px2 - px1;
+            unsigned short seg = (unsigned short)((unsigned long)bm >> 16);
+            unsigned short off = (unsigned short)(unsigned long)bm;
+            memset(zc, 0, n);
+            for(r = 0; r < CH; ++r, off += stride) {
+              unsigned short d = off, c = n;
+              while(c) {                /* zeros skipped by the string instruction */
+                __asm__ volatile ("push %%es\n\tmov %%dx,%%es\n\txor %%al,%%al\n\t"
+                                  "cld\n\trepe scasb\n\tpop %%es"
+                                  : "+D" (d), "+c" (c) : "d" (seg) : "ax", "cc");
+                if(((const unsigned char __far *)((unsigned long)seg << 16 | (d - 1)))[0] == 0) {
+                  break;                /* to the end, all zero */
+                }
+                zc[d - 1 - off] = 1;
+              }
+            }
+          }
           for(j = px1; j < px2; ++j, ++bm) {
             const unsigned char __far *q = bm;
+            if(gfresh && !zc[j - px1]) {
+              continue;
+            }
             for(r = z = 0; r < CH; ++r, q += stride) {
               z |= cell[r] = *q;
             }
@@ -5121,6 +5144,9 @@ draw_widget(struct ctk_widget *w, unsigned char x, unsigned char y,
         for(j = px1; j < px2; ++j, bm += CH) {
           for(r = z = 0; r < CH; ++r) {
             z |= cell[r] = bm[r];
+          }
+          if(!z && gfresh) {
+            continue;
           }
           comp_text(z ? 0x80 : ' ', C_INK);
           BLITC(xpos + j, ypos + i);

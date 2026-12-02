@@ -686,6 +686,31 @@ Done in this step:
   RTF and HTML, in `tools/wptest` and on the desktop in QEMU.
   `wpin.prg` 18 KB.
 
+## 3q. Opening faster (2026-12-02)
+
+- Measured on the 86Box XT (8088, 4.77 MHz, hard disk), `ctk -Bw`, which
+  now also says when the program was read and started ("loaded"): the
+  word processor opened in 5.1 s, of which 2.9 s reading it and 2.2 s
+  drawing its window. Now 3.6 s (2.7 and 0.9):
+  - the canvas of a window just cleared is drawn only where it has ink
+    (`ctk-gfx.c`): the cells were drawn blank one by one, 1.8 s for an
+    empty page; which cells hold ink is found a pixel row at a time with
+    the string instruction (`repe scasb`), 0.16 s;
+  - the loader's fixes: the 2300 of the 2500 that add the data's
+    address to a word of the code are done in a loop of the processor's
+    own instructions (0.27 s in C);
+  - a program not packed (`CM`) has its code read straight into its
+    segment, as a packed one does (it went through a near buffer, which
+    a 52 KB program could not have). Not packing the word processor
+    would save another 0.5 s on a hard disk (the unpacking takes 0.64 s,
+    the reading of the 14 KB more 0.4 s less than that), at the cost of
+    room on the floppies: `NOPACK=1 make` builds such programs, for a
+    hard disk release to decide.
+- What is left: reading the packed code (1.3 s, the disk), unpacking it
+  (0.64 s), the data and fixes (0.37 s), the first page with its font
+  (0.27 s), the window (0.5 s). A program closed and opened again is
+  kept in memory by the loader and opens at once.
+
 ## 4. Licences
 
 - PC/GEOS code (Apache 2.0): logic rewritten in C, the file keeps the

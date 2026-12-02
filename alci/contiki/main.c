@@ -1025,6 +1025,7 @@ main(int argc, char **argv)
          move every line of it */
       const char *s = "The quick brown fox jumps over the dogs. ";
       LOADER_LOAD("wp.prg", NULL);
+      t[6] = clock_time();              /* (read and started; then drawn) */
       settle();
       t[1] = clock_time();
       for(p = s; *p; ++p) {
@@ -1057,8 +1058,8 @@ main(int argc, char **argv)
       t[5] = clock_time();
       ctk_cga_exit();
       tcsetattr(0, TCSANOW, &saved);
-      say(1, "ctk ms: wp open %lu key %lu enter %lu key-at-paragraph-start %lu\n",
-          t[1] - t[0], (t[2] - t[1]) / strlen(s), (t[3] - t[2]) / 10,
+      say(1, "ctk ms: wp open %lu (loaded %lu) key %lu enter %lu key-at-paragraph-start %lu\n",
+          t[1] - t[0], t[6] - t[0], (t[2] - t[1]) / strlen(s), (t[3] - t[2]) / 10,
           (t[5] - t[4]) / strlen(s));
       return 0;
     }

@@ -181,7 +181,7 @@ def main():
         rest = data + b''.join(struct.pack('<HBB', o, p, k) for o, p, k in sorted(fixes))
         payload = text + rest
         ptext, prest = pack(text, tmp, False), pack(rest, tmp, True)
-        if ptext is not None and prest is not None:
+        if ptext is not None and prest is not None and not os.environ.get('NOPACK'):
             blob = struct.pack('<2sHHHHHHHH', b'CZ', h, len(text), len(data), bss, entry,
                                len(fixes), len(ptext), len(prest)) + ptext + prest
         else:
