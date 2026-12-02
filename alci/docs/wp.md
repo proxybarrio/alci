@@ -1,0 +1,199 @@
+# Word processor (task D8): design
+
+Status: proposal of 2026-12-02, to be approved before any code.
+
+The word processor is a program of the Contiki desktop (D7), loaded like the
+editor and the calculator (`alci/contiki/README.md`). It runs on an 8088 at
+4.77 MHz, first on machines with a hard disk and 512-640 KB. It saves RTF,
+reads RTF and plain text, and later imports the text and basic styles of
+Word `.docx` (decided 2026-12-01).
+
+Its engine comes from the text library of PC/GEOS (FreeGEOS, Apache 2.0).
+The ideas for speed, small memory and simple code come from geoWrite 2.1
+for the Commodore 64 (reverse-engineered source, `RELATED.md`); that source
+has no free licence and is used for study only, no code is taken from it.
+
+## 1. The two sources
+
+### PC/GEOS: the text library and GeoWrite
+
+`Library/Text` (about 140,000 lines of 8086 assembler) is the text object
+of GEOS: storage, attributes, line layout, drawing, selection, search and
+spelling, undo, clipboard. `Appl/GeoWrite` (about 52,000 lines) adds the
+document: articles flowing through page regions, headers and footers,
+master pages, graphics through the GrObj library. All of it is built on
+the GEOS object system (messages, chunks, VM files), so neither can be
+carried over as it is: at that size and with that runtime they would not
+fit a desktop program on Alci. What is taken is the design and, where a
+routine is worth it, its logic rewritten in C, with the Apache notice kept
+in the files that take it.
+
+What is taken from it:
+
+- Text and attributes apart. The text is plain characters; formatting
+  lives in run arrays: a run is (position where it starts, token), and
+  the token indexes an element array of distinct attribute sets, shared and
+  counted, so ten thousand bold words cost one bold element (`vTextC.def`:
+  `TextRunArrayElement`, `TextElementArrayHeader`). Three run arrays:
+  character attributes (font, size, styles, colour), paragraph attributes
+  (margins, tabs, alignment, spacing), graphics.
+- Small and large storage. The same routines work on text kept in one
+  block (small) or in a paged huge array in a file (large); GEOS chooses
+  per object (`tlSmall*` and `tlLarge*` in `TextLine`).
+- A line array: for each line its character count, height, baseline,
+  justification adjustment and fields (the pieces between tabs)
+  (`text.def`: `LineInfo`, `FieldInfo`).
+- Incremental calculation: after an edit, lines are recalculated from the
+  one that changed, and the calculation stops as soon as a line starts
+  where it started before (`textCalcObject.asm`); only the lines that
+  changed are drawn again.
+- Optimized update (`textOptimizedUpdate.asm`): when one line changed,
+  the text there is left-aligned and the change is at its end (typing),
+  only the new characters are drawn. With keys waiting in the buffer the
+  drawing is put off, so typing never waits for the screen.
+- Undo in chains of actions, one chain for each user command (`TextUndo`).
+
+### geoWrite 2.1 for the C64
+
+A 64 KB machine with 23 KB left for the program, WYSIWYG with proportional fonts, rulers,
+images, headers and footers, 61 pages. Its articles (pagetable.com,
+"Inside geoWrite") and source show:
+
+- One page per record. The document is a file of records, one per page,
+  each at most 7,000 bytes. Moving to a page reads one record; editing in a
+  page needs no disk access.
+- Each page record starts with the state in force there (the ruler and
+  the current font), so a page can be laid out alone.
+- Lazy pagination. Text typed into a page simply lengthens it in memory;
+  pages are recomputed only when the user leaves the page, the buffer is
+  full, or something that changes the layout happens (printer, header).
+  The rest of the document is read as a stream, 256 bytes at a time, while
+  pages are recomputed. The price: repaginating a long document is slow.
+- The line table of the screen (`lintab_*`): for each of the 21 lines on
+  screen, the text pointer, y, height, baseline, font and style at its
+  start, justification and width. Any line is drawn or measured again from
+  its own start, without reading from the top of the page.
+- Two font caches: one for metrics only (height, baseline, the 96 widths;
+  8 fonts, about 800 bytes), used for layout, selection and pagination;
+  one for the glyphs (7,000 bytes, least recently used out first, fonts
+  kept end to end so that no hole is left). Layout never needs glyphs.
+- No redraw behind menus and dialogs: the pixels under them are saved and
+  put back. The buffer is as big as the largest dialog, not the screen.
+- Code in overlays: a resident core (editing, fonts, the overlay loader)
+  and records swapped into one slot for paste, rulers, files, search,
+  printing.
+- Values that are costly to compute are stored in the file (header and
+  footer heights, the page height used for the last pagination).
+
+## 2. Design for Alci
+
+### Where things live
+
+Desktop programs have their code in a segment of their own but their data
+in the desktop's data segment (64 KB shared with the desktop and the other
+programs). So the word processor keeps in near memory only its state, the
+line table of the screen and small caches; the text, the runs, the
+attribute elements, the page table and the glyph cache go in far memory
+(`fmemalloc`), as the editor already does with its text.
+
+### The document in memory
+
+- Text: in blocks of up to 4 KB in far memory, each with its length; an
+  edit moves bytes only inside one block, and a full block is split. On
+  512-640 KB this keeps a document of a few hundred KB in memory; above
+  that, blocks go to a work file on disk (the GEOS large format, the
+  C64's streaming), a later step.
+- Formatting: three run arrays (characters, paragraphs, images) with
+  shared, counted attribute elements (from GEOS). A run array is small: a
+  normal document has a few hundred runs.
+- Pages: a table of the positions where each page starts, with the state
+  at that point (from the C64: a page can be laid out alone). Kept up to
+  date lazily: up to the page on screen while editing, the whole document
+  before saving, printing or going to the end (from the C64).
+
+### Layout and drawing
+
+- A line table for the lines on screen (C64 `lintab`, GEOS `LineInfo`):
+  start position, y, height, baseline, width, justification, the attribute
+  runs in force at its start.
+- After an edit: recalculate from the changed line, stop when a line
+  starts where it did before, draw only the lines that changed (GEOS).
+- Typing at the end of a left-aligned line draws only the new character;
+  with keys waiting, drawing waits (GEOS). This is what makes typing keep
+  up on an 8088.
+- Menus and dialogs: the desktop redraws what they covered today; save
+  and restore of the pixels under them (C64) only if measuring shows the
+  redraw is too slow.
+
+### Screen and fonts
+
+The desktop draws in character cells (8x8, 8x14, 8x16, per screen). The
+word processor needs a pixel area inside its window: a new CTK widget
+(a canvas) that a program draws into with clipping to its window. This is
+the largest piece of work on the desktop side.
+
+Fonts, in two stages:
+
+1. The desktop's own fonts (one size per screen), bold drawn twice one
+   pixel apart, italic slanted, underline as a line: no font files.
+   Characters stay fixed width, so layout is simple and fast; this already
+   gives styles, alignment, margins, tabs and pages.
+2. Proportional bitmap fonts in a few sizes, with the two caches of the
+   C64 (metrics for layout, glyphs for drawing, least recently used out
+   first). Where the fonts come from is to be decided: FreeGEOS fonts if
+   their licence allows, or free bitmap fonts converted.
+
+### Files
+
+- Save: RTF, the subset the program uses (fonts, size, bold, italic,
+  underline, margins, indents, alignment, tabs, page breaks, header and
+  footer). Word, LibreOffice and WordPad open it.
+- Open: RTF (unknown groups skipped), plain text.
+- Later: `.docx` text and basic styles (inflate and a small XML reader).
+- The page table is not saved in RTF: it is rebuilt when the file opens,
+  lazily, page by page.
+
+### Code in pieces
+
+The program is one desktop module for editing and drawing. Rarely used
+parts (RTF reading and writing, search and replace, printing, `.docx`)
+are separate modules loaded when needed and given back after (the C64's
+overlays, with the desktop's loader). The desktop module stays small.
+
+## 3. Steps
+
+Each step is measured on the 86Box XT (typing speed, memory, size) before
+the next.
+
+1. Canvas widget in the desktop: a pixel area in a window, with clipping,
+   on all twelve screens.
+2. Engine with the desktop font: text blocks, line table, incremental
+   recalculation, the typing fast path; plain text open and save. Target:
+   typing at 4.77 MHz without lag.
+3. Character formatting: run arrays and attribute elements, bold, italic,
+   underline; selection.
+4. Paragraph formatting: margins, indent, alignment, tabs, line spacing;
+   a ruler.
+5. RTF save and open.
+6. Pages: page table, lazy pagination, page breaks, header and footer.
+7. Proportional fonts and the two caches.
+8. Printing (module).
+9. Undo, search and replace, `.docx` import.
+
+## 4. Licences
+
+- PC/GEOS code (Apache 2.0): logic rewritten in C, the file keeps the
+  notice and says what changed; the program also ships the Apache
+  `LICENSE` and `NOTICE`.
+- geoWrite for the C64: study only, nothing copied.
+- The word processor is a program of its own; it must not link the GPL
+  files of the ELKS libc (`time/mktime.c`, `termcap/termcap.c`,
+  `termcap/tparam.c`) (TASKS D8, decided 2026-12-02).
+
+## 5. To decide
+
+- Step 2 first with the desktop font (WYSIWYG for styles and layout,
+  proportional fonts at step 7), or proportional fonts from the start.
+- The smallest machine: 512 KB with a hard disk, or also 640 KB floppy
+  systems.
+- The font source for step 7.

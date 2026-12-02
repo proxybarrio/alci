@@ -716,7 +716,9 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   4. "GEOS" is a trademark: never name the Alci desktop GEOS, and never copy
      its screens pixel by pixel. Say "inspired by GEOS".
   Depends on D1, D2 and I2.
-- [ ] D8 `TODO` (future, added 2026-12-01) Office programs: a word
+- [ ] D8 `TODO` (future, added 2026-12-01; word processor design proposed
+  2026-12-02 in `alci/docs/wp.md`: GeoWrite's engine, the C64 geoWrite's
+  ideas) Office programs: a word
   processor and a spreadsheet that run on an 8088, at first for
   hard-disk systems. Look for existing free programs that ran on
   8088/8086/80186 and port them before writing new ones. Candidates found
