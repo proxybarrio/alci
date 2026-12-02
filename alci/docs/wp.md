@@ -203,8 +203,10 @@ the next.
   letters typed are as wide as their ink plus one pixel (a first look at
   proportional text with the font every screen has), Enter, Backspace,
   Ctrl-L. Lines still break inside words: the engine is step 2.
-- Checked on QEMU (CGA two and four colours, EGA, EGA two colours, VGA,
-  VGA two colours, MCGA) and 86Box (Hercules, Tandy 1000).
+- Checked on all twelve screens: QEMU (CGA two and four colours, EGA, EGA
+  two colours, VGA, VGA two colours, MCGA) and 86Box (Hercules, Tandy
+  1000 in 320x200 and 640x200, the Olivetti 640x400 card, Toshiba T1200
+  LCD).
 - Timed on the 86Box XT (8088, 4.77 MHz, CGA, `ctk -Bw`): 74 ms from a key
   to the screen (the desktop's editor: 58 ms), Enter 42 ms, opening 2.2 s
   from the hard disk. The first try took 191 ms a key: the partial redraw
