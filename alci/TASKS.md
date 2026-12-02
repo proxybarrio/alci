@@ -753,6 +753,13 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   GeoCalc are built on the GEOS object system and its text and
   spreadsheet libraries; a layer that runs them unchanged on CTK, as Wine
   does for Windows programs, would mean rewriting a large part of GEOS.
+  Decided 2026-12-02: GeoWrite's code may go into the word processor, a
+  program of its own beside the desktop (programs that only share the
+  system are aggregated, not combined). The check then applies to what
+  the word processor itself links: of ELKS's libc only `time/mktime.c`,
+  `termcap/termcap.c` and `termcap/tparam.c` are GPL; it must not use
+  them (`mktime` replaced by a BSD one if needed); the LGPL parts allow
+  relinking, which public sources and objects give.
   What is practical: take their engines (text layout, formula parser and
   recalculation) into our CTK programs, and run all of PC/GEOS as a
   separate program (D6) for those who want the originals.
