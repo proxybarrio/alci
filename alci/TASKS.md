@@ -533,8 +533,8 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   call (see `STRATEGY.md`); compare their cost. Output: `alci/docs/pcgeos-port.md` with
   the work needed, for the maintainer's decision; if feasible, D6 runs
   the D2 benchmark.
-- [ ] D9 `TODO` (added 2026-12-02; after Alci Write is complete, before
-  release 0.3) One bar instead of two, as on Windows 95 and Xfce, on by
+- [x] D9 `DONE` (added 2026-12-02, done 2026-12-02; after Alci Write is
+  complete, before release 0.3) One bar instead of two, as on Windows 95 and Xfce, on by
   default: today the desktop has Contiki's menu bar at the top and a
   status line at the bottom. The bar at the bottom: on the left a button
   labelled "Alci" that opens the programs' menu (no logo of another
@@ -544,6 +544,14 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   Font, Style, Options, Page) go inside its window. The About window and
   /lib/ctk/CREDITS credit Contiki and the others in every mode (done
   2026-12-02).
+  Done: `ctk-gfx.c` draws CTK's row 0 on the screen's last row, the menus
+  open upwards, a button a window (in the order they opened, a click
+  brings one to the front), the clock (once a minute) and the Desktop
+  menu; `ctk -T` or `CTK_TOPBAR` for the old layout
+  (`contiki/README.md`, "The bar"; `patches/ctk-bottom-bar.patch`).
+  Tested in QEMU on CGA, CGA four colours, EGA, VGA and MCGA, with the
+  mouse (Alci menu, items, window buttons). No program puts menus on the
+  bar: Alci Write's are in its window.
 - [ ] D7 `DOING` Contiki CTK desktop on Alci, a full candidate for the base
   (decided 2026-11-22, with D2 and I2). Contiki 1.x (Adam Dunkels,
   BSD 3-clause, `RELATED.md`) ran a graphical desktop with windows,

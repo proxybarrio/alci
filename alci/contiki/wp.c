@@ -660,6 +660,8 @@ state_at(unsigned long p)
 /*---------------------------------------------------------------------------*/
 /* Fonts (tools/geosfont.py): .wpf files in the desktop's directory */
 
+/* the bar at the bottom (the desktop): ctk_draw_height() a row more */
+extern unsigned char ctk_gfx_bar;
 static unsigned char wc, hc, ch, crows; /* in cells; cell height; its rows */
 
 #define NFAM 7
@@ -4162,7 +4164,8 @@ pv_draw(void)
      than wide on CGA (2.4 times) and EGA */
   for(d = 1; (PGH + d - 1) / d > ph - 2; ++d) ;
   {
-    unsigned short a = (unsigned short)ctk_draw_width() * 8 * 75 / ((unsigned short)ctk_draw_height() * ch);
+    unsigned short a = (unsigned short)ctk_draw_width() * 8 * 75 /
+      ((unsigned short)(ctk_draw_height() - ctk_gfx_bar) * ch);
     dx = (d * 100 + a / 2) / a;
     if(dx < 1) {
       dx = 1;

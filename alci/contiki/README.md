@@ -235,6 +235,26 @@ everywhere (one row lower in the bars); a shadow of 2x2 pixels. Hercules is
 drawn light on black, as on its trial, with a plain black desktop by
 default (`-w dots` brings the dots back).
 
+## The bar
+
+One bar at the bottom, as on Windows 95 and Xfce, on every screen type: on
+the left the "Alci" button, which opens the programs' menu (Contiki's own
+menu under another name); then a button for each open window, in the order
+they opened, the one in front marked (a click brings a window to the
+front); on the right the clock and the Desktop menu. Menus open upwards over
+the bar and windows may take the row the status line used to take.
+
+CTK keeps its menu bar on row 0: `ctk-gfx.c` shows logical row 0 on the
+screen's last row and rows 1 and down from the top (`PCY` for cell rows,
+`PY` for pixel rows; the mouse pointer is drawn in screen rows and
+`ctk_mouse_y()` gives logical ones). `ctk_draw_height()` has a row more,
+as if a status line were below the screen, since programs leave that row
+out. `patches/ctk-bottom-bar.patch` makes `ctk.c` find menus, items and
+window buttons where they are drawn.
+
+`ctk -T` (or `CTK_TOPBAR` in the environment) keeps the old layout:
+Contiki's menu bar at the top and the status line at the bottom.
+
 ## Timings
 
 MartyPC, IBM XT, 8088 4.77 MHz, CGA, 720K floppy, 2026-11-24. `ctk -q`

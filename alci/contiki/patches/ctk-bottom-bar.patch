@@ -1,0 +1,186 @@
+--- a/contiki/ctk/ctk.c
++++ b/contiki/ctk/ctk.c
+@@ -134,6 +134,15 @@
+                           unsigned char above);
+ void ctk_gfx_skip(unsigned char x1, unsigned char x2, unsigned char y1,
+                   unsigned char y2);
++/* Alci: the bar at the bottom (ctk-gfx.c) */
++extern unsigned char ctk_gfx_bar;
++unsigned char ctk_gfx_menu_x(struct ctk_menus *menus, struct ctk_menu *m);
++unsigned char ctk_gfx_menu_row(unsigned char y, unsigned char n);
++unsigned char ctk_gfx_bar_at(struct ctk_menus *menus, unsigned char x,
++                             struct ctk_menu **mp, struct ctk_window **wp);
++void ctk_gfx_bar_windows(struct ctk_menus *menus, struct ctk_window *list);
++/* the rows windows may take: down to the status bar, or to the end */
++#define WIN_H (height + ctk_gfx_bar)
+ void ctk_gfx_icon_extent(struct ctk_widget *w, unsigned char *x1,
+                          unsigned char *x2, unsigned char *y1,
+                          unsigned char *y2);
+@@ -300,7 +309,7 @@
+ {
+   ctk_draw_init();
+ 
+-  height = ctk_draw_height();
++  height = ctk_draw_height() - ctk_gfx_bar;   /* Alci: the programs' height has a row more */
+   width = ctk_draw_width();
+ 
+   arrange_icons();
+@@ -336,7 +345,7 @@
+   
+   ctk_draw_init();
+ 
+-  height = ctk_draw_height();
++  height = ctk_draw_height() - ctk_gfx_bar;   /* Alci: the programs' height has a row more */
+   width = ctk_draw_width();
+   
+   desktop_window.active = NULL;
+@@ -908,8 +917,8 @@
+   if(x > width - w->w - 2) {
+     x = width - w->w - 2;
+   }
+-  if(y > height - w->h - 4) {         /* and off the status bar */
+-    y = height - w->h - 4;
++  if(y > WIN_H - w->h - 4) {          /* and off the status bar */
++    y = WIN_H - w->h - 4;
+   }
+   if(w != windows || (redraw & REDRAW_ALL)) {
+     w->x = x;
+@@ -1910,30 +1919,18 @@
+ 	/* Here we should do whatever needs to be done when the mouse
+ 	   moves around and clicks in the menubar. */
+ 	if(mouse_clicked) {
+-	  static unsigned char titlelen;
+-	  
+-	  /* Find out which menu that the mouse pointer is in. Start
+-	     with the ->next menu after the desktop menu. We assume
+-	     that the menus start one character from the left screen
+-	     side and that the desktop menu is farthest to the
+-	     right. */
+-	  menux = 1;
+-	  for(menu = menus.menus->next;
+-	      menu != NULL; menu = menu->next) {
+-	    titlelen = menu->titlelen;
+-	    if(mxc >= menux && mxc <= menux + titlelen) {
+-	      break;
++	  /* Alci: the menu (or, on the bar at the bottom, the window)
++	     drawn where the pointer is */
++	  struct ctk_window *bwin = NULL;
++	  struct ctk_menu *bmenu = NULL;
++	  if(ctk_gfx_bar_at(&menus, mxc, &bmenu, &bwin) == 2) {
++	    menus.open = NULL;
++	    if(dialog == NULL && bwin != windows) {
++	      ctk_window_open(bwin);
+ 	    }
+-	    menux += titlelen;
+-	  }
+-	  
+-	  /* Also check desktop menu. */
+-	  if(mxc >= width - 7 &&
+-	     mxc <= width - 1) {
+-	    menu = &desktopmenu;
++	  } else {
++	    menus.open = bmenu;
+ 	  }
+-	  
+-	  menus.open = menu;
+ 	  redraw |= REDRAW_MENUPART;
+ 	}
+       } else {
+@@ -1946,30 +1943,23 @@
+ 
+ 	  /* First check if the mouse pointer is in the currently open
+ 	     menu. */
+-	  if(menus.open == &desktopmenu) {
+-	    menux = width - CTK_CONF_MENUWIDTH;
+-	  } else {
+-	    menux = 1;
+-	    for(menu = menus.menus->next; menu != menus.open;
+-		menu = menu->next) {
+-	      menux += menu->titlelen;
+-	    }
+-	  }
+-
++	  static unsigned char mi;
++	  menux = ctk_gfx_menu_x(&menus, menus.open);
+ 	  nitems = menus.open->nitems;
+ 	  /* Find out which of the menu items the mouse is pointing
+-	     to. */
+-	  if(mxc >= menux && mxc <= menux + CTK_CONF_MENUWIDTH) {    
+-	    if(myc <= nitems) {
+-	      menus.open->active = myc;
+-	    } else {
++	     to (Alci: the rows they are drawn on). */
++	  mi = myc + 1 - ctk_gfx_menu_row(0, nitems);
++	  if(mxc >= menux && mxc < menux + CTK_CONF_MENUWIDTH) {    
++	    if(mi < nitems) {
++	      menus.open->active = mi;
++	    } else if(!ctk_gfx_bar) {
+ 	      menus.open->active = nitems - 1;
+ 	    }
+ 	  }
+ 	  
+ 	  if(mouse_clicked) {
+-	    if(mxc >= menux && mxc <= menux + CTK_CONF_MENUWIDTH &&
+-	       myc <= nitems) {
++	    if(mxc >= menux && mxc < menux + CTK_CONF_MENUWIDTH &&
++	       mi < nitems) {
+ 	      redraw |= activate_menu();
+ 	    } else {
+ 	      lastmenu = menus.open;
+@@ -2347,8 +2337,8 @@
+       }
+ 
+       if(window->h + myc + ctk_draw_windowtitle_height +
+-	 ctk_draw_windowborder_height >= height) {
+-	window->y = height - window->h -
++	 ctk_draw_windowborder_height >= WIN_H) {
++	window->y = WIN_H - window->h -
+ 	  ctk_draw_windowtitle_height - ctk_draw_windowborder_height;
+       } else {
+ 	window->y = myc;
+@@ -2386,7 +2376,7 @@
+ 	break;
+       case CH_CURS_DOWN:
+ 	++window->y;
+-	if(window->y + window->h + 2 >= height) {
++	if(window->y + window->h + 2 >= WIN_H) {
+ 	  --window->y;
+ 	}
+ 	break;
+@@ -2425,7 +2415,12 @@
+     } else {
+ #if CTK_CONF_MENUS
+       if(redraw & (REDRAW_MENUPART | REDRAW_MENUS)) {
+-        do_redraw_all(1, maxnitems + 1);        /* under the closed menu */
++        /* under the closed menu */
++        if(ctk_gfx_bar) {
++          do_redraw_all(height - maxnitems, height);
++        } else {
++          do_redraw_all(1, maxnitems + 1);
++        }
+       }
+ #endif /* CTK_CONF_MENUS */
+       if(redraw & REDRAW_ROWS) {
+@@ -2471,7 +2466,11 @@
+     }
+ #if CTK_CONF_MENUS
+   } else if(redraw & REDRAW_MENUPART) {
+-    do_redraw_all(1, maxnitems + 1);
++    if(ctk_gfx_bar) {
++      do_redraw_all(height - maxnitems, height);
++    } else {
++      do_redraw_all(1, maxnitems + 1);
++    }
+   } else if(redraw & REDRAW_MENUS) {
+     ctk_draw_menus(&menus);
+ #endif /* CTK_CONF_MENUS */
+@@ -2497,6 +2496,9 @@
+     }
+     dialog_over = 0;
+   }    
++  if(redraw & ~REDRAW_WIDGETS) {
++    ctk_gfx_bar_windows(&menus, windows);       /* Alci: the bar's buttons */
++  }
+ #ifdef CTK_CONF_ALTTAB_KEY
+   if(switch_sel != NULL && (redraw || switch_draw)) {
+     if(redraw) {

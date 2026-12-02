@@ -33,6 +33,7 @@
 #endif
 
 #include <string.h>
+#include <time.h>
 #include <stdlib.h>
 #include <sys/ioctl.h>
 #include <linuxmt/ntty.h>
@@ -215,6 +216,15 @@ outw(unsigned short port, unsigned short v)
 static unsigned char skx1, skx2, sky1, sky2;
 #define SKIP(cx, cy) ((cx) >= skx1 && (cx) < skx2 && (cy) >= sky1 && (cy) < sky2)
 
+/* (ALCI) The bar at the bottom: CTK keeps its menu bar on row 0, and the
+   screen shows logical row 0 on the last row and rows 1.. from the top.
+   PCY maps a cell row, PY a pixel row; DESK_END is the row after the
+   desktop (the status bar's, or the screen's end). */
+unsigned char ctk_gfx_bar = 1;
+#define PCY(cy) (ctk_gfx_bar ? ((cy) ? (cy) - 1 : SH - 1) : (cy))
+#define PY(Y) (ctk_gfx_bar ? ((Y) >= CH ? (Y) - CH : (Y) + (SH - 1) * CH) : (Y))
+#define DESK_END (ctk_gfx_bar ? SH : SH - 1)
+
 #if defined(GFX_CGA) || defined(GFX_CGA4) || defined(GFX_ATT) || defined(GFX_TANDY)
 #define VRAM ((unsigned char __far *)0xB8000000UL)
 #elif defined(GFX_HERC)
@@ -246,6 +256,7 @@ blit_bytes(unsigned char cx, unsigned char cy, const unsigned char *b)
   if(cx >= SW || cy >= SH) {
     return;
   }
+  cy = PCY(cy);
 #if defined(GFX_LCD)
   /* a pixel set is dark on the LCD: the bytes as they are */
   p = VRAM + (unsigned short)cy * 320 + cx;
@@ -376,6 +387,7 @@ write4(unsigned char cx, unsigned char cy)
   if(cx >= SW || cy >= SH) {
     return;
   }
+  cy = PCY(cy);
   p = VRAM + (unsigned short)cy * 320 + cx * 2;
   (void)r;
 #if defined(GFX_TANDY4)
@@ -479,7 +491,7 @@ static void
 write4(unsigned char cx, unsigned char cy)
 {
   /* four banks of 8K, pixel row Y in bank Y & 3, line Y >> 2 of 160 bytes */
-  unsigned short __far *p = (unsigned short __far *)(VRAM + (unsigned short)cy * 320 + cx * 4);
+  unsigned short __far *p = (unsigned short __far *)(VRAM + (unsigned short)PCY(cy) * 320 + cx * 4);
   const unsigned short *s = (const unsigned short *)cb4;
   if(SKIP(cx, cy)) {
     return;
@@ -605,7 +617,7 @@ write4(unsigned char cx, unsigned char cy)
   /* the sequencer index stays on the map mask (2): one OUT a plane, then
      the CH bytes of the plane down the cell, a movsb and a step of a line
      each */
-  unsigned short off = (unsigned short)cy * (CH * 80) + cx;
+  unsigned short off = (unsigned short)PCY(cy) * (CH * 80) + cx;
   const unsigned char *src = cb4;
   if(SKIP(cx, cy)) {
     return;
@@ -790,7 +802,7 @@ blit(unsigned char cx, unsigned char cy)
 #elif defined(GFX_MCGA)
   {
     /* eight rows of eight bytes: four word moves and a step of a line */
-    unsigned short off = (unsigned short)cy * (8 * 320) + cx * 8;
+    unsigned short off = (unsigned short)PCY(cy) * (8 * 320) + cx * 8;
     const unsigned char *src = pix[0];
     (void)r; (void)c;
     __asm__ volatile ("push %%es\n\tmov $0xa000,%%ax\n\tmov %%ax,%%es\n\tcld\n\t"
@@ -1021,11 +1033,11 @@ static unsigned char
 desk(unsigned short X, unsigned short Y)
 {
 #if CH == 8 && !defined(MONO)
-  if(Y == (SH - 1) * CH - 1) {
+  if(Y == DESK_END * CH - 1) {
     return C_ETCH0;                     /* line over the status bar */
   }
 #endif
-  if(!desk_nosep && Y >= CH + CH / 2 && Y < (SH - 1) * CH - CH / 2) {
+  if(!desk_nosep && Y >= CH + CH / 2 && Y < DESK_END * CH - CH / 2) {
     if(X == SEP_X) {
 #if defined(MONO)
       return C_INK;
@@ -1101,7 +1113,7 @@ desk16(unsigned char cx, unsigned short Y, unsigned char *q)
 {
   const unsigned char *d = deskrow[Y];
   q[0] = d[0]; q[1] = d[1]; q[2] = d[2]; q[3] = d[3];
-  if(cx == SEP_X / 8 && !desk_nosep && Y >= CH + CH / 2 && Y < (SH - 1) * CH - CH / 2) {
+  if(cx == SEP_X / 8 && !desk_nosep && Y >= CH + CH / 2 && Y < DESK_END * CH - CH / 2) {
     unsigned char q0 = q[0], q1 = q[1], q2 = q[2], q3 = q[3];
     FILL16(0x80 >> (SEP_X & 7), C_ETCH0);
     if(cx == (SEP_X + 1) / 8) {
@@ -1139,7 +1151,7 @@ desk_cell(unsigned char cx, unsigned char cy)
   unsigned short Y = cy * CH;
   for(r = 0; r < CH; ++r) {
     mb[r] = (cy == SH - 2 && r == CH - 1) ? 0xff : wall[(Y + r) & 7];   /* line over the status bar */
-    if(cx == SEP_X / 8 && Y + r >= CH + CH / 2 && Y + r < (SH - 1) * CH - CH / 2) {
+    if(cx == SEP_X / 8 && Y + r >= CH + CH / 2 && Y + r < DESK_END * CH - CH / 2) {
       mb[r] |= 0x80 >> (SEP_X & 7);
     }
   }
@@ -1157,9 +1169,9 @@ desk_cell(unsigned char cx, unsigned char cy)
   }
   for(r = 0; r < 8; ++r) {
     unsigned char q0 = 0xff, q1 = 0xff, q2 = 0xff, q3 = 0;
-    if(Y + r == (SH - 1) * CH - 1) {
+    if(Y + r == DESK_END * CH - 1) {
       FILL16(0xff, C_ETCH0);
-    } else if(Y + r >= CH + CH / 2 && Y + r < (SH - 1) * CH - CH / 2) {
+    } else if(Y + r >= CH + CH / 2 && Y + r < DESK_END * CH - CH / 2) {
       FILL16(m0, C_ETCH0);
       FILL16(m1, C_ETCH1);
     }
@@ -1174,9 +1186,9 @@ desk_cell(unsigned char cx, unsigned char cy)
   (void)c;
   for(r = 0; r < 8; ++r) {
     unsigned char v = 0;
-    if(Y + r == (SH - 1) * CH - 1) {
+    if(Y + r == DESK_END * CH - 1) {
       v = 0xff;
-    } else if(Y + r >= CH + CH / 2 && Y + r < (SH - 1) * CH - CH / 2) {
+    } else if(Y + r >= CH + CH / 2 && Y + r < DESK_END * CH - CH / 2) {
       v = m;
     }
     P1[r] = 0;
@@ -1197,7 +1209,7 @@ desk_cell(unsigned char cx, unsigned char cy)
   for(r = 0; r < CH; ++r) {
     unsigned short y = Y + r;
     memset(pix[r], desk(X, y), 8);
-    if(cx == SEP_X / 8 && !desk_nosep && y >= CH + CH / 2 && y < (SH - 1) * CH - CH / 2) {
+    if(cx == SEP_X / 8 && !desk_nosep && y >= CH + CH / 2 && y < DESK_END * CH - CH / 2) {
       pix[r][SEP_X & 7] = C_ETCH0;
       pix[r][(SEP_X + 1) & 7] = C_ETCH1;     /* (in the same cell) */
     }
@@ -1518,7 +1530,7 @@ wcell_make(unsigned char cx, unsigned char cy)
     }
   }
   m_desk = cx == SEP_X / 8 ? 0x80 >> (SEP_X & 7) : 0;
-  rm_desk = m_desk ? RSPAN(Y0, CH + CH / 2, (SH - 1) * CH - CH / 2 - 1) : 0;
+  rm_desk = m_desk ? RSPAN(Y0, CH + CH / 2, DESK_END * CH - CH / 2 - 1) : 0;
   rm_shr = RSPAN(Y0, gT + SHY + 1 - gabove, gB + SHY);
   rm_shb = RSPAN(Y0, gB + 1, gB + SHY);
   rm_cut = RSPAN(Y0, gB, gB) | (CGA_BAR == 1 ? RSPAN(Y0, gT, gT) : 0);
@@ -1628,10 +1640,10 @@ wcell_make(unsigned char cx, unsigned char cy)
   for(r = 0; r < 8; ++r) {
     unsigned short Y = Y0 + r;
     p1 = p0 = 0;
-    if(Y == (SH - 1) * CH - 1) {
+    if(Y == DESK_END * CH - 1) {
       p0 = 0xff;                        /* line over the status bar */
     }
-    if(Y >= CH + CH / 2 && Y < (SH - 1) * CH - CH / 2) {
+    if(Y >= CH + CH / 2 && Y < DESK_END * CH - CH / 2) {
       FILL(m_sep1, C_ETCH0);
       FILL(m_sep0, C_ETCH1);
     }
@@ -1724,9 +1736,9 @@ wcell_make(unsigned char cx, unsigned char cy)
     /* the desktop: grey, the icon column line, the line over the status bar */
     q0 = q1 = q2 = 0xff;                /* C_GREY = 7 */
     q3 = 0;
-    if(Y == (SH - 1) * CH - 1) {
+    if(Y == DESK_END * CH - 1) {
       FILL16(0xff, C_ETCH0);
-    } else if(Y >= CH + CH / 2 && Y < (SH - 1) * CH - CH / 2) {
+    } else if(Y >= CH + CH / 2 && Y < DESK_END * CH - CH / 2) {
       FILL16(m_sep0, C_ETCH0);
       FILL16(m_sep1, C_ETCH1);
     }
@@ -1830,8 +1842,8 @@ wcell_make(unsigned char cx, unsigned char cy)
     unsigned char *row = pix[r], d = mdesk[Y], seprow;
     /* the desktop: the colour of the row, the line over the status bar,
        the icon column line */
-    seprow = Y >= CH + CH / 2 && Y < (SH - 1) * CH - CH / 2;
-    if(Y == (SH - 1) * CH - 1) {
+    seprow = Y >= CH + CH / 2 && Y < DESK_END * CH - CH / 2;
+    if(Y == DESK_END * CH - 1) {
       memset(row, C_ETCH0, 8);
     } else {
       memset(row, d, 8);
@@ -1849,7 +1861,7 @@ wcell_make(unsigned char cx, unsigned char cy)
       }
       /* shade(): one or two steps darker; where the desktop is not a
          desktop colour (the lines), the last desktop colour darkened */
-      sp = (Y == (SH - 1) * CH - 1) ? 0xff : (seprow ? (m_sep0 | m_sep1) : 0);
+      sp = (Y == DESK_END * CH - 1) ? 0xff : (seprow ? (m_sep0 | m_sep1) : 0);
       fillm(row, s2 & ~sp, d + (C_DESK_SH2 - C_DESK));
       fillm(row, s1 & ~sp, d + (C_DESK_SH1 - C_DESK));
       fillm(row, s2 & sp, C_DESK + DESK_STEPS - 1 + (C_DESK_SH2 - C_DESK));
@@ -2271,10 +2283,10 @@ top_line(void)
     /* k: pixel row in the cell row above; d: rows from the top of the bar */
     unsigned char d = k - (8 - gabove);
 #if defined(GFX_TANDY4)
-    unsigned char __far *row = VRAM + (unsigned short)(gy - 1) * 320 +
+    unsigned char __far *row = VRAM + (unsigned short)PCY(gy - 1) * 320 +
       ((unsigned short)(k & 3) << 13) + (k >> 2) * 160;
 #else
-    unsigned char __far *row = VRAM + (unsigned short)(gy - 1) * 320 +
+    unsigned char __far *row = VRAM + (unsigned short)PCY(gy - 1) * 320 +
       ((k & 1) ? 0x2000 : 0) + (k >> 1) * 80;
 #endif
     unsigned char stripe = gactive && gabove == BAR_ABOVE && d == 2;
@@ -2676,7 +2688,7 @@ text_run(const char *s, unsigned char n, unsigned char fg)
       /* CGA: the eight rows of a cell at fixed places, the glyph found in
          the font in the loop; all in one piece of assembly */
       const unsigned char *fb = barfont ? font_bar[0] - 32 * 8 : font8x8[0];
-      unsigned short di = (unsigned short)cursy * 320 + cursx, cnt = n;
+      unsigned short di = (unsigned short)PCY(cursy) * 320 + cursx, cnt = n;
       unsigned short aw = (unsigned short)a << 8;  /* AL is used: in and out */
       const char *sp = s;
 #define CGA_ROWS(op) \
@@ -3145,9 +3157,9 @@ static unsigned short ptr_x, ptr_y;
 static unsigned char ptr_save[PTR_H][3][GB];
 static unsigned char ptr_used[PTR_H];   /* the groups of eight pixels kept, a bit each */
 
-/* video memory offset of pixel row Y */
+/* video memory offset of pixel row Y of the screen */
 static unsigned short
-ptr_row(unsigned short Y)
+ptr_raw(unsigned short Y)
 {
 #if defined(GFX_TANDY) || defined(GFX_TANDY4)
   return (Y & 3) * 0x2000 + (Y >> 2) * 160;
@@ -3162,6 +3174,12 @@ ptr_row(unsigned short Y)
 #else
   return Y * 80;
 #endif
+}
+/* ... and of logical pixel row Y */
+static unsigned short
+ptr_row(unsigned short Y)
+{
+  return ptr_raw(PY(Y));
 }
 /* What lies under a box drawn for a short time (the Alt-Tab switcher, the
    menu of a window): kept in memory and put back when it closes, instead
@@ -3335,7 +3353,7 @@ ctk_gfx_pointer_off(void)
     return;
   }
   for(r = 0; r < PTR_H; ++r) {
-    unsigned short off = ptr_row(ptr_y + r) + gx * GSTEP;
+    unsigned short off = ptr_raw(ptr_y + r) + gx * GSTEP;
     for(g = 0; g < 3; ++g) {
       if(ptr_used[r] & (1 << g)) {
         ptr_put(off + g * GSTEP, ptr_save[r][g]);
@@ -3393,7 +3411,7 @@ ctk_gfx_pointer(unsigned short x, unsigned short y)
     wm[1] = am[1] & ~wm[1];
     wm[2] = am[2] & ~wm[2];
 #endif
-    off = ptr_row(y + r) + gx * GSTEP;
+    off = ptr_raw(y + r) + gx * GSTEP;
     for(g = 0; g < 3 && gx + g < SW; ++g) {
       unsigned char a8 = am[g], w8 = wm[g];
       if(a8) {
@@ -3537,8 +3555,11 @@ ctk_gfx_desk_rect(unsigned char x1, unsigned char x2, unsigned char y1,
 {
   unsigned char cx;
   PTR_OFF();
-  if(y2 > SH - 1) {
-    y2 = SH - 1;                        /* not the status bar */
+  if(y2 > DESK_END) {
+    y2 = DESK_END;                      /* not the status bar */
+  }
+  if(ctk_gfx_bar && y1 == 0) {
+    y1 = 1;                             /* nor the bar */
   }
   if(x2 > SW) {
     x2 = SW;
@@ -3554,19 +3575,19 @@ ctk_gfx_desk_rect(unsigned char x1, unsigned char x2, unsigned char y1,
     unsigned short b2 = DESK_B(2), b4 = DESK_B(4), e, n = x2 - x1;
     e = y9 < b2 ? y9 : b2;
     if(ya < e) {
-      vrows(ya * 80 + x1, dpat[0], n, e - ya, 80);
+      vrows(PY(ya) * 80 + x1, dpat[0], n, e - ya, 80);
     }
     ya = ya > b2 ? ya : b2;
     e = y9 < b4 ? y9 : b4;
     if(ya < e) {
-      vrows(ya * 80 + x1, dpat[2 + (ya & 1)], n, (e - ya + 1) / 2, 160);
+      vrows(PY(ya) * 80 + x1, dpat[2 + (ya & 1)], n, (e - ya + 1) / 2, 160);
       if(ya + 1 < e) {
-        vrows((ya + 1) * 80 + x1, dpat[2 + ((ya + 1) & 1)], n, (e - ya) / 2, 160);
+        vrows(PY(ya + 1) * 80 + x1, dpat[2 + ((ya + 1) & 1)], n, (e - ya) / 2, 160);
       }
     }
     ya = ya > b4 ? ya : b4;
     if(ya < y9) {
-      vrows(ya * 80 + x1, dpat[1], n, y9 - ya, 80);
+      vrows(PY(ya) * 80 + x1, dpat[1], n, y9 - ya, 80);
     }
   }
 #elif defined(MONO) || defined(GFX_CGA4) || defined(GFX_TANDY) || \
@@ -3575,7 +3596,7 @@ ctk_gfx_desk_rect(unsigned char x1, unsigned char x2, unsigned char y1,
     unsigned short y, y9 = (unsigned short)y2 * CH;
     for(y = (unsigned short)y1 * CH; y < y9; ++y) {
       unsigned short off = ptr_row(y) + (unsigned short)x1 * GSTEP;
-      unsigned char line = y == (SH - 1) * CH - 1;
+      unsigned char line = y == DESK_END * CH - 1;
 #if defined(MONO)
       unsigned short n = x2 - x1;
       unsigned char v = line ? 0xff : wall[y & 7];
@@ -3885,7 +3906,7 @@ ctk_gfx_keep_window(struct ctk_window *w)
     Y1 -= 1;                            /* the bar's line in the row above */
   }
   Y2 = (unsigned short)y2 * CH;
-  if(Y2 > (unsigned short)(SH - 1) * CH) {
+  if(Y2 > (unsigned short)DESK_END * CH) {
     return;                             /* (kept clear of the status bar) */
   }
   n = (unsigned short)(x2 - x1) * GSTEP;
@@ -4129,7 +4150,7 @@ static void
 clear_line(unsigned char line)
 {
   unsigned char i;
-  if(line == SH - 1) {
+  if(line == SH - 1 && !ctk_gfx_bar) {
     status_line();
     return;
   }
@@ -4151,7 +4172,7 @@ clear_line(unsigned char line)
     /* every cell of a desktop row is alike but the one with the line: the
        planes of cell 0, each pixel row filled across the screen at once */
     unsigned char sepc = SEP_X / 8, r, k, q[4], n[4];
-    unsigned short base = (unsigned short)line * (CH * 80);
+    unsigned short base = (unsigned short)PCY(line) * (CH * 80);
     (void)i;
     for(r = 0; r < CH; r += k) {
       /* this row and the next ones alike: one fill */
@@ -4213,13 +4234,13 @@ desk_fill(unsigned short y, unsigned short y2)
     }
     desk16(0, y, q);
     if(i != 1 || e - y < 2) {
-      vrow(y * 80, q, (e - y) * 80);      /* (or a single row of the checker) */
+      vrow(PY(y) * 80, q, (e - y) * 80);  /* (or a single row of the checker) */
     } else {
-      vrow(y * 80, q, 80);
+      vrow(PY(y) * 80, q, 80);
       desk16(0, y + 1, q);
-      vrow((y + 1) * 80, q, 80);
+      vrow(PY(y + 1) * 80, q, 80);
       if(e - y > 2) {
-        vcopy((y + 2) * 80, y * 80, (e - y - 2) * 80);
+        vcopy(PY(y + 2) * 80, PY(y) * 80, (e - y - 2) * 80);
       }
     }
     y = e;
@@ -4231,29 +4252,33 @@ ctk_draw_clear(unsigned char y1, unsigned char y2)
 {
   unsigned char i;
   PTR_OFF();
+  if(ctk_gfx_bar && y1 == 0) {
+    y1 = 1;                             /* the bar: drawn with the menus */
+  }
 #if defined(MONO)
   /* each pixel row of the desktop is one byte across the screen (the
      wallpaper, or the line over the status bar): a fill a row, where the
      card keeps it, then the cells of the icon column line, then the
      status bar */
-  unsigned char ye = y2 < SH - 1 ? y2 : SH - 1;
+  unsigned char ye = y2 < DESK_END ? y2 : DESK_END;
   if(y1 < ye) {
     unsigned short y, y9 = (unsigned short)ye * CH;
     for(y = (unsigned short)y1 * CH; y < y9; ++y) {
-      unsigned char v = y == (SH - 1) * CH - 1 ? 0xff : wall[y & 7];
+      unsigned short p = PY(y);
+      unsigned char v = y == DESK_END * CH - 1 ? 0xff : wall[y & 7];
       unsigned short n = SW;
 #if defined(GFX_CGA)
-      unsigned short off = (y & 1) * 0x2000 + (y >> 1) * 80, seg = 0xb800;
+      unsigned short off = (p & 1) * 0x2000 + (p >> 1) * 80, seg = 0xb800;
 #if !defined(GFX_LCD)
       v = ~v;
 #endif
 #elif defined(GFX_HERC)
-      unsigned short off = (y & 3) * 0x2000 + (y >> 2) * 90, seg = 0xb000;
+      unsigned short off = (p & 3) * 0x2000 + (p >> 2) * 90, seg = 0xb000;
 #elif defined(GFX_ATT)
-      unsigned short off = (y & 3) * 0x2000 + (y >> 2) * 80, seg = 0xb800;
+      unsigned short off = (p & 3) * 0x2000 + (p >> 2) * 80, seg = 0xb800;
       v = ~v;
 #else
-      unsigned short off = y * 80, seg = 0xa000;
+      unsigned short off = p * 80, seg = 0xa000;
       v = ~v;
 #endif
       __asm__ volatile ("push %%es\n\tmov %%dx,%%es\n\tcld\n\trep stosb\n\tpop %%es"
@@ -4265,7 +4290,7 @@ ctk_draw_clear(unsigned char y1, unsigned char y2)
       desk_cell(SEP_X / 8, i);
     }
   }
-  if(y2 == SH) {
+  if(y2 == SH && !ctk_gfx_bar) {
     status_line();
   }
   return;
@@ -4275,22 +4300,23 @@ ctk_draw_clear(unsigned char y1, unsigned char y2)
      on CGA, grey on Tandy, the line over the status bar in its colour): a
      fill a row in the card's banks, then the cells of the icon column
      line, then the status bar */
-  unsigned char ye = y2 < SH - 1 ? y2 : SH - 1;
+  unsigned char ye = y2 < DESK_END ? y2 : DESK_END;
   if(y1 < ye) {
     unsigned short y, y9 = (unsigned short)ye * CH;
     for(y = (unsigned short)y1 * CH; y < y9; ++y) {
-      unsigned char line = y == (SH - 1) * CH - 1;
+      unsigned short p = PY(y);
+      unsigned char line = y == DESK_END * CH - 1;
 #if defined(GFX_TANDY4)
       /* 640x200, four colours: the low then the high plane byte */
-      unsigned short off = (y & 3) * 0x2000 + (y >> 2) * 160, n = 80;
+      unsigned short off = (p & 3) * 0x2000 + (p >> 2) * 160, n = 80;
       unsigned short v = line ? 0x00ff : 0;
 #elif defined(GFX_TANDY)
       /* 320x200, 16 colours: two pixels a byte */
-      unsigned short off = (y & 3) * 0x2000 + (y >> 2) * 160, n = 80;
+      unsigned short off = (p & 3) * 0x2000 + (p >> 2) * 160, n = 80;
       unsigned short v = line ? C_ETCH0 * 0x1111 : 0x7777;
 #else
       /* CGA 320x200: four pixels a byte, colour 1 = 01 */
-      unsigned short off = (y & 1) * 0x2000 + (y >> 1) * 80, n = 40;
+      unsigned short off = (p & 1) * 0x2000 + (p >> 1) * 80, n = 40;
       unsigned short v = line ? 0x5555 : 0;
 #endif
       __asm__ volatile ("push %%es\n\tmov %%dx,%%es\n\tcld\n\trep stosw\n\tpop %%es"
@@ -4302,7 +4328,7 @@ ctk_draw_clear(unsigned char y1, unsigned char y2)
       desk_cell(SEP_X / 8, i);
     }
   }
-  if(y2 == SH) {
+  if(y2 == SH && !ctk_gfx_bar) {
     status_line();
   }
   return;
@@ -4310,11 +4336,11 @@ ctk_draw_clear(unsigned char y1, unsigned char y2)
 #if defined(GFX_MCGA)
   /* each pixel row of the desktop is one colour: a fill across the screen,
      then the cells of the icon column line, then the status bar */
-  unsigned char ye = y2 < SH - 1 ? y2 : SH - 1;
+  unsigned char ye = y2 < DESK_END ? y2 : DESK_END;
   if(y1 < ye) {
     unsigned short y, y9 = (unsigned short)ye * CH, k;
     for(y = (unsigned short)y1 * CH; y < y9; y += k) {
-      unsigned short off = y * 320, n;
+      unsigned short off = PY(y) * 320, n;
       unsigned char v = desk(0, y);
       for(k = 1; y + k < y9 && desk(0, y + k) == v; ++k) ;
       n = k * 320;
@@ -4327,7 +4353,7 @@ ctk_draw_clear(unsigned char y1, unsigned char y2)
       desk_cell(SEP_X / 8, i);
     }
   }
-  if(y2 == SH) {
+  if(y2 == SH && !ctk_gfx_bar) {
     status_line();
   }
   return;
@@ -4335,14 +4361,14 @@ ctk_draw_clear(unsigned char y1, unsigned char y2)
 #if defined(GFX_EGA) || defined(GFX_VGA)
   /* the desktop rows at once, then the cells of the icon column line, then
      the status bar */
-  unsigned char ye = y2 < SH - 1 ? y2 : SH - 1;
+  unsigned char ye = y2 < DESK_END ? y2 : DESK_END;
   if(y1 < ye) {
     desk_fill((unsigned short)y1 * CH, (unsigned short)ye * CH);
     for(i = y1; i < ye; ++i) {
       desk_cell(SEP_X / 8, i);
     }
   }
-  if(y2 == SH) {
+  if(y2 == SH && !ctk_gfx_bar) {
     status_line();
   }
   return;
@@ -5308,13 +5334,18 @@ ctk_draw_dialog(struct ctk_window *dialog)
   gfresh = 0;
 }
 /*---------------------------------------------------------------------------*/
-/* Menus: the bar in the top row, an open menu below its title */
+/* Menus: the bar in the top row, an open menu below its title; or, the
+   bar at the bottom (ctk_gfx_bar), the bar on the last row with the menus
+   over it, the first menu (the programs) called "Alci", then a button a
+   window, the clock and the desktop menu */
+#define MPAD (ctk_gfx_bar ? 2 : 1)      /* the cells round a menu's title */
+#define MROW(y, n) (ctk_gfx_bar ? SH - (n) + (y) : (y) + 1)
 static void
 menubar_rows(void)
 {
 #if defined(MONO)
   rows_solid(C_PAPER);
-  rowbg[CH - 1] = C_INK;
+  rowbg[ctk_gfx_bar ? 0 : CH - 1] = C_INK;
 #else
   rows_bar(1);
 #endif
@@ -5328,11 +5359,50 @@ menubar_fg(void)
   return C_TITLE_A;
 #endif
 }
+static const char *
+menu_label(struct ctk_menus *menus, struct ctk_menu *m, unsigned char *len)
+{
+  if(ctk_gfx_bar && m == menus->menus->next) {
+    *len = 4;
+    return "Alci";
+  }
+  *len = m->titlelen;
+  return m->title;
+}
+/* where menu m's title starts on the bar (NULL: where the menus end) */
+static unsigned char
+menu_tx(struct ctk_menus *menus, struct ctk_menu *want)
+{
+  struct ctk_menu *m;
+  unsigned char x = ctk_gfx_bar ? 0 : 5, l;
+  if(want == menus->desktopmenu) {
+    return SW - menus->desktopmenu->titlelen - MPAD;
+  }
+  for(m = menus->menus->next; m != NULL && m != want; m = m->next) {
+    menu_label(menus, m, &l);
+    x += l + MPAD;
+  }
+  return x;
+}
+/* the left end of an open menu */
+unsigned char
+ctk_gfx_menu_x(struct ctk_menus *menus, struct ctk_menu *m)
+{
+  unsigned char x = menu_tx(menus, m);
+  return x + CTK_CONF_MENUWIDTH > SW ? SW - CTK_CONF_MENUWIDTH : x;
+}
+/* the row of item y of an open menu of n */
+unsigned char
+ctk_gfx_menu_row(unsigned char y, unsigned char n)
+{
+  return MROW(y, n);
+}
 
 static void
-draw_menu(struct ctk_menu *m)
+draw_menu(struct ctk_menus *menus, struct ctk_menu *m)
 {
-  unsigned char x, x2, y, i, len;
+  unsigned char x, x2, y, i, len, n = m->nitems, ll;
+  const char *lab = menu_label(menus, m, &ll);
 
   /* the open title: inverted on two colours, light on colour screens */
 #if defined(MONO)
@@ -5344,20 +5414,25 @@ draw_menu(struct ctk_menu *m)
   x = cursx;
   barfont = 1;
 #if defined(MONO)
-  text(m->title, m->titlelen, C_PAPER);
+#define MT_FG C_PAPER
 #elif defined(GFX_CGA4)
-  text(m->title, m->titlelen, 0);       /* black on the white title */
+#define MT_FG 0                         /* black on the white title */
 #else
-  text(m->title, m->titlelen, C_INK);
+#define MT_FG C_INK
 #endif
-  text_cell(' ', C_INK);
+  if(ctk_gfx_bar) {
+    text_cell(' ', MT_FG);
+  }
+  text(lab, ll, MT_FG);
+  text_cell(' ', MT_FG);
+#undef MT_FG
   barfont = 0;
   x2 = cursx;
   if(x + CTK_CONF_MENUWIDTH > SW) {
     x = SW - CTK_CONF_MENUWIDTH;
   }
-  for(y = 0; y < m->nitems; ++y) {
-    unsigned char act = (y == m->active), last = (y == m->nitems - 1);
+  for(y = 0; y < n; ++y) {
+    unsigned char act = (y == m->active), last = (y == n - 1);
     const char *t = m->items[y].title;
     len = strlen(t);
     for(i = 0; i < CTK_CONF_MENUWIDTH; ++i) {
@@ -5377,21 +5452,197 @@ draw_menu(struct ctk_menu *m)
       } else if(c != ' ') {
         pix_glyph(c, act ? C_SEL_FG : C_INK);
       }
-      /* frame: sides and bottom */
+      /* frame: sides and bottom (top, over the bar) */
       if(i == 0) {
         pix_vline(0, 0, CH - 1, C_EDGE_A);
       }
       if(i == CTK_CONF_MENUWIDTH - 1) {
         pix_vline(7, 0, CH - 1, C_EDGE_A);
       }
-      if(last) {
-        pix_hline(CH - 1, 0, 7, C_EDGE_A);
+      if(ctk_gfx_bar ? y == 0 : last) {
+        pix_hline(ctk_gfx_bar ? 0 : CH - 1, 0, 7, C_EDGE_A);
       }
-      blit(x + i, y + 1);
+      blit(x + i, MROW(y, n));
     }
   }
   gotoxy(x2, 0);
   menubar_rows();
+}
+
+/* The windows on the bar: in the order they opened, the one in front
+   marked; drawn again when they change */
+#define BAR_N 12
+static struct ctk_window *bw[BAR_N], *bw_front;
+static unsigned char bn;
+static unsigned short bw_sig;
+static char bar_clock[6];
+static unsigned short bar_min = 0xffff;
+static struct ctk_menus *bar_menus;     /* (the clock's place) */
+
+/* the cells of the windows' buttons: x0 .. x1 - 1 */
+static void
+bar_span(struct ctk_menus *menus, unsigned char *x0, unsigned char *x1)
+{
+  *x0 = menu_tx(menus, NULL) + 1;
+  *x1 = SW - menus->desktopmenu->titlelen - MPAD - 6;
+}
+/* the width of a button's title, all fitting */
+static unsigned char
+bar_tw(unsigned char x0, unsigned char x1)
+{
+  unsigned char per;
+  if(bn == 0 || x1 <= x0) {
+    return 0;
+  }
+  per = (x1 - x0) / bn;
+  if(per > 15) {
+    per = 15;
+  }
+  return per > 3 ? per - 3 : 0;
+}
+static void
+bar_draw_windows(struct ctk_menus *menus)
+{
+  unsigned char x0, x1, tw, k, fg = menubar_fg();
+  bar_span(menus, &x0, &x1);
+  tw = bar_tw(x0, x1);
+  barfont = 1;
+  gotoxy(x0, 0);
+  for(k = 0; k < bn && tw > 0; ++k) {
+    struct ctk_window *w = bw[k];
+    unsigned char l = w->titlelen < tw ? w->titlelen : tw;
+    unsigned char f = fg;
+    if(w == bw_front) {
+#if defined(MONO)
+      rows_solid(C_INK);
+      f = C_PAPER;
+#else
+      rows_solid(C_HL);
+#if defined(GFX_CGA4)
+      f = 0;
+#else
+      f = C_INK;
+#endif
+#endif
+    } else {
+      menubar_rows();
+    }
+    text_cell(' ', f);
+    text(w->title, l, f);
+    text_cell(' ', f);
+    menubar_rows();
+    text_cell(' ', fg);
+  }
+  menubar_rows();
+  if(cursx < x1) {
+    blank(x1 - cursx);
+  }
+  barfont = 0;
+}
+static void
+bar_draw_clock(struct ctk_menus *menus)
+{
+  unsigned char x0, x1;
+  bar_span(menus, &x0, &x1);
+  menubar_rows();
+  barfont = 1;
+  gotoxy(x1, 0);
+  text(bar_clock, 5, menubar_fg());
+  text_cell(' ', menubar_fg());
+  barfont = 0;
+}
+/* the time on the bar, once a minute (from the desktop's loop) */
+void
+ctk_gfx_bar_clock(void)
+{
+  unsigned short m = (unsigned short)((unsigned long)time(NULL) % 86400UL / 60);
+  if(!ctk_gfx_bar || m == bar_min) {
+    return;
+  }
+  bar_min = m;
+  bar_clock[0] = '0' + m / 600;
+  bar_clock[1] = '0' + m / 60 % 10;
+  bar_clock[2] = ':';
+  bar_clock[3] = '0' + m % 60 / 10;
+  bar_clock[4] = '0' + m % 10;
+  if(bar_menus != NULL) {
+    PTR_OFF();
+    bar_draw_clock(bar_menus);
+  }
+}
+/* the windows open now (front first): kept in the order they came */
+void
+ctk_gfx_bar_windows(struct ctk_menus *menus, struct ctk_window *list)
+{
+  struct ctk_window *w;
+  unsigned char i, k;
+  unsigned short sig = 0;
+  if(!ctk_gfx_bar) {
+    return;
+  }
+  for(i = k = 0; i < bn; ++i) {         /* the ones gone */
+    for(w = list; w != NULL && w != bw[i]; w = w->next) ;
+    if(w != NULL) {
+      bw[k++] = bw[i];
+    }
+  }
+  bn = k;
+  for(w = list; w != NULL; w = w->next) {       /* the new ones, oldest first */
+    for(i = 0; i < bn && bw[i] != w; ++i) ;
+    if(i == bn && bn < BAR_N) {
+      for(i = bn; i > k; --i) {
+        bw[i] = bw[i - 1];
+      }
+      bw[k] = w;
+      ++bn;
+    }
+  }
+  bw_front = list;
+  for(i = 0; i < bn; ++i) {
+    sig = (sig << 3 | sig >> 13) ^ (unsigned short)bw[i] ^ bw[i]->titlelen ^
+      (unsigned short)bw[i]->title;
+  }
+  sig ^= (unsigned short)list;
+  if(sig != bw_sig) {
+    bw_sig = sig;
+    PTR_OFF();
+    bar_draw_windows(menus);
+  }
+}
+/* what the bar has at column x: 1 a menu (*mp), 2 a window (*wp), 0
+   nothing */
+unsigned char
+ctk_gfx_bar_at(struct ctk_menus *menus, unsigned char x,
+               struct ctk_menu **mp, struct ctk_window **wp)
+{
+  struct ctk_menu *m;
+  unsigned char mx = menu_tx(menus, menus->menus->next), l, x0, x1, tw, k;
+  for(m = menus->menus->next; m != NULL; m = m->next) {
+    menu_label(menus, m, &l);
+    if(x >= mx && x < mx + l + MPAD) {
+      *mp = m;
+      return 1;
+    }
+    mx += l + MPAD;
+  }
+  if(x >= menu_tx(menus, menus->desktopmenu)) {
+    *mp = menus->desktopmenu;
+    return 1;
+  }
+  if(!ctk_gfx_bar) {
+    return 0;
+  }
+  bar_span(menus, &x0, &x1);
+  tw = bar_tw(x0, x1);
+  for(k = 0; k < bn && tw > 0; ++k) {
+    l = bw[k]->titlelen < tw ? bw[k]->titlelen : tw;
+    if(x >= x0 && x < x0 + l + 2) {
+      *wp = bw[k];
+      return 2;
+    }
+    x0 += l + 3;
+  }
+  return 0;
 }
 
 /* A row of a box of choices, drawn as an open menu is: cells x0 ..
@@ -5480,8 +5731,8 @@ ctk_gfx_popup(unsigned char x, unsigned char y, const char * const *items,
   if(x + wd > SW) {
     x = SW - wd;
   }
-  if(y + n > SH - 1) {
-    y = SH - 1 - n;
+  if(y + n > DESK_END) {
+    y = DESK_END - n;
   }
   *y1 = y;
   *y2 = y + n;
@@ -5497,48 +5748,70 @@ void
 ctk_draw_menus(struct ctk_menus *menus)
 {
   struct ctk_menu *m;
-  unsigned char fg = menubar_fg();
+  unsigned char fg = menubar_fg(), l;
+  const char *t;
 
   PTR_OFF();
   menubar_rows();
   gotoxy(0, 0);
   barfont = 1;
-  text(" ///", 4, fg);
-  text_cell(' ', fg);
+  if(!ctk_gfx_bar) {
+    text(" ///", 4, fg);
+    text_cell(' ', fg);
+  }
   for(m = menus->menus->next; m != NULL; m = m->next) {
     if(m != menus->open) {
-      text(m->title, m->titlelen, fg);
+      t = menu_label(menus, m, &l);
+      if(ctk_gfx_bar) {
+        text_cell(' ', fg);
+      }
+      text(t, l, fg);
       text_cell(' ', fg);
     } else {
       barfont = 0;
-      draw_menu(m);
+      draw_menu(menus, m);
       barfont = 1;
     }
   }
   {
-    unsigned char dl = strlen(menus->desktopmenu->title) + 1;
+    unsigned char dl = menus->desktopmenu->titlelen + MPAD;
     menubar_rows();
-    if(cursx < SW - dl) {
+    if(ctk_gfx_bar) {
+      blank(1);
+      barfont = 0;
+      bar_draw_windows(menus);
+      if(bar_min == 0xffff) {
+        ctk_gfx_bar_clock();
+      }
+      bar_menus = menus;
+      bar_draw_clock(menus);
+      barfont = 1;
+    } else if(cursx < SW - dl) {
       blank(SW - dl - cursx);
     }
   }
   if(menus->desktopmenu != menus->open) {
+    if(ctk_gfx_bar) {
+      text_cell(' ', fg);
+    }
     text(menus->desktopmenu->title, menus->desktopmenu->titlelen, fg);
     text_cell(' ', fg);
   } else {
     barfont = 0;
-    draw_menu(menus->desktopmenu);
+    draw_menu(menus, menus->desktopmenu);
   }
   barfont = 0;
 #if defined(MONO)
-  /* rounded top corners of the screen */
-  menubar_rows();
-  comp_text(' ', C_INK);
-  round_corner(1, 1);
-  blit_bytes(0, 0, mb);
-  comp_text(' ', C_INK);
-  round_corner(0, 1);
-  blit_bytes(SW - 1, 0, mb);
+  if(!ctk_gfx_bar) {
+    /* rounded top corners of the screen */
+    menubar_rows();
+    comp_text(' ', C_INK);
+    round_corner(1, 1);
+    blit_bytes(0, 0, mb);
+    comp_text(' ', C_INK);
+    round_corner(0, 1);
+    blit_bytes(SW - 1, 0, mb);
+  }
 #endif
 }
 /*---------------------------------------------------------------------------*/
@@ -5549,10 +5822,12 @@ ctk_draw_cellh(void)
 {
   return CH;
 }
+/* (the bar at the bottom: a row more than the screen's, as if a status
+   bar were below it, since programs leave that row out) */
 unsigned char
 ctk_draw_height(void)
 {
-  return SH;
+  return SH + ctk_gfx_bar;
 }
 unsigned char
 ctk_draw_width(void)

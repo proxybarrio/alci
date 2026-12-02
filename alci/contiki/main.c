@@ -307,7 +307,18 @@ ctk_mouse_init(void)
 /* 0, 0 until the mouse first moves, where CTK starts it: no movement (and
    no redraw) for the desktop to act on before that */
 unsigned short ctk_mouse_x(void) { return mseen ? mfx >> 1 : 0; }
-unsigned short ctk_mouse_y(void) { return mseen ? mfy >> 1 : 0; }
+/* (the bar at the bottom: the screen's last row is CTK's row 0) */
+extern unsigned char ctk_gfx_bar;
+void ctk_gfx_bar_clock(void);
+unsigned short
+ctk_mouse_y(void)
+{
+  unsigned short y = mseen ? mfy >> 1 : 0;
+  if(ctk_gfx_bar && mseen) {
+    y = y >= (GFX_SH - 1) * GFX_CH ? y - (GFX_SH - 1) * GFX_CH : y + GFX_CH;
+  }
+  return y;
+}
 unsigned char ctk_mouse_xtoc(unsigned short x) { return x >> 3; }
 unsigned char ctk_mouse_ytoc(unsigned short y) { return y / GFX_CH; }
 unsigned char
@@ -843,6 +854,14 @@ main(int argc, char **argv)
   struct termios t;
 
   ldr_set_dir(argv[0]);
+  if(getenv("CTK_TOPBAR") != NULL ||
+     (argc > 1 && strcmp(argv[1], "-T") == 0)) {
+    ctk_gfx_bar = 0;                    /* the menu bar on top, as before */
+    if(argc > 1 && strcmp(argv[1], "-T") == 0) {
+      ++argv;
+      --argc;
+    }
+  }
   {
     /* wallpaper: ctk -w dots|pairs|slash|none, or CTK_WALLPAPER in the
        environment; dots by default, none on Hercules */
@@ -1168,6 +1187,7 @@ main(int argc, char **argv)
     }
     if(ek_run() == 0 && khead == ktail) {
       loader_arch_free();               /* programs that quit */
+      ctk_gfx_bar_clock();              /* the time on the bar */
       desk_idle();
       mouse_sync();
       poll_keys(50);                    /* idle: wait for a key or the mouse, no busy loop */

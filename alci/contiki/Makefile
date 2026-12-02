@@ -166,6 +166,10 @@ fetch:
 	# the canvas of the window under a dialog is drawn, the dialog again over
 	# it (the word processor's search shows what it finds)
 	git -C contiki-1.x apply ../patches/ctk-dialog-canvas.patch
+	# the bar at the bottom (ctk-gfx.c): menus open upwards over it, a
+	# click on a window's button brings it to the front, the windows may
+	# take the last row
+	git -C contiki-1.x apply ../patches/ctk-bottom-bar.patch
 
 clean:
 	rm -rf $(PROGS) obj-* lib exports.list exports.c

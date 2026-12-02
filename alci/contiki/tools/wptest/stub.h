@@ -86,6 +86,7 @@ static const unsigned char *ctk_gfx_glyph(unsigned char c) {
 }
 static unsigned char ctk_draw_width(void) { return envn("WPW", 40); }
 static unsigned char ctk_draw_height(void) { return envn("WPH", 25); }
+unsigned char ctk_gfx_bar;
 static unsigned char ctk_window_isfront(struct ctk_window *w) { return 1; }
 static void ctk_gfx_scroll(unsigned char a, unsigned char b, unsigned char c, unsigned char d, signed char n) {}
 static unsigned short ctk_mouse_x(void){return 0;} static unsigned short ctk_mouse_y(void){return 0;}
