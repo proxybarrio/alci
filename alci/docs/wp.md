@@ -13,6 +13,10 @@ The ideas for speed, small memory and simple code come from geoWrite 2.1
 for the Commodore 64 (reverse-engineered source, `RELATED.md`); that source
 has no free licence and is used for study only, no code is taken from it.
 
+The rule since step 3: wherever the C64 version has an answer (data
+layout, fonts, drawing, speed, memory, the look), the word processor
+takes the C64's; PC/GEOS and others only for what the C64 lacks.
+
 ## 1. The two sources
 
 ### PC/GEOS: the text library and GeoWrite
@@ -181,13 +185,14 @@ the next.
 2. Engine with the desktop font: text blocks, line table, incremental
    recalculation, the typing fast path; plain text open and save. Target:
    typing at 4.77 MHz without lag.
-3. Character formatting: run arrays and attribute elements, bold, italic,
-   underline; selection.
+3. Character formatting and proportional fonts (brought forward from
+   step 7): codes in the text as on the C64, bold, italic, underline,
+   font and size; the GEOS bitmap fonts with the two caches.
 4. Paragraph formatting: margins, indent, alignment, tabs, line spacing;
    a ruler.
 5. RTF save and open.
 6. Pages: page table, lazy pagination, page breaks, header and footer.
-7. Proportional fonts and the two caches.
+7. Selection, cut and paste.
 8. Printing (module).
 9. Undo, search and replace, `.docx` import.
 
@@ -244,11 +249,61 @@ the next.
   to the line above. 8 x 20,000 keys pass (`make -C tools/wptest`).
 - Checked on QEMU (EGA, CGA four colours).
 
+## 3d. Step 3 done (2026-12-02)
+
+- Formatting as geoWrite keeps it: codes inside the text, not run arrays.
+  A code is five bytes, ESC, family, size, style, END (each value offset
+  so that it is never a control character); the formatting in force at a
+  position is the last code before it, and every line of the screen's
+  table keeps the formatting at its start, so any line is measured and
+  drawn alone. Run arrays (PC/GEOS) would need their own storage and
+  updating on every edit; the codes cost nothing until used.
+- Keys: Ctrl-B bold, Ctrl-K italic, Ctrl-U underline, Ctrl-F the next
+  family, Ctrl-G the next size (9, 10, 12, 14, 18, 24); also buttons. A
+  key right after a code changes that code instead of adding another; the
+  cursor never stops inside a code; a letter typed at the start of a
+  paragraph takes the paragraph's formatting.
+- Fonts: Berkeley, University (the default, 12 points), Esquire and Bison
+  from FreeGEOS (`alci/contiki/fonts/README.md`), converted on the PC into
+  the C64's form: per size the offsets of the letters and one strip of
+  pixel rows with all of them side by side. Two caches as on the C64: the
+  widths of up to 12 sizes (450 bytes each), always there for layout;
+  the strips, 32 KB at most, least recently used out first, read from the
+  file only to draw. Bold, italic and underline are drawn when a font has
+  no such face (bold one pixel wider, italic slanted one pixel every three
+  rows). Without font files the program draws with a built-in font made
+  from the desktop's own, its letters as wide as their ink (as the C64
+  has BSW in its kernal).
+- Drawing: the canvas is now one pixel row after another (`ctk_gfx_bitmap_rows`),
+  a letter is ORed in a byte at a time from its strip, the row's address
+  worked out once per row; each canvas row remembers how far it holds ink,
+  so wiping and moving touch only that much (also on the screen,
+  `ctk_gfx_scroll_px` moves by pixel rows). Lines take the height of
+  their tallest font.
+- Speed on the 86Box XT (8088 at 4.77 MHz, CGA, `ctk -Bw`, University
+  12): a letter at the end of a line 57 ms, at the start of a paragraph of
+  five lines 57 ms, Enter 87 ms (on average with one scroll of the view),
+  opening 2.9 s. The first build took 140 ms a letter and 229 ms an
+  Enter: the line was walked again from its start for every key, a byte
+  of a letter cost a multiplication, and rows were cleared with the
+  libc's far `memset`, which goes a byte at a time in C. Now the walk
+  goes on from where it stopped, the multiplication is once per row, and
+  clearing and moving use `rep stosw` and `rep movsw`.
+- `wp.prg` 18.2 KB. `tools/wptest` also types formatting keys and checks
+  that the cursor is never inside a code; it runs on 40 and 80 columns,
+  with cells of 8, 14 and 16 pixels, and without font files. It found
+  seven faults before release (among them the underline of a trailing
+  space drawn by one path and not the other, and a font set used after
+  the cache had given it away).
+- Checked on QEMU (VGA, EGA, CGA four colours), also without fonts.
+
 ## 4. Licences
 
 - PC/GEOS code (Apache 2.0): logic rewritten in C, the file keeps the
   notice and says what changed; the program also ships the Apache
   `LICENSE` and `NOTICE`.
+- GEOS fonts (Apache 2.0): `alci/contiki/fonts/`, with the licence and a
+  README saying where they come from and how they were converted.
 - geoWrite for the C64: study only, nothing copied.
 - The word processor is a program of its own; it must not link the GPL
   files of the ELKS libc (`time/mktime.c`, `termcap/termcap.c`,
@@ -257,7 +312,7 @@ the next.
 ## 5. Decided (2026-12-02)
 
 - Step 2 starts with the desktop's own font; proportional fonts come at
-  step 7.
+  step 7 (later brought forward to step 3, with the C64 as the model).
 - Smallest machine: 512 KB, with a hard disk or with floppies only. With
   the desktop loaded (about 47 KB of code and its data segment) and the
   kernel, about 250 KB stay free on 512 KB: room for the program, its

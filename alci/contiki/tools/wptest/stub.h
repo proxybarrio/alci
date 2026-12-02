@@ -25,9 +25,9 @@ struct ctk_button { int x; }; struct ctk_label { int w; char *t; }; struct ctk_b
 #define CH_PGDN 1006
 #define CH_HOME 1007
 #define CH_END 1008
-#define CH_ENTER '\n'
+#define CH_ENTER 13
 #define CH_DEL 8
-#define CH_DELFWD 127
+#define CH_DELFWD 0x8d
 #define CH_ESC 27
 #define ctk_arch_isprint(c) ((c) >= 32 && (c) < 127)
 #define CTK_WIDGET_REDRAW(w)
@@ -43,12 +43,23 @@ static inline void arg_free(char *a) {}
 static int ctk_signal_keypress = 1, ctk_signal_pointer_button = 2, ctk_signal_widget_activate = 3, ctk_signal_window_close = 4;
 #define EK_EVENT_INIT 5
 #define EK_EVENT_REQUEST_EXIT 6
-static unsigned char font[256][16];
-static const unsigned char *ctk_gfx_glyph(unsigned char c) { return font[c]; }
 static void ctk_gfx_bitmap_part(struct ctk_widget *w, unsigned char a, unsigned char b, unsigned char c, unsigned char d) {}
-static unsigned char ctk_draw_cellh(void) { return 8; }
-static unsigned char ctk_draw_width(void) { return 40; }
-static unsigned char ctk_draw_height(void) { return 25; }
+static int envn(const char *n, int d) { const char *v = getenv(n); return v ? atoi(v) : d; }
+static unsigned char ctk_draw_cellh(void) { return envn("WPC", 8); }
+static void ctk_gfx_bitmap_rows(struct ctk_widget *w) {}
+static void ctk_gfx_scroll_px(unsigned char a, unsigned char b, unsigned char c, unsigned char d, short n) {}
+#include <fcntl.h>
+#include <unistd.h>
+/* WPNOFONT: no font files (the built-in font then) */
+static int ldr_open(const char *name) { char p[256]; if (getenv("WPNOFONT")) return -1; strcpy(p, "../../fonts/"); strcat(p, name); return open(p, O_RDONLY); }
+/* a made-up window font: some ink for every letter, none for the space */
+static const unsigned char *ctk_gfx_glyph(unsigned char c) {
+  static unsigned char g[16]; int r;
+  for (r = 0; r < 16; ++r) g[r] = (c == ' ' || r == 0 || r >= 7) ? 0 : (unsigned char)(((c * 2654435761u) >> (r * 3)) & 0x7e);
+  return g;
+}
+static unsigned char ctk_draw_width(void) { return envn("WPW", 40); }
+static unsigned char ctk_draw_height(void) { return envn("WPH", 25); }
 static unsigned char ctk_window_isfront(struct ctk_window *w) { return 1; }
 static void ctk_gfx_scroll(unsigned char a, unsigned char b, unsigned char c, unsigned char d, signed char n) {}
 static unsigned short ctk_mouse_x(void){return 0;} static unsigned short ctk_mouse_y(void){return 0;}

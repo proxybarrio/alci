@@ -115,6 +115,23 @@ desktop() {   # desktop <image> <must|fit> <own|all> <KB kept free> <program>...
     $MFS $img cp $CTK/$f /bin/$f > /dev/null; echo "  $(basename $img): $f"
   done
 }
+fonts() {     # fonts <image> <KB kept free> <font>...: the word processor's
+  # fonts (alci/contiki/fonts, from FreeGEOS) next to any.lib while they fit
+  # with that room kept; without them it draws with its built-in font
+  local img=$1 keep=$2 f free
+  shift 2
+  has $img /lib/ctk || return 0
+  for f in "$@"; do
+    free=$($MFS $img stat | sed -n 's/.*blocks inuse [0-9]*, free \([0-9]*\).*/\1/p')
+    if [ $(( free - $(kbytes alci/contiki/fonts/$f) )) -lt $keep ]; then
+      echo "  $(basename $img): no room for $f"
+      continue
+    fi
+    $MFS $img cp alci/contiki/fonts/$f /lib/ctk/$f > /dev/null
+    echo "  $(basename $img): $f"
+  done
+}
+FONTS="universi.wpf berkeley.wpf esquire.wpf bison.wpf"
 DISK2="ctk-t1200 ctk-cga4 ctk-ega ctk-vga ctk-herc ctk-mcga ctk-tandy ctk-tandy4 ctk-att ctk-ega2 ctk-vga2"
 alci/scripts/mkextra.sh $OUT/$N-fd720-disk1.img $OUT/$N-fd1440.img \
   $OUT/$N-fd720-disk2.img $OUT/$N-fd720-disk3.img \
@@ -132,6 +149,9 @@ desktop $OUT/$N-fd1200.img fit own 16 ctk-vga
 # the 1.44M keeps 12 KB free instead of 16, so that VGA fits too
 desktop $OUT/$N-fd1440.img must own 12 desk ctk
 desktop $OUT/$N-fd1440.img must own 12 ctk-vga
+fonts $OUT/$N-fd720-disk1.img 32 $FONTS
+fonts $OUT/$N-fd1200.img 16 $FONTS
+fonts $OUT/$N-fd1440.img 12 $FONTS
 
 echo "ELKSWeb"
 # graphical web browser (GPL-2.0-or-later), hard disk image only: built
@@ -157,6 +177,7 @@ H=image/hd32-minix.img
 # in extapps/: Alci ships without it (it needs the OS/2 loader)
 for f in /bin/bobcat /etc/lynx.cfg; do ! has $H $f || $MFS $H rm $f > /dev/null; done
 desktop $H must own 32 $ALL
+fonts $H 32 $FONTS
 $MFS $H cp $CTK/elksweb-bin /bin/elksweb > /dev/null
 has $H /lib/web || $MFS $H mkdir /lib/web > /dev/null
 for f in welcome.htm keys.htm color.htm elksweb.gif elkswebc.gif chart.gif license.txt; do

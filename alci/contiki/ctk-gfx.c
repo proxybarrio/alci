@@ -861,6 +861,9 @@ static unsigned char barfont;   /* 1: bar text (small font on 8-pixel cells) */
 static const unsigned char *bitrows;
 /* (ALCI, D8) the part of a bitmap widget to draw (ctk_gfx_bitmap_part) */
 static struct ctk_widget *part_w;
+/* (ALCI, D8) a bitmap widget whose pixels are in rows, the whole width one
+   row after the other (ctk_gfx_bitmap_rows), not cell after cell */
+static struct ctk_widget *rows_w;
 static unsigned char part_x1, part_y1, part_x2, part_y2, widget_alone;
 
 static const unsigned char *
@@ -3444,6 +3447,33 @@ ctk_gfx_scroll(unsigned char x1, unsigned char x2, unsigned char y1,
 #endif
 }
 
+/* (ALCI, D8) the same by pixels: rows y1 .. y2 - 1 (cells) moved up by n
+   pixel rows (n > 0) or down; the rows left behind keep what they had */
+void
+ctk_gfx_scroll_px(unsigned char x1, unsigned char x2, unsigned char y1,
+                  unsigned char y2, short n)
+{
+  unsigned short Y, d = (unsigned short)(n > 0 ? n : -n);
+  unsigned short top = (unsigned short)y1 * CH, bottom = (unsigned short)y2 * CH;
+  unsigned short len = (unsigned short)(x2 - x1) * GSTEP, off = (unsigned short)x1 * GSTEP;
+  PTR_OFF();
+#if defined(GFX_EGA) || defined(GFX_VGA)
+  outw(0x3ce, 0x0105);
+#endif
+  if(n > 0) {
+    for(Y = top; Y + d < bottom; ++Y) {
+      vmove(ptr_row(Y) + off, ptr_row(Y + d) + off, len);
+    }
+  } else {
+    for(Y = bottom; Y-- > top + d; ) {
+      vmove(ptr_row(Y) + off, ptr_row(Y - d) + off, len);
+    }
+  }
+#if defined(GFX_EGA) || defined(GFX_VGA)
+  outw(0x3ce, 0x0005);
+#endif
+}
+
 /* A window moved as Nano-X moves one: the cells of its inside copied in
    video memory, then only what changes drawn (ctk.c, REDRAW_MOVE). */
 static void
@@ -5065,13 +5095,26 @@ draw_widget(struct ctk_widget *w, unsigned char x, unsigned char y,
          fast way text takes on every screen */
       static unsigned char cell[CH];
       const unsigned char __far *bm;
-      unsigned char j, r, z;
+      unsigned char j, r, z, rows = (w == rows_w);
+      unsigned short stride = w->w;
       if(px2 > w->w) px2 = w->w;
       if(py2 > w->h) py2 = w->h;
       rows_solid(C_PAPER);
       bitrows = cell;
       for(i = py1; i < py2; ++i) {
         if(ypos + i < clipy1 || ypos + i >= clipy2) {
+          continue;
+        }
+        if(rows) {                      /* pixel rows one after the other */
+          bm = w->widget.bitmap.bitmap + (unsigned short)i * CH * stride + px1;
+          for(j = px1; j < px2; ++j, ++bm) {
+            const unsigned char __far *q = bm;
+            for(r = z = 0; r < CH; ++r, q += stride) {
+              z |= cell[r] = *q;
+            }
+            comp_text(z ? 0x80 : ' ', C_INK);
+            BLITC(xpos + j, ypos + i);
+          }
           continue;
         }
         bm = w->widget.bitmap.bitmap + ((unsigned short)i * w->w + px1) * CH;
@@ -5117,6 +5160,13 @@ ctk_gfx_glyph(unsigned char c)
   g = glyph(c == 0x80 ? '?' : c);
   barfont = save;
   return g;
+}
+/* a bitmap widget's pixels come in rows: the width of the widget in bytes,
+   one pixel row after the other (one such widget at a time, NULL: none) */
+void
+ctk_gfx_bitmap_rows(struct ctk_widget *w)
+{
+  rows_w = w;
 }
 /* the cells x1 .. x2 - 1, y1 .. y2 - 1 of a bitmap widget changed: drawn
    again alone, the rest left as it is; rectangles asked before the widget

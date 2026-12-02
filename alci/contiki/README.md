@@ -38,11 +38,15 @@ plus its icon).
 `ctk-tandy` and `ctk-tandy4` were checked on 86Box (Tandy 1000 HX),
 `ctk-t1200` (47.6 KB) on 86Box's Toshiba T1200 with its LCD.
 
-Word processor (task D8, steps 1 and 2, 2026-12-02): `wp.prg`, a window
+Word processor (task D8, steps 1 to 3, 2026-12-02): `wp.prg`, a window
 whose inside is a canvas, a bitmap widget the program draws pixels into
 (`ctk_gfx_bitmap_part` redraws only the cells that changed,
-`ctk_gfx_glyph` gives the window font's rows), with lines broken at
-words, laid out again only where a change reaches, plain text files.
+`ctk_gfx_bitmap_rows` lays its pixels out one row after another,
+`ctk_gfx_scroll_px` moves them by pixel rows), with lines broken at
+words, laid out again only where a change reaches; bold, italic,
+underline, four GEOS bitmap fonts in several sizes (`fonts/`, read from
+`/lib/ctk/`; without them a built-in font made from the window font's
+letters, `ctk_gfx_glyph`); plain text files.
 `ctk -W` opens it, `ctk -Bw` times it, `tools/wptest` tests its engine on
 the PC. Design and results in `alci/docs/wp.md`.
 
