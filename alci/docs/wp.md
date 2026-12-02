@@ -1,4 +1,8 @@
-# Word processor (task D8): design
+# Alci Write, the word processor (task D8): design
+
+Name: Alci Write (decided 2026-12-02; "geoWrite" is a trademark of the
+GEOS companies and Apache 2.0 grants no rights to names). The program
+file stays `wp.prg`.
 
 Status: approved 2026-12-02 (section 5).
 

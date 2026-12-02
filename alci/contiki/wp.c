@@ -1,5 +1,5 @@
 /*
- * Word processor for the CTK desktop on ELKS/Alci (task D8), step 3:
+ * Alci Write, the word processor of the CTK desktop on ELKS/Alci (task D8):
  * fonts and styles (alci/docs/wp.md).
  *
  * What makes it light and fast comes from geoWrite on the Commodore 64:
@@ -63,7 +63,7 @@ const unsigned char *ctk_gfx_glyph(unsigned char c);
 extern struct ctk_window *ctk_tabkey_window;
 
 EK_EVENTHANDLER(wp_eventhandler, ev, data);
-EK_PROCESS(p, "Word processor", EK_PRIO_NORMAL, wp_eventhandler, NULL, NULL);
+EK_PROCESS(p, "Alci Write", EK_PRIO_NORMAL, wp_eventhandler, NULL, NULL);
 static ek_id_t id = EK_ID_NONE;
 
 static struct ctk_window window;
@@ -3174,7 +3174,7 @@ EK_EVENTHANDLER(wp_eventhandler, ev, data)
     return;
   }
   if(ev == EK_EVENT_INIT) {
-    ctk_window_new(&window, wc, hc, "Word processor");
+    ctk_window_new(&window, wc, hc, "Alci Write");
     CTK_WIDGET_ADD(&window, &openbutton);
     CTK_WIDGET_ADD(&window, &savebutton);
     CTK_WIDGET_ADD(&window, &newbutton);
