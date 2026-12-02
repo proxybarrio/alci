@@ -110,6 +110,9 @@ desktop() {   # desktop <image> <must|fit> <own|all> <KB kept free> <program>...
     has $img /lib || $MFS $img mkdir /lib > /dev/null
     has $img /lib/ctk || $MFS $img mkdir /lib/ctk > /dev/null
     $MFS $img cp $CTK/any.lib /lib/ctk/any.lib > /dev/null
+    # the notices of what the desktop is made of (Contiki's BSD licence
+    # asks for them with the binaries; the About window points here)
+    has $img /lib/ctk/CREDITS || $MFS $img cp alci/contiki/CREDITS /lib/ctk/CREDITS > /dev/null
   fi
   for f in $put; do
     $MFS $img cp $CTK/$f /bin/$f > /dev/null; echo "  $(basename $img): $f"
@@ -121,12 +124,17 @@ fonts() {     # fonts <image> <KB kept free> <font>...: the word processor's
   local img=$1 keep=$2 f free
   shift 2
   has $img /lib/ctk || return 0
+  local lic=alci/contiki/fonts/LICENSE-Apache-2.0.txt need
   for f in "$@"; do
     free=$($MFS $img stat | sed -n 's/.*blocks inuse [0-9]*, free \([0-9]*\).*/\1/p')
-    if [ $(( free - $(kbytes alci/contiki/fonts/$f) )) -lt $keep ]; then
+    need=$(kbytes alci/contiki/fonts/$f)
+    # the first font brings the licence they come under
+    has $img /lib/ctk/apache.txt || need=$(( need + $(kbytes $lic) ))
+    if [ $(( free - need )) -lt $keep ]; then
       echo "  $(basename $img): no room for $f"
       continue
     fi
+    has $img /lib/ctk/apache.txt || $MFS $img cp $lic /lib/ctk/apache.txt > /dev/null
     $MFS $img cp alci/contiki/fonts/$f /lib/ctk/$f > /dev/null
     echo "  $(basename $img): $f"
   done

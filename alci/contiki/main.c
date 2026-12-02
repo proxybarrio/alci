@@ -1132,6 +1132,10 @@ main(int argc, char **argv)
     while(ek_run()) ;                   /* the word processor open (D8) */
     LOADER_LOAD("wp.prg", NULL);
   }
+  if(argc > 1 && strcmp(argv[1], "-a") == 0) {
+    while(ek_run()) ;                   /* the About window open */
+    LOADER_LOAD("about.prg", NULL);
+  }
   if(argc > 1 && strcmp(argv[1], "-f") == 0) {
     while(ek_run()) ;                   /* the file manager open, on a directory if one is named */
     LOADER_LOAD("files.prg", argc > 2 ? argv[2] : NULL);

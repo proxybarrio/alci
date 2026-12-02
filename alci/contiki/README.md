@@ -38,6 +38,11 @@ plus its icon).
 `ctk-tandy` and `ctk-tandy4` were checked on 86Box (Tandy 1000 HX),
 `ctk-t1200` (47.6 KB) on 86Box's Toshiba T1200 with its LCD.
 
+About Alci (`about.c`, in place of Contiki's): what Alci is made of and
+whom it owes (ELKS, Contiki and its author, the fonts, LZSA); the full
+notices, Contiki's BSD licence among them, are in `CREDITS`, which the
+release puts in `/lib/ctk/` with the desktop. `ctk -a` opens it.
+
 Alci Write, the word processor (task D8, 2026-12-02): `wp.prg`, a window
 whose inside is a canvas, a bitmap widget the program draws pixels into
 (`ctk_gfx_bitmap_part` redraws only the cells that changed,

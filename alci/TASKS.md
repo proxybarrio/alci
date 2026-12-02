@@ -533,6 +533,17 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   call (see `STRATEGY.md`); compare their cost. Output: `alci/docs/pcgeos-port.md` with
   the work needed, for the maintainer's decision; if feasible, D6 runs
   the D2 benchmark.
+- [ ] D9 `TODO` (added 2026-12-02; after Alci Write is complete, before
+  release 0.3) One bar instead of two, as on Windows 95 and Xfce, on by
+  default: today the desktop has Contiki's menu bar at the top and a
+  status line at the bottom. The bar at the bottom: on the left a button
+  labelled "Alci" that opens the programs' menu (no logo of another
+  system), in the middle a button for each open window, on the right the
+  clock and the Desktop menu. With the bar off, the top bar keeps
+  Contiki's own menu as now. Menus of a program (Alci Write's File, Edit,
+  Font, Style, Options, Page) go inside its window. The About window and
+  /lib/ctk/CREDITS credit Contiki and the others in every mode (done
+  2026-12-02).
 - [ ] D7 `DOING` Contiki CTK desktop on Alci, a full candidate for the base
   (decided 2026-11-22, with D2 and I2). Contiki 1.x (Adam Dunkels,
   BSD 3-clause, `RELATED.md`) ran a graphical desktop with windows,
