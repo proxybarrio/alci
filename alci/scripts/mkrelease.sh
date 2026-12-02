@@ -258,6 +258,21 @@ done
 
 trap - ERR
 restore
+
+# the 256 KB image must boot and pass its checks on an 86Box XT with 256 KB
+# (about 2 minutes); needs 86Box with automation: B86 (binary) and R86 (roms)
+if [ -x "$B86" ] && [ -d "$R86" ]; then
+  echo "256 KB check (smoke-256.txt on the 86Box XT)"
+  cp $OUT/$N-fd720-256k.img $CTK/smoke.img
+  if ! MEMKB=256 LOGIN=1 SCREEN=1 CMD_MS=90000 timeout 1200 \
+      python3 alci/tests/st86.py xt $CTK/smoke.img alci/tests/smoke-256.txt > $CTK/smoke.txt 2>&1 \
+      || grep -q 'TIMEOUT' $CTK/smoke.txt; then
+    cat $CTK/smoke.txt; echo "  the 256 KB image fails its checks"; rm -rf $CTK; exit 1
+  fi
+  echo "  passed"
+else
+  echo "256 KB check skipped: set B86 and R86 to run it (alci/tests/README.md)"
+fi
 rm -rf $CTK
 cp alci/proxy/alciproxy.py $OUT/
 ( cd $OUT && sha256sum *.img alciproxy.py $(ls *.tar.gz 2>/dev/null) > SHA256SUMS )

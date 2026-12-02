@@ -351,7 +351,10 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   go over 76541 bytes, its size of 2026-12-02. `mkrelease.sh` checks it
   with `alci/scripts/kbudget.py 256k` and stops when it is over; the
   ceiling (`alci/kernel-budget.txt`) goes up only on purpose. Any
-  growth must be paid with a cut.
+  growth must be paid with a cut. The script then boots the 720K 256 KB
+  image on the 86Box XT with 256 KB and runs `smoke-256.txt` (about a
+  minute, when `B86` and `R86` are set): a timeout stops the release. This
+  also catches what the ceiling does not see, such as a fuller kernel heap.
 - [x] M11 `DONE` (2026-12-02) `mkrelease.sh` stopped: the 720K first
   disk had 31 KB free, the script asked 32 (0.2 preview: 42 KB). The
   kernel grew by 10.8 KB since (B2, B3, F1), rc.sys and sh a little.

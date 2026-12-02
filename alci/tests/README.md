@@ -10,7 +10,8 @@ measured separately on MartyPC (`alci/scripts`).
 - `smoke-256.txt`: short checks for the 256 KB images (task M10): plain
   commands, pipes, redirections; run with `MEMKB=256 LOGIN=1 SCREEN=1
   st86.py xt <fd720-256k image>`. A failed check waits for input, so any
-  timeout means a regression on the smallest machines.
+  timeout means a regression on the smallest machines. `mkrelease.sh` runs it
+  by itself when `B86` and `R86` are set, and stops on a timeout.
 - `functional-fd.txt`: the same suite for the 720K floppy image, on small
   files (`/tmp` is on the floppy). The programs it needs that are not on the
   720K base disk (`tar compress md5sum test_libc test_float`) come from a
