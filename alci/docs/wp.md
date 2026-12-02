@@ -664,6 +664,28 @@ Done in this step:
 - Putting a picture at the start of a paragraph put it before the
   ruler code (found by `tools/wptest`): it now goes after it.
 
+## 3p. Word's .docx read (2026-12-02)
+
+- Open reads a `.docx` too (a file starting with `PK`): the importer
+  finds the zip's directory at its end, takes `word/document.xml`, the
+  default font from `word/styles.xml`, the first header and footer
+  (`header1.xml`, `footer1.xml`), inflates each as it reads it (the same
+  inflate as for PNG, now fed from the zip member) and follows the XML's
+  tags as they come, with no tree: paragraphs with their alignment,
+  indents, line spacing and tab stops (decimal ones too); runs with bold,
+  italic, underline, outline, raised and lowered, size and font (by name,
+  as for RTF); tabs, line and page breaks; tables as rows of cells
+  between tabs; headings bigger and bold; page, date and time fields
+  (`fldSimple` and the begin/separate/end kind); UTF-8 and entities to
+  Latin-1, quotes and dashes to their ASCII forms. Not read: pictures,
+  the page's own margins (they come at the end of the file: A4 with
+  Word's 1440-twip margins is taken).
+- A text read from `x.docx` is saved as `x.rtf` (the word processor
+  writes RTF, not `.docx`).
+- Checked with files LibreOffice wrote (`soffice --convert-to docx`) from
+  RTF and HTML, in `tools/wptest` and on the desktop in QEMU.
+  `wpin.prg` 18 KB.
+
 ## 4. Licences
 
 - PC/GEOS code (Apache 2.0): logic rewritten in C, the file keeps the

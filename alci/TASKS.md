@@ -735,8 +735,8 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   as the model; pages with page breaks, header, footer, fields and the
   page dialog, search and replace, preview and print to PDF, undo and
   redo, the file menu, pictures, the Alci Sans, Serif and Mono fonts,
-  decimal tabs (`alci/docs/wp.md` 3i to 3o); next, `.docx`, then speed,
-  printers later) Office programs: a word
+  decimal tabs, `.docx` import (`alci/docs/wp.md` 3i to 3p); next,
+  speed, printers later) Office programs: a word
   processor and a spreadsheet that run on an 8088, at first for
   hard-disk systems. Look for existing free programs that ran on
   8088/8086/80186 and port them before writing new ones. Candidates found

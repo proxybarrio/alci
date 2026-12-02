@@ -3936,16 +3936,17 @@ load(char *name)
   ion = iop = 0;
   c = in();
   rtf = 0;
-  if(c == '{') {
-    static const char sig[] = "\\rtf";
-    unsigned char k;
-    for(k = 0; sig[k] && in() == sig[k]; ++k) ;
-    if(sig[k] == 0) {                   /* RTF: read by the importer (wpin.c) */
+  if(c == '{' || c == 'P') {
+    static const char sig[] = "\\rtf", zip[] = "K\003\004";
+    unsigned char k, z = c == 'P';
+    const char *g = z ? zip : sig;
+    for(k = 0; g[k] && in() == g[k]; ++k) ;
+    if(g[k] == 0) {                     /* RTF, .docx: read by the importer (wpin.c) */
       static struct wpin rq;
       rtf = 1;
       memset(&rq, 0, sizeof(rq));
       rq.magic = WPIN_MAGIC;
-      rq.what = WPIN_RTF;
+      rq.what = z ? WPIN_DOCX : WPIN_RTF;
       rq.name = name;
       rq.blk = blk;
       rq.blen = blen;
@@ -3990,6 +3991,16 @@ load(char *name)
     close(iofd);
   }
   strcpy(filename, name);
+  {
+    unsigned short k = strlen(filename);
+    if(rtf && k > 5 && filename[k - 5] == '.' && (filename[k - 4] | 32) == 'd'
+       && (filename[k - 1] | 32) == 'x') {
+      strcpy(filename + k - 4, "rtf");  /* x.docx: saved as x.rtf */
+      if(message == NULL) {
+        message = "Read from .docx: saved as .rtf";
+      }
+    }
+  }
   cur = 0;
   want = MARGIN;
   modified = 0;

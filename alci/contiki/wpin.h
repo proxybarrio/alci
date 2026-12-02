@@ -10,6 +10,7 @@
 #define WPIN_MAGIC 0x5749               /* "WI" */
 #define WPIN_PICTURE 1                  /* a picture file to a 1-bit picture */
 #define WPIN_RTF 2                      /* an RTF file into the text */
+#define WPIN_DOCX 3                     /* a Word .docx file into the text */
 
 #include "wpcore.h"
 

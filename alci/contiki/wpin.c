@@ -284,12 +284,20 @@ bmp(void)
 }
 
 /*---------------------------------------------------------------------------*/
-/* PNG: its zlib stream inflated as it is read, across its IDAT chunks */
-static unsigned long zleft;             /* bytes left in this IDAT */
-static unsigned char zend;
+/* PNG: its zlib stream inflated as it is read, across its IDAT chunks;
+   or (zzip) a zip file's member, its bytes counted */
+static unsigned long zleft;             /* bytes left in this IDAT, or member */
+static unsigned char zend, zzip, zstop;
 static int
 zin(void)
 {
+  if(zzip) {
+    if(zleft == 0) {
+      return -1;
+    }
+    --zleft;
+    return in_byte();
+  }
   while(zleft == 0) {
     unsigned char t[4], k;
     if(zend) {
@@ -414,6 +422,7 @@ png_byte(unsigned char c)
   unsigned short i;
   unsigned char __far *t;
   if(rows >= sh) {
+    zstop = 1;
     return;
   }
   if(ri < stride + 1) {
@@ -451,12 +460,17 @@ png_byte(unsigned char c)
 
 static unsigned char __far *win;
 static unsigned short wpos;
+static void xml_byte(unsigned char c);
 static void
 zout(unsigned char c)
 {
   win[wpos] = c;
   wpos = (wpos + 1) & 0x7fff;
-  png_byte(c);
+  if(zzip) {
+    xml_byte(c);
+  } else {
+    png_byte(c);
+  }
 }
 static const unsigned short lbase[29] = {
   3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31,
@@ -478,9 +492,12 @@ inflate(void)
   static const unsigned char order[19] = {
     16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15
   };
-  unsigned char last, type, len[320];
+  unsigned char last, type;
+  static unsigned char len[320];        /* (not on the desktop's small stack) */
   unsigned short i, n;
-  bits(16);                             /* the zlib header */
+  if(!zzip) {
+    bits(16);                           /* the zlib header */
+  }
   do {
     last = (unsigned char)bits(1);
     type = (unsigned char)bits(2);
@@ -544,7 +561,7 @@ inflate(void)
     } else {
       bad = 1;
     }
-    while(!bad && rows < sh) {          /* the codes: letters, copies, the end */
+    while(!bad && !zstop) {             /* the codes: letters, copies, the end */
       unsigned short s = huff_get(lit), l, d;
       if(s < 256) {
         zout((unsigned char)s);
@@ -569,7 +586,7 @@ inflate(void)
         zout(win[(wpos - d) & 0x7fff]);
       }
     }
-  } while(!last && !bad && rows < sh);
+  } while(!last && !bad && !zstop);
 }
 static void
 png(void)
@@ -634,6 +651,7 @@ png(void)
     fzero(prev, stride + 1);
     zleft = l;
     zend = 0;
+    zzip = zstop = 0;
     bitbuf = 0;
     bitcnt = 0;
     rows = ri = wpos = 0;
@@ -759,8 +777,26 @@ fam_of(unsigned char n)
   return plain.fam;
 }
 /* the font table's entry just read: a family for its name */
+static unsigned char fam_by_name(void);
 static void
 font_entry(void)
+{
+  unsigned char k;
+  R->fname[R->fnl] = 0;
+  R->falt[R->fal] = 0;
+  k = fam_by_name();
+  if(R->nf < 32) {
+    R->fmap[R->nf][0] = R->fnum;
+    R->fmap[R->nf][1] = k;
+    ++R->nf;
+  }
+  R->fnl = 0;
+  R->fal = 0;
+  R->fclass = 0;
+}
+/* the family for the font named in R->fname (and R->falt) */
+static unsigned char
+fam_by_name(void)
 {
   /* the GEOS fonts and Alci's own by their names (the alternative name
      first: Alci Write writes "Arial" with "University" as the
@@ -769,14 +805,12 @@ font_entry(void)
     "berkel", "univer", "esquir", "bison", "alcisans", "alciserif", "alcimono",
     "verdan", "tahoma", "geneva", "narrow", "condens", "courier", "mono", "consol",
     "cousine", "arial", "helvet", "arimo", "liberationsans", "times", "tinos",
-    "liberationserif", "georgia", "garamond", NULL
+    "liberationserif", "georgia", "garamond", "cambria", NULL
   };
   static const unsigned char fam[] = {
-    0, 1, 2, 3, 4, 5, 6, 0, 0, 0, 2, 2, 6, 6, 6, 6, 4, 4, 4, 4, 5, 5, 5, 5, 5
+    0, 1, 2, 3, 4, 5, 6, 0, 0, 0, 2, 2, 6, 6, 6, 6, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5
   };
   unsigned char i, k = 255, t;
-  R->fname[R->fnl] = 0;
-  R->falt[R->fal] = 0;
   for(t = 0; t < 2 && k == 255; ++t) {
     for(i = 0; known[i] && k == 255; ++i) {
       if(strstr(t ? R->fname : R->falt, known[i]) != NULL) {
@@ -787,14 +821,7 @@ font_entry(void)
   if(k == 255) {                        /* the rest by their kind */
     k = R->fclass == 'm' ? 6 : R->fclass == 'r' ? 5 : 4;
   }
-  if(R->nf < 32) {
-    R->fmap[R->nf][0] = R->fnum;
-    R->fmap[R->nf][1] = k;
-    ++R->nf;
-  }
-  R->fnl = 0;
-  R->fal = 0;
-  R->fclass = 0;
+  return k;
 }
 static void
 para_ruler(void)
@@ -1292,6 +1319,503 @@ read_rtf(int c)
   return 1;
 }
 
+/*---------------------------------------------------------------------------*/
+/* Word's .docx read into the text: a zip file whose members are XML,
+   inflated as they are read and their tags followed as they come. Kept:
+   the paragraphs with their alignment, indents, spacing and tab stops;
+   the runs with bold, italic, underline, outline, raised and lowered,
+   their size and font; tabs, line and page breaks; tables as rows of
+   cells between tabs; the first header and footer with their page, date
+   and time fields; the default font from the styles. Not kept: pictures,
+   the page's margins (A4 with Word's 1440-twip margins taken). */
+static char xt[200];                    /* the tag being read */
+static unsigned char xn, xs, xin;       /* xs: 0 text, 1 a tag, 2 an entity; xin: 1 <w:t>, 2 <w:instrText> */
+static char xe[10];
+static unsigned char xen;
+static unsigned short xu;               /* UTF-8 being put together */
+static unsigned char xun;
+static unsigned char xppr, xrskip, xtabs, xtbl, xcells, xskip, xfld, xdd, xstyles;
+static struct st xdef, xpara;           /* the default run, the paragraph's */
+
+/* attribute a of the tag read (as name="), its value copied into v */
+static unsigned char
+xattr(const char *a, char *v, unsigned char n)
+{
+  unsigned char l = strlen(a), i;
+  char *p;
+  for(p = xt; (p = strstr(p, a)) != NULL; ++p) {
+    if(p > xt && p[-1] == ' ' && p[l] == '=' && p[l + 1] == '"') {
+      p += l + 2;
+      for(i = 0; i + 1 < n && p[i] && p[i] != '"'; ++i) {
+        v[i] = p[i];
+      }
+      v[i] = 0;
+      return 1;
+    }
+  }
+  return 0;
+}
+static long
+xnum(const char *a)
+{
+  char v[12];
+  long n = 0;
+  unsigned char i = 0, neg = 0;
+  if(!xattr(a, v, sizeof(v))) {
+    return -1;
+  }
+  if(v[0] == '-') {
+    neg = i = 1;
+  }
+  for(; v[i] >= '0' && v[i] <= '9'; ++i) {
+    n = n * 10 + (v[i] - '0');
+  }
+  return neg ? -n : n;
+}
+/* the tag's name is n */
+static unsigned char
+xis(const char *n)
+{
+  unsigned char l = strlen(n);
+  const char *t = xt[0] == '/' ? xt + 1 : xt;
+  return strncmp(t, n, l) == 0 && (t[l] == 0 || t[l] == ' ' || t[l] == '/');
+}
+/* a style's on or off (w:val absent, "true", "1", "on": on) */
+static unsigned char
+xon(void)
+{
+  char v[8];
+  return !xattr("w:val", v, sizeof(v)) || !(v[0] == '0' || v[0] == 'f' || (v[0] == 'o' && v[1] == 'f'));
+}
+static void
+xstyle(unsigned char bit, unsigned char on)
+{
+  R->now.sty = on ? R->now.sty | bit : R->now.sty & ~bit;
+}
+/* a field from its instruction (in R->fname): its byte, 0 if none kept */
+static unsigned char
+xfield(void)
+{
+  R->fname[R->fnl] = 0;
+  R->fnl = 0;
+  return !strncmp(R->fname, "page", 4) ? F_PAGE : !strncmp(R->fname, "date", 4) ? F_DATE :
+    !strncmp(R->fname, "time", 4) ? F_TIME : 0;
+}
+static unsigned char
+xtag(void)
+{
+  unsigned char close = xt[0] == '/', self = xn && xt[xn - 1] == '/', ok = 1;
+  char v[24];
+  long n;
+  if(xstyles) {                         /* styles.xml: the default font only */
+    if(xis("w:docDefaults")) {
+      xdd = !close;
+    } else if(xdd && xis("w:sz") && (n = xnum("w:val")) > 0) {
+      xdef.pt = n < 8 ? 4 : n > 144 ? 72 : (unsigned char)(n / 2);
+    } else if(xdd && xis("w:rFonts") && xattr("w:ascii", v, sizeof(v))) {
+      unsigned char i, k = 0;
+      for(i = 0; v[i] && k < sizeof(R->fname) - 1; ++i) {
+        if(v[i] != ' ') {
+          R->fname[k++] = v[i] | ((v[i] >= 'A' && v[i] <= 'Z') ? 32 : 0);
+        }
+      }
+      R->fname[k] = 0;
+      R->falt[0] = 0;
+      R->fclass = 0;
+      xdef.fam = fam_by_name();
+    }
+    return 1;
+  }
+  if(xis("w:p")) {
+    if(!close) {                        /* a paragraph: its look as Word's default */
+      R->a.li = R->a.ri = R->a.fi = 0;
+      R->a.align = A_LEFT;
+      R->a.spacing = 0;
+      R->a.ntab = 0;
+      R->a.tdec = R->a.tq = 0;
+      xpara = xdef;
+      R->now = xpara;
+      if(self) {
+        ok = text('\n');
+      }
+    } else {
+      ok = text(xtbl ? ' ' : '\n');
+    }
+  } else if(xis("w:pPr")) {
+    xppr = !close && !self;
+  } else if(xis("w:rPr")) {
+    xrskip = !close && !self && xppr;   /* (the paragraph mark's: not a run's) */
+  } else if(xis("w:r")) {
+    if(!close) {
+      R->now.fam = xpara.fam;
+      R->now.pt = xpara.pt;
+      R->now.sty = xpara.sty;
+    }
+  } else if(xis("w:t") || xis("w:instrText")) {
+    xin = close || self ? 0 : xt[2] == 't' ? 1 : 2;
+  } else if(xis("w:tabs")) {
+    xtabs = !close && !self;
+  } else if(xis("w:tab")) {
+    if(xtabs) {                         /* a tab stop */
+      if(xattr("w:val", v, sizeof(v)) && (n = xnum("w:pos")) > 0 && R->a.ntab < NTAB
+         && strcmp(v, "clear")) {
+        if(!strcmp(v, "decimal")) {
+          R->a.tdec |= 1 << R->a.ntab;
+        }
+        R->a.tab[R->a.ntab++] = n;
+      }
+    } else if(!xppr && !xskip) {
+      ok = text('\t');
+    }
+  } else if(xis("w:br") || xis("w:cr")) {
+    if(!xskip) {
+      ok = text(xattr("w:type", v, sizeof(v)) && !strcmp(v, "page") ? PB : '\n');
+    }
+  } else if(xis("w:jc")) {
+    if(xattr("w:val", v, sizeof(v))) {
+      R->a.align = v[0] == 'c' ? A_CENTER : (v[0] == 'r' || v[0] == 'e') ? A_RIGHT :
+        (v[0] == 'b' || v[0] == 'd') ? A_JUST : A_LEFT;
+    }
+  } else if(xis("w:ind")) {
+    if((n = xnum("w:left")) >= 0 || (n = xnum("w:start")) >= 0) R->a.li = n;
+    if((n = xnum("w:right")) >= 0 || (n = xnum("w:end")) >= 0) R->a.ri = n;
+    if((n = xnum("w:firstLine")) >= 0) R->a.fi = n;
+    if((n = xnum("w:hanging")) >= 0) R->a.fi = -n;
+  } else if(xis("w:spacing")) {
+    if((n = xnum("w:line")) > 0 && !(xattr("w:lineRule", v, sizeof(v)) && strcmp(v, "auto"))) {
+      R->a.spacing = n >= 450 ? 2 : n >= 330 ? 1 : 0;
+    }
+  } else if(xis("w:pStyle")) {          /* headings: bigger and bold */
+    if(xattr("w:val", v, sizeof(v))) {
+      unsigned char h = (v[0] | 32) == 'h' && v[1] == 'e' ? v[7] - '0' : (v[0] | 32) == 't' && v[1] == 'i' ? 0 : 9;
+      if(h <= 3) {
+        xpara.sty |= S_BOLD;
+        xpara.pt = h == 0 ? 24 : h == 1 ? 18 : h == 2 ? 14 : 12;
+        R->now = xpara;
+      }
+    }
+  } else if(!xrskip && xis("w:b")) {
+    xstyle(S_BOLD, xon());
+  } else if(!xrskip && xis("w:i")) {
+    xstyle(S_ITALIC, xon());
+  } else if(!xrskip && xis("w:outline")) {
+    xstyle(S_OUTLINE, xon());
+  } else if(!xrskip && xis("w:u")) {
+    xstyle(S_UNDER, !(xattr("w:val", v, sizeof(v)) && !strcmp(v, "none")));
+  } else if(!xrskip && xis("w:vertAlign") && xattr("w:val", v, sizeof(v))) {
+    R->now.sty &= ~(S_SUPER | S_SUB);
+    R->now.sty |= v[0] == 's' && v[1] == 'u' && v[2] == 'p' ? S_SUPER : v[0] == 's' ? S_SUB : 0;
+  } else if(!xrskip && xis("w:sz") && (n = xnum("w:val")) > 0) {
+    R->now.pt = n < 8 ? 4 : n > 144 ? 72 : (unsigned char)(n / 2);
+  } else if(!xrskip && xis("w:rFonts") && xattr("w:ascii", v, sizeof(v))) {
+    unsigned char i, k = 0;
+    for(i = 0; v[i] && k < sizeof(R->fname) - 1; ++i) {
+      if(v[i] != ' ') {
+        R->fname[k++] = v[i] | ((v[i] >= 'A' && v[i] <= 'Z') ? 32 : 0);
+      }
+    }
+    R->fname[k] = 0;
+    R->falt[0] = 0;
+    R->fclass = 0;
+    R->now.fam = fam_by_name();
+  } else if(xis("w:tbl")) {
+    xtbl += close ? (xtbl ? -1 : 0) : 1;
+  } else if(xis("w:tr")) {
+    if(close) {
+      ok = text('\n');
+    } else {
+      xcells = 0;
+    }
+  } else if(xis("w:tc") && !close) {
+    if(xcells++) {
+      ok = text('\t');
+    }
+  } else if(xis("w:fldSimple")) {
+    if(!close) {
+      unsigned char f, i;
+      xattr("w:instr", v, sizeof(v));
+      for(i = 0, R->fnl = 0; v[i] && R->fnl < sizeof(R->fname) - 1; ++i) {
+        if(v[i] != ' ') {
+          R->fname[R->fnl++] = v[i] | ((v[i] >= 'A' && v[i] <= 'Z') ? 32 : 0);
+        }
+      }
+      if((f = xfield()) != 0) {
+        ok = text(f);
+        xskip = !self;
+      }
+    } else {
+      xskip = 0;
+    }
+  } else if(xis("w:fldChar") && xattr("w:fldCharType", v, sizeof(v))) {
+    if(v[0] == 'b') {                   /* begin: the instruction comes */
+      xfld = 1;
+      R->fnl = 0;
+    } else if(v[0] == 's') {            /* separate: the result comes, kept or not */
+      unsigned char f = xfield();
+      if(f != 0) {
+        ok = text(f);
+        xskip = 1;
+      }
+      xfld = 0;
+    } else {
+      xskip = xfld = 0;
+    }
+  } else if(xis("w:pgSz") && (n = xnum("w:w")) > 0) {
+    R->paperw = n;
+  } else if(xis("w:pgMar")) {
+    if((n = xnum("w:left")) >= 0) R->margl = n;
+    if((n = xnum("w:right")) >= 0) R->margr = n;
+  }
+  return ok;
+}
+/* a letter of the text of a run (Unicode) */
+static void
+xchar(unsigned short u)
+{
+  unsigned char c;
+  if(xin == 2) {                        /* a field's instruction */
+    if(u != ' ' && R->fnl < sizeof(R->fname) - 1) {
+      R->fname[R->fnl++] = (char)(u | ((u >= 'A' && u <= 'Z') ? 32 : 0));
+    }
+    return;
+  }
+  if(xskip || u < 32) {
+    return;
+  }
+  c = u < 256 ? (unsigned char)u : u == 0x2018 || u == 0x2019 ? '\'' :
+    u == 0x201c || u == 0x201d ? '"' : u == 0x2013 || u == 0x2014 ? '-' :
+    u == 0x2022 ? 0xb7 : u == 0x20ac ? 'E' : '?';
+  if(!text(c)) {
+    bad = 2;                            /* (full) */
+  }
+}
+static void
+xml_byte(unsigned char c)
+{
+  if(bad) {
+    return;
+  }
+  if(xs == 1) {                         /* a tag */
+    if(c == '>') {
+      xt[xn] = 0;
+      xs = 0;
+      if(!xtag()) {
+        bad = 2;
+      }
+    } else if(xn < sizeof(xt) - 1) {
+      xt[xn++] = c;
+    }
+    return;
+  }
+  if(c == '<') {
+    xs = 1;
+    xn = 0;
+    return;
+  }
+  if(!xin) {
+    return;                             /* (between tags: nothing kept) */
+  }
+  if(xs == 2) {                         /* an entity */
+    if(c != ';' && xen < sizeof(xe) - 1) {
+      xe[xen++] = c;
+      return;
+    }
+    xe[xen] = 0;
+    xs = 0;
+    if(xe[0] == '#') {
+      unsigned short u = 0;
+      unsigned char i, hex = xe[1] == 'x';
+      for(i = hex + 1; xe[i]; ++i) {
+        u = u * (hex ? 16 : 10) + (xe[i] <= '9' ? xe[i] - '0' : (xe[i] | 32) - 'a' + 10);
+      }
+      xchar(u);
+    } else {
+      xchar(!strcmp(xe, "amp") ? '&' : !strcmp(xe, "lt") ? '<' : !strcmp(xe, "gt") ? '>' :
+            !strcmp(xe, "quot") ? '"' : '\'');
+    }
+    return;
+  }
+  if(c == '&') {
+    xs = 2;
+    xen = 0;
+    return;
+  }
+  if(c < 0x80) {                        /* UTF-8 */
+    xchar(c);
+  } else if(c >= 0xc0) {
+    xun = c >= 0xf0 ? 3 : c >= 0xe0 ? 2 : 1;
+    xu = c & (0x3f >> xun);
+  } else if(xun) {
+    xu = xu << 6 | (c & 0x3f);
+    if(--xun == 0) {
+      xchar(xu);
+    }
+  }
+}
+/* the zip's members wanted: where they start, how packed, how long */
+#define ZDOC 0
+#define ZSTY 1
+#define ZHEAD 2
+#define ZFOOT 3
+static unsigned long zoff[4], zsize[4];
+static unsigned char zmeth[4], zhas[4];
+static unsigned char
+zip_dir(void)
+{
+  static const char *const names[4] = {
+    "word/document.xml", "word/styles.xml", "word/header1.xml", "word/footer1.xml"
+  };
+  unsigned char b[46], k;
+  char name[20];
+  long end = lseek(fd, 0, SEEK_END), at;
+  unsigned short n, i, nl;
+  unsigned long cd = 0;
+  /* the end record: its signature in the last bytes (no long comment) */
+  for(at = end - 22; at >= 0 && at >= end - 22 - 256; --at) {
+    lseek(fd, at, SEEK_SET);
+    if(read(fd, b, 22) == 22 && b[0] == 'P' && b[1] == 'K' && b[2] == 5 && b[3] == 6) {
+      cd = b[16] | (unsigned long)b[17] << 8 | (unsigned long)b[18] << 16 | (unsigned long)b[19] << 24;
+      break;
+    }
+  }
+  if(cd == 0) {
+    return 0;
+  }
+  n = b[10] | b[11] << 8;
+  memset(zhas, 0, sizeof(zhas));
+  lseek(fd, cd, SEEK_SET);
+  in_n = in_p = 0;
+  for(i = 0; i < n; ++i) {
+    for(k = 0; k < 46; ++k) {
+      b[k] = (unsigned char)in_byte();
+    }
+    if(b[0] != 'P' || b[1] != 'K' || b[2] != 1 || b[3] != 2) {
+      return 0;
+    }
+    nl = b[28] | b[29] << 8;
+    for(k = 0; k < nl; ++k) {
+      int c = in_byte();
+      if(k < sizeof(name) - 1) {
+        name[k] = (char)c;
+      }
+    }
+    name[k < sizeof(name) - 1 ? k : sizeof(name) - 1] = 0;
+    for(k = 0; k < 4; ++k) {
+      if(nl == strlen(names[k]) && !strcmp(name, names[k])) {
+        zhas[k] = 1;
+        zmeth[k] = b[10];
+        zsize[k] = b[20] | (unsigned long)b[21] << 8 | (unsigned long)b[22] << 16 | (unsigned long)b[23] << 24;
+        zoff[k] = b[42] | (unsigned long)b[43] << 8 | (unsigned long)b[44] << 16 | (unsigned long)b[45] << 24;
+      }
+    }
+    nl = (b[30] | b[31] << 8) + (b[32] | b[33] << 8);   /* extra field, comment */
+    while(nl--) {
+      in_byte();
+    }
+  }
+  return zhas[ZDOC];
+}
+/* member k's XML read */
+static void
+zip_read(unsigned char k)
+{
+  unsigned char h[30], i;
+  lseek(fd, zoff[k], SEEK_SET);
+  in_n = in_p = 0;
+  for(i = 0; i < 30; ++i) {
+    h[i] = (unsigned char)in_byte();
+  }
+  {
+    unsigned short skip = (h[26] | h[27] << 8) + (h[28] | h[29] << 8);   /* name, extra */
+    while(skip--) {
+      in_byte();
+    }
+  }
+  xs = xin = xppr = xrskip = xtabs = xtbl = xskip = xfld = xdd = xun = 0;
+  zleft = zsize[k];
+  zzip = 1;
+  zstop = 0;
+  if(zmeth[k] == 0) {                   /* stored */
+    while(zleft && !bad) {
+      int c = zin();
+      if(c < 0) {
+        break;
+      }
+      xml_byte((unsigned char)c);
+    }
+  } else if(zmeth[k] == 8) {
+    bitbuf = 0;
+    bitcnt = 0;
+    wpos = 0;
+    inflate();
+  } else {
+    bad = 1;
+  }
+}
+static void
+docx(void)
+{
+  unsigned char k;
+  R = malloc(sizeof(*R));
+  win = fmemalloc(32768U);
+  lit = malloc(sizeof(struct huff));
+  dst = malloc(sizeof(struct huff));
+  if(R == NULL || win == NULL || lit == NULL || dst == NULL) {
+    rq->err = "No memory";
+    goto out;
+  }
+  memset(R, 0, sizeof(*R));
+  lb_ = 0;
+  if(!zip_dir()) {
+    rq->err = "Not a .docx (no word/document.xml)";
+    goto out;
+  }
+  R->paperw = 11906;                    /* A4, Word's margins */
+  R->margl = R->margr = 1440;
+  R->uc = 1;
+  R->put = plain;
+  R->start = 1;
+  R->d = 1;
+  xdef = plain;
+  xdef.fam = 4;                         /* (Word's own default: 11 points) */
+  xdef.pt = 11;
+  R->now = xdef;
+  if(zhas[ZSTY]) {
+    xstyles = 1;
+    zip_read(ZSTY);
+    xstyles = 0;
+    bad = 0;
+  }
+  for(k = ZHEAD; k <= ZFOOT; ++k) {     /* the first header and footer */
+    if(zhas[k]) {
+      hf_begin(k - ZHEAD);
+      zip_read(k);
+      R->d = 1;
+      hf_end(k - ZHEAD);
+      bad = 0;
+    }
+  }
+  R->g[1].dest = 0;
+  zip_read(ZDOC);
+  if(bad == 2) {
+    rq->err = "Too long: cut";
+  } else if(bad) {
+    rq->err = "Bad .docx";
+  }
+out:
+  if(R) {
+    if(R->pb != NULL) {
+      fmemfree(R->pb);
+    }
+    free(R);
+  }
+  if(win) fmemfree(win);
+  free(lit);
+  free(dst);
+  lit = dst = NULL;
+  win = NULL;
+}
+
 static void
 rtf(void)
 {
@@ -1352,8 +1876,12 @@ LOADER_INIT_FUNC(wpin_init, arg)
   fd = open(rq->name, O_RDONLY);
   if(fd < 0) {
     rq->err = "Cannot open";
-  } else if(rq->what == WPIN_RTF) {
-    rtf();
+  } else if(rq->what == WPIN_RTF || rq->what == WPIN_DOCX) {
+    if(rq->what == WPIN_RTF) {
+      rtf();
+    } else {
+      docx();
+    }
     close(fd);
     LOADER_UNLOAD();
     return;
