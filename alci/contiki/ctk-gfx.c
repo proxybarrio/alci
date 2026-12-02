@@ -5504,6 +5504,20 @@ bar_tw(unsigned char x0, unsigned char x1)
   }
   return per > 3 ? per - 3 : 0;
 }
+/* a window's title on its button, at most tw letters: "Alci Write" is
+   "Write" where it does not fit */
+static const char *
+bar_title(struct ctk_window *w, unsigned char tw, unsigned char *len)
+{
+  const char *t = w->title;
+  unsigned char l = w->titlelen;
+  if(l > tw && l > 5 && strncmp(t, "Alci ", 5) == 0) {
+    t += 5;
+    l -= 5;
+  }
+  *len = l < tw ? l : tw;
+  return t;
+}
 static void
 bar_draw_windows(struct ctk_menus *menus)
 {
@@ -5514,7 +5528,8 @@ bar_draw_windows(struct ctk_menus *menus)
   gotoxy(x0, 0);
   for(k = 0; k < bn && tw > 0; ++k) {
     struct ctk_window *w = bw[k];
-    unsigned char l = w->titlelen < tw ? w->titlelen : tw;
+    unsigned char l;
+    const char *t = bar_title(w, tw, &l);
     unsigned char f = fg;
     if(w == bw_front) {
 #if defined(MONO)
@@ -5532,7 +5547,7 @@ bar_draw_windows(struct ctk_menus *menus)
       menubar_rows();
     }
     text_cell(' ', f);
-    text(w->title, l, f);
+    text(t, l, f);
     text_cell(' ', f);
     menubar_rows();
     text_cell(' ', fg);
@@ -5639,7 +5654,7 @@ ctk_gfx_bar_at(struct ctk_menus *menus, unsigned char x,
   bar_span(menus, &x0, &x1);
   tw = bar_tw(x0, x1);
   for(k = 0; k < bn && tw > 0; ++k) {
-    l = bw[k]->titlelen < tw ? bw[k]->titlelen : tw;
+    bar_title(bw[k], tw, &l);
     if(x >= x0 && x < x0 + l + 2) {
       *wp = bw[k];
       return 2;
