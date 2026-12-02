@@ -8,5 +8,5 @@ while (<>) {
         /^\s*PRE\s*=\s*(.*)/            && ($pre = $1);
 }
 
-print "\nALCI 0.1: Asymmetric Linux Compact Initiative\n";
+print "\nALCI 0.3: Asymmetric Linux Compact Initiative\n";
 print "based on ELKS ${ver}.${pat}.${sub}${pre} by Alan Cox, Greg Haerr and the ELKS team\n\n";

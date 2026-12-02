@@ -295,7 +295,8 @@ out:
   return err;
 }
 
-/* The directory of the programs from the desktop's own name: /bin/ctk-vga
+/* The directory of the programs: /mnt/lib/ctk/ when a second floppy with
+   them is there; else from the desktop's own name: /bin/ctk-vga
    uses /lib/ctk/, /mnt/bin/ctk-vga (a second floppy) /mnt/lib/ctk/; a
    name without a directory is looked up on the PATH. Kept as it is if
    that directory has no any.lib. */
@@ -307,6 +308,12 @@ ldr_set_dir(const char *argv0)
   char *s;
   unsigned n;
 
+  /* the second floppy of the 720K set, set up in /mnt, has every program
+     (Alci Write is only there): its any.lib first */
+  if(access("/mnt/lib/ctk/any.lib", R_OK) == 0) {
+    strcpy(ldr_dir, "/mnt/lib/ctk/");
+    return;
+  }
   if(strchr(argv0, '/') == NULL) {
     while(path != NULL && *path) {
       e = strchr(path, ':');

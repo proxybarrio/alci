@@ -377,7 +377,7 @@ static void INITPROC kernel_banner(seg_t init, seg_t extra)
     kernel_banner_arch();
     printk("syscaps %x, %uK ram, %d tasks, %d files, %d inodes\n",
         sys_caps, memend >> 6, max_tasks, nr_file, nr_inode);
-    printk("ALCI 0.1: Asymmetric Linux Compact Initiative\n");
+    printk("ALCI 0.3: Asymmetric Linux Compact Initiative\n");
     printk("ELKS %s (%u text, %u ftext, %u data, %u bss, %u heap)\n",
            system_utsname.release,
            (unsigned)_endtext, (unsigned)_endftext, (unsigned)_enddata,

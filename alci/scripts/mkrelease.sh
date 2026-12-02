@@ -37,12 +37,6 @@ kernel alci/elks.config
 make -C image fd360-minix fd720-minix fd1200-minix fd1440-minix >> $LOG 2>&1
 cp image/fd360-minix.img  $OUT/$N-fd360.img
 cp image/fd720-minix.img  $OUT/$N-fd720-disk1.img
-# room for the desktop and Alci Write on disk 1: network programs a
-# first start does without go to disks 2 and 3 (mkextra takes every
-# file of the 1.44M image that disk 1 lacks)
-for f in ftpd ftp diff urlget traceroute audiorcv telnet netcat; do
-  $MFS $OUT/$N-fd720-disk1.img rm /bin/$f > /dev/null 2>&1 || true
-done
 cp image/fd1200-minix.img $OUT/$N-fd1200.img
 # and on the 1.2M, the desktop and Alci Write in place of four toys
 # (on the 1.44M, the 720K disks and the hard disk image)
@@ -78,9 +72,17 @@ screen() {    # screen <desktop>: its screen, as in icons-<screen>.bin
 ALL="desk ctk ctk-ega ctk-cga4 ctk-vga ctk-mcga ctk-herc ctk-t1200 ctk-tandy ctk-tandy4 ctk-att ctk-ega2 ctk-vga2"
 SCREENS=$(for f in $ALL; do [ $f = desk ] || screen $f; done)
 mklib() {     # mklib <out> <screen>...: the desktop's programs and these icons
-  local o=$1 t i=""; shift
+  # (with LITE set, without Alci Write: 720K disk 1 has no room for it, the
+  # desktop takes it from disk 2 when that disk is set up in /mnt)
+  local o=$1 t i="" p prg=alci/contiki/programs; shift
   for t in "$@"; do i="$i alci/contiki/lib/icons-$t.bin"; done
-  python3 alci/contiki/tools/mklib.py $o $(ls alci/contiki/lib/*.prg) $i alci/contiki/programs > /dev/null
+  p=$(ls alci/contiki/lib/*.prg)
+  if [ -n "$LITE" ]; then
+    p=$(echo "$p" | grep -v '/wp\.prg$' | grep -v '/wpin\.prg$')
+    mkdir -p $CTK/lite; prg=$CTK/lite/programs
+    grep -v '^Alci Write|' alci/contiki/programs > $prg
+  fi
+  python3 alci/contiki/tools/mklib.py $o $p $i $prg > /dev/null
 }
 mklib $CTK/full.lib $SCREENS
 desktop() {   # desktop <image> <must|fit> <own|all> <KB kept free> <program>...
@@ -160,7 +162,7 @@ alci/scripts/mkextra.sh $OUT/$N-fd720-disk1.img $OUT/$N-fd1440.img \
   $OUT/$N-fd720-disk2.img $OUT/$N-fd720-disk3.img \
   $(( $(cd $CTK && kbytes $DISK2) + $(kbytes $CTK/full.lib) + 2 ))
 $MFS $OUT/$N-fd720-disk1.img cp $CTK/dos /bin/dos > /dev/null
-desktop $OUT/$N-fd720-disk1.img must own 32 desk ctk
+LITE=1 desktop $OUT/$N-fd720-disk1.img must own 20 desk ctk
 desktop $OUT/$N-fd720-disk2.img must all 8 $DISK2
 # the larger floppies hold everything else: CGA and VGA only (a 720K
 # disk 2 in the same drive has the others, as the hard disk image)
@@ -177,7 +179,7 @@ done
 # the 1.44M keeps 12 KB free instead of 16, so that VGA fits too
 desktop $OUT/$N-fd1440.img must own 12 desk ctk
 desktop $OUT/$N-fd1440.img must own 12 ctk-vga
-fonts $OUT/$N-fd720-disk1.img 32 $FONTS
+# (no fonts on disk 1: Alci Write is on disk 2)
 fonts $OUT/$N-fd1200.img 16 $FONTS
 fonts $OUT/$N-fd1440.img 12 $FONTS
 
@@ -300,7 +302,7 @@ for i in $OUT/$N-fd*.img $CTK/hd.img; do
   *fd1200.img) [ $fi -ge 16 ] && [ $fb -ge 16 ] || { echo "  too little free room"; exit 1; } ;;
   *fd1440.img) [ $fi -ge 16 ] && [ $fb -ge 12 ] || { echo "  too little free room"; exit 1; } ;;
   # the first 720K disk: the kernel grew with B2, B3 and F1 (M11)
-  *fd720-disk1.img) [ $fi -ge 16 ] && [ $fb -ge 24 ] || { echo "  too little free room"; exit 1; } ;;
+  *fd720-disk1.img) [ $fi -ge 16 ] && [ $fb -ge 20 ] || { echo "  too little free room"; exit 1; } ;;
   *) [ $fi -ge 16 ] && [ $fb -ge 32 ] || { echo "  too little free room"; exit 1; } ;;
   esac
 done
