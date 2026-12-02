@@ -1,6 +1,6 @@
 # Alci desktop icons
 
-Icons for the 16 programs of the Contiki 1.x desktop, one set for each
+Icons for the 16 programs of the Contiki 1.x desktop and for Alci Write, one set for each
 screen family (see `alci/docs/screens.md` for the pixel shapes). On the
 8088 the icons keep the idea of the Contiki originals, only cleaner; the
 stronger the screen, the more refined the drawing, with the same idea.
@@ -36,6 +36,11 @@ The 32x24 sets of the 320x200 screens are reduced from their 40x32 sets by
 four without mixing colours, and draws the calculator again.
 The Hercules palette entry (mint green) is only for previews: the colour
 is the monitor's phosphor.
+
+Alci Write's icon, `write` (a typewriter, a sheet and a fountain pen), is
+drawn for every set by `src/write/render.py`: one drawing in a 100x100 box
+placed on each set's pixels, lines one pixel wide there, in the colours of
+the set's palette; its 32x24 forms come from `tools/shrink32x24.py`.
 
 The names are those of the Contiki programs: `about`, `calculator`,
 `dhcp`, `directory`, `editor`, `email`, `ftp`, `irc`, `netconf`,
@@ -83,6 +88,8 @@ The names are those of the Contiki programs: `about`, `calculator`,
 ## Rebuilding
 
     python3 src/cga/render.py png        # the two hand-drawn CGA sets
+    python3 src/write/render.py png      # Alci Write's icon in every set
+    python3 tools/shrink32x24.py         # the 32x24 sets
     python3 tools/mkicons.py png out     # .h and .ais from the PNGs
     python3 tools/preview.py png preview.png
 

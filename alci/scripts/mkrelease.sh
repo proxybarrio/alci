@@ -37,7 +37,18 @@ kernel alci/elks.config
 make -C image fd360-minix fd720-minix fd1200-minix fd1440-minix >> $LOG 2>&1
 cp image/fd360-minix.img  $OUT/$N-fd360.img
 cp image/fd720-minix.img  $OUT/$N-fd720-disk1.img
+# room for the desktop and Alci Write on disk 1: network programs a
+# first start does without go to disks 2 and 3 (mkextra takes every
+# file of the 1.44M image that disk 1 lacks)
+for f in ftpd ftp diff urlget traceroute audiorcv telnet netcat; do
+  $MFS $OUT/$N-fd720-disk1.img rm /bin/$f > /dev/null 2>&1 || true
+done
 cp image/fd1200-minix.img $OUT/$N-fd1200.img
+# and on the 1.2M, the desktop and Alci Write in place of four toys
+# (on the 1.44M, the 720K disks and the hard disk image)
+for f in ttyclock invaders sl ttypong; do
+  $MFS $OUT/$N-fd1200.img rm /bin/$f > /dev/null 2>&1 || true
+done
 cp image/fd1440-minix.img $OUT/$N-fd1440.img
 echo "Contiki desktop"
 make -C alci/contiki fetch >> $LOG 2>&1
@@ -158,6 +169,11 @@ desktop $OUT/$N-fd1200.img fit own 16 ctk-vga
 # test_libc, a developers' test, only on the 720K extra disks (mkextra
 # took it from the 1.44M above): its 33 KB leave room for VGA there
 ! has $OUT/$N-fd1440.img /bin/test_libc || $MFS $OUT/$N-fd1440.img rm /bin/test_libc > /dev/null
+# the same four toys make room for the VGA desktop on the 1.44M (they
+# stay on the 720K disks, taken from it above, and on the hard disk)
+for f in ttyclock invaders sl ttypong; do
+  $MFS $OUT/$N-fd1440.img rm /bin/$f > /dev/null 2>&1 || true
+done
 # the 1.44M keeps 12 KB free instead of 16, so that VGA fits too
 desktop $OUT/$N-fd1440.img must own 12 desk ctk
 desktop $OUT/$N-fd1440.img must own 12 ctk-vga

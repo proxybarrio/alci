@@ -34,7 +34,7 @@ import sys
 from PIL import Image
 
 NAMES = ['about', 'calculator', 'dhcp', 'directory', 'editor', 'email', 'ftp', 'irc',
-         'netconf', 'processes', 'shell', 'telnet', 'telnetd', 'vnc', 'www', 'webserver']
+         'netconf', 'processes', 'shell', 'telnet', 'telnetd', 'vnc', 'www', 'webserver', 'write']
 
 # set name: (bits per pixel, cell width, cell height, paper index)
 SETS = {

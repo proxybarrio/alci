@@ -7,7 +7,7 @@ import sys
 from PIL import Image, ImageDraw, ImageFont
 
 NAMES = ['about', 'calculator', 'dhcp', 'directory', 'editor', 'email', 'ftp', 'irc',
-         'netconf', 'processes', 'shell', 'telnet', 'telnetd', 'vnc', 'www', 'webserver']
+         'netconf', 'processes', 'shell', 'telnet', 'telnetd', 'vnc', 'www', 'webserver', 'write']
 # set, title, horizontal and vertical scale (pixel shape), background
 ROWS = [
     ('cga640-mono', 'CGA 640x200, 2 colours, 80x32', 1, 2.4, (255, 255, 255)),

@@ -4791,6 +4791,10 @@ icon(struct ctk_widget *w, unsigned char xpos, unsigned char ypos,
     }
   }
 #endif
+  if(len > GFX_ICON_CW && strncmp(title, "Alci ", 5) == 0) {
+    title += 5;                         /* "Alci Write" -> "Write" */
+    len -= 5;
+  }
   if(len > GFX_ICON_CW) {
     for(i = 0; i < len && title[i] != ' '; ++i) ;
     len = i;

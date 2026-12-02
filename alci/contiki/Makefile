@@ -43,7 +43,7 @@ LIBS = lib/any.lib
 IMPS = $(MODS:%=obj-mod/%.imp)
 SRCS_col = $(COMMON) ctk-gfx.c
 # the desktop icons, read at start from icons-<screen>.bin in any.lib
-ICONS = directory editor shell calculator about www
+ICONS = directory editor shell calculator about www write
 TARGETS = cga cga4 ega vga mcga
 PROGS = desk ctk ctk-cga4 ctk-ega ctk-vga ctk-mcga ctk-tandy ctk-tandy4 ctk-herc ctk-att ctk-ega2 ctk-vga2 ctk-t1200
 

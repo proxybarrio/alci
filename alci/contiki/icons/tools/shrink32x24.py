@@ -16,7 +16,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PNG = os.path.join(HERE, '..', 'png')
 SETS = ['cga320-4col', 'tandy320-16col', 'mcga320-256col']
 NAMES = ['about', 'calculator', 'directory', 'editor', 'email', 'ftp', 'irc', 'netconf',
-         'processes', 'shell', 'telnet', 'telnetd', 'vnc', 'webserver', 'www', 'dhcp']
+         'processes', 'shell', 'telnet', 'telnetd', 'vnc', 'webserver', 'www', 'dhcp', 'write']
 SYM = {'+': ["...#...", "...#...", "#######", "...#...", "...#..."],
        '-': [".......", ".......", "#######", ".......", "......."],
        'x': ["##...##", ".##.##.", "..###..", ".##.##.", "##...##"],
