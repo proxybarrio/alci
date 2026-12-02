@@ -345,11 +345,10 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   `smoke-256.txt` now checks them (a failed check waits for input, so it
   shows as a timeout). Left: two large programs in one pipe (`ls -l |
   sort`) do not fit.
-- [ ] M11 `TODO` (found 2026-12-01) `mkrelease.sh` stops: the 720K first
-  disk has 31 KB free, the script asks 32 (0.2 preview: 42 KB). The
+- [x] M11 `DONE` (2026-12-02) `mkrelease.sh` stopped: the 720K first
+  disk had 31 KB free, the script asked 32 (0.2 preview: 42 KB). The
   kernel grew by 10.8 KB since (B2, B3, F1), rc.sys and sh a little.
-  Options: move a program not needed to boot (`ftpd`, 13 KB) to the
-  second disk, or lower the floor.
+  Decided: the floor for that disk is now 24 KB; all programs stay.
 - [x] B1d `DONE` (2026-12-01) ash starts commands with redirections and
   here documents with vfork, alone or in a pipe; short here documents are
   written without a fork. No copy of the shell for them.

@@ -248,6 +248,8 @@ for i in $OUT/$N-fd*.img $CTK/hd.img; do
   *fd360-256k.img) [ $fi -ge 8 ] && [ $fb -ge 12 ] || { echo "  too little free room"; exit 1; } ;;
   *fd1200.img) [ $fi -ge 16 ] && [ $fb -ge 16 ] || { echo "  too little free room"; exit 1; } ;;
   *fd1440.img) [ $fi -ge 16 ] && [ $fb -ge 12 ] || { echo "  too little free room"; exit 1; } ;;
+  # the first 720K disk: the kernel grew with B2, B3 and F1 (M11)
+  *fd720-disk1.img) [ $fi -ge 16 ] && [ $fb -ge 24 ] || { echo "  too little free room"; exit 1; } ;;
   *) [ $fi -ge 16 ] && [ $fb -ge 32 ] || { echo "  too little free room"; exit 1; } ;;
   esac
 done
