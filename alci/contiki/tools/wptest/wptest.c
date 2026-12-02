@@ -90,7 +90,13 @@ signature(unsigned long *n)
   struct sg *a = malloc(sizeof(*a) * (len + 1));
   unsigned long p, k = 0; unsigned char m; struct st t = plain;
   for (p = 0; p < len; ++p) {
-    if ((m = code_at(p, &t)) != 0) { p += m - 1; continue; }
+    if ((m = code_at(p, &t)) != 0) {
+      if (char_at(p) == PIC && pic_n < npic) {   /* a picture: its size and a sum of its bits */
+        struct pic *q = &pics[pic_n]; unsigned i, sum = 0;
+        for (i = 0; i < ((q->w + 7) / 8) * q->h; ++i) sum = sum * 31 + q->bits[i];
+        a[k].c = PIC; a[k].fam = q->w; a[k].pt = q->h; a[k].sty = sum; a[k].r = t.r; ++k;
+      }
+      p += m - 1; continue; }
     a[k].c = char_at(p); a[k].fam = t.fam; a[k].pt = t.pt; a[k].sty = t.sty; a[k].r = t.r; ++k;
   }
   *n = k;
@@ -161,6 +167,15 @@ main(int argc, char **argv)
   srand(seed);
   wp_init(NULL);
   wp_eventhandler(EK_EVENT_INIT, NULL);
+  if (getenv("WPIMG")) {                /* a picture read by the importer, to /tmp/wpimg.pbm */
+    static struct wpin rq; FILE *o;
+    memset(&rq, 0, sizeof(rq)); rq.magic = WPIN_MAGIC; rq.what = WPIN_PICTURE; rq.name = getenv("WPIMG");
+    rq.maxw = getenv("WPMW") ? atoi(getenv("WPMW")) : 480; rq.maxh = 200;
+    wpin_init((char *)&rq);
+    if (rq.err) { printf("%s\n", rq.err); return 1; }
+    o = fopen("/tmp/wpimg.pbm", "wb"); fprintf(o, "P4\n%u %u\n", rq.w, rq.h); fwrite(rq.bits, (rq.w + 7) / 8, rq.h, o); fclose(o);
+    printf("%u x %u\n", rq.w, rq.h); return 0;
+  }
   if (getenv("WPLOAD")) {               /* a file opened, the view drawn to /tmp/wpview.pbm */
     FILE *o; unsigned long p;
     load(getenv("WPLOAD"));
@@ -168,6 +183,12 @@ main(int argc, char **argv)
     printf("%s, %lu bytes, rtf %d, header %u footer %u, title %d first %u\n", message ? message : "read", len, rtf, hf_len(0), hf_len(1), titlepg, pg1);
     for (p = 0; p < len && p < 600; ++p) { unsigned char c = char_at(p); if (c < 32 && c != '\n') printf("<%x>", c); else putchar(c); }
     printf("\n");
+    if (getenv("WPPIC")) {              /* a picture put in at the cursor: a ring */
+      unsigned short w = 80, h = 60, bw = 10, x, y; unsigned char *b = calloc(bw * h, 1);
+      for (y = 0; y < h; ++y) for (x = 0; x < w; ++x) { int dx = x - 40, dy = y - 30, r = dx * dx + dy * dy;
+        if ((r > 400 && r < 800) || x == 0 || y == 0 || x == w - 1 || y == h - 1) b[y * bw + x / 8] |= 0x80 >> (x % 8); }
+      cur = out_of_code(atoi(getenv("WPPIC"))); pic_put(b, w, h);
+    }
     if (getenv("WPSAVE")) { strcpy(filename, getenv("WPSAVE")); store(); }
     if (getenv("WPPDF")) { write_pdf(getenv("WPPDF")); printf("%s\n", message); }
     if (getenv("WPPV")) {               /* the preview of page WPPV to /tmp/wppv.pbm */
@@ -214,7 +235,7 @@ main(int argc, char **argv)
       k = sk[rand() % 16]; if (k == 0x01 && rand() % 4) k = CH_SHIFT_RIGHT; }
     else if (r < 97) k = CH_TAB;
     else if (r < 98) { int q = rand() % 6; k = q < 2 ? 0x05 : q < 4 ? 0x10 : q == 4 ? CH_F2 : (rand() & 1 ? CH_F7 : CH_F8); }
-    else if (r < 99) { int q = rand() % 19; k = q < 10 ? 2000 : q < 12 ? 2001 : q < 13 ? CH_F4 : q < 14 ? 2002 : q < 16 ? 2003 : rand() & 1 ? CH_F9 : CH_F10; }
+    else if (r < 99) { int q = rand() % 20; k = q < 10 ? 2000 : q < 12 ? 2001 : q < 13 ? CH_F4 : q < 14 ? 2002 : q < 16 ? 2003 : q < 17 ? 2004 : rand() & 1 ? CH_F9 : CH_F10; }
     else k = rand() % 3 ? CH_HOME : CH_END;
     if (k == 2000) {                    /* a ruler: margins and tabs at random */
       struct st t; int i, n = rand() % 4, x = 0;
@@ -241,6 +262,13 @@ main(int argc, char **argv)
       }
       cursor_show(); cursor_off(); k = 0;
       if (cur > len) { printf("step %d: cursor %lu past %lu\n", i, cur, len); return 1; }
+    }
+    if (k == 2004) {                    /* a picture, made up */
+      unsigned short w = 1 + rand() % 120, h = 1 + rand() % 60, bw = (w + 7) / 8, j;
+      unsigned char *b = malloc(bw * h);
+      for (j = 0; j < bw * h; ++j) b[j] = rand();
+      cursor_off(); pic_put(b, w, h); cursor_show(); cursor_off(); k = 0;
+      if (rand() % 4 == 0) { pic_hide = !pic_hide; refresh(ls[0]); cursor_show(); cursor_off(); }
     }
     if (k == 2003) {                    /* an action undone and redone: the text as before, as after */
       static const unsigned short ak[] = {CH_ENTER, CH_DEL, CH_DELFWD, 0x02, 0x16, 0x18, CH_TAB, 'x', 0x05, 0x10, 0x07, CH_F2};

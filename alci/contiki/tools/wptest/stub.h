@@ -53,6 +53,9 @@ struct ctk_label { int w; char *t; }; struct ctk_bitmap { int x; };
 #define CTK_BITMAP_NEW(a,b,c,d,e,f)
 #define LOADER_INIT_FUNC(n, a) void n(char *a)
 #define LOADER_UNLOAD()
+/* the importer (wpin.c, linked in): started as the loader would */
+void wpin_init(char *arg);
+#define LOADER_LOAD(n, a) (strcmp(n, "wpin.prg") == 0 ? wpin_init(a) : (void)0)
 #define fmemalloc(n) malloc(n)
 #define fmemfree(p) free(p)
 #define fmemset memset

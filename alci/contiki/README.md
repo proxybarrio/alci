@@ -66,7 +66,9 @@ F10, with fields for the page, the date and the time, and a page dialog
 (F4) for going to a page, the first page's number and a title page (3i,
 3j). Ctrl-F searches and replaces (3k). Ctrl-W shows the whole page as
 printed, Ctrl-P there prints it to PDF (3l). Ctrl-Z undoes, Ctrl-Y
-redoes; the File button opens the file menu (3m).
+redoes; the File button opens the file menu (3m), with Picture... to put
+in a PNG, BMP or PBM picture; files and pictures are read by the importer,
+`wpin.prg`, loaded when needed (3n).
 `ctk -W` opens it, `ctk -Bw` times it, `tools/wptest` tests its engine on
 the PC. Design and results in `alci/docs/wp.md`.
 

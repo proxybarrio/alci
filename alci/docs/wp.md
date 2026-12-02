@@ -592,6 +592,44 @@ Done in this step:
   text byte for byte against the text before and after it, and presses
   Ctrl-Z and Ctrl-Y among the other keys.
 
+## 3n. Pictures, and the importer (2026-12-02)
+
+- Pictures in the text, as geoWrite's photo scraps: one bit a pixel, up
+  to the page's width less 16 pixels and 200 pixels high, held in far
+  memory (64 at most). In the text a picture is a code as long as a font
+  code: PIC (0x1C), its number in two bytes, 32, END; it stands on the
+  baseline like a big letter, so a line grows to hold it, and a line may
+  break before or after it. The cursor steps over it, Backspace and
+  Delete take it out, copy and paste and undo carry it.
+- File menu, Picture...: a PNG (any colour type and depth, not
+  interlaced), a BMP (1, 4, 8, 24 or 32 bits, not packed) or a Netpbm
+  file (PBM, PGM, PPM) is read, shrunk by a whole factor to fit,
+  turned grey and dithered (Floyd and Steinberg) to one bit.
+- The page dialog (F4) shows pictures or only their frames (geoWrite's
+  "hide pictures", for speed); the preview and the PDF always show them.
+  The preview samples a picture's pixels instead of inking a shrunk pixel
+  for any ink in its block, so that greys stay grey.
+- RTF: a picture is written as a PNG (`\pngblip`, deflate blocks stored,
+  not packed), which Word and LibreOffice read; read back from the same.
+  PDF: an image mask in place. LibreOffice keeps a raised letter raised
+  past `\plain` and loses what follows it, so the writer now says
+  `\nosupersub` after a raised or lowered letter (found when the RTF was
+  opened in LibreOffice, `soffice --convert-to`).
+- The code reached the limit of a program (64 KB less the room the
+  module builder moves it by: about 56 KB). Reading files moved into the
+  importer, `wpin.prg` (`wpin.c`), a program of its own that the word
+  processor loads when it needs it (`LOADER_LOAD` with a request,
+  `wpin.h`): it reads RTF straight into the word processor's text (the
+  blocks, the header and footer, the pictures, through pointers: both
+  share the desktop's data segment) and reads picture files. Its inflate
+  follows RFC 1951 as Mark Adler's puff does (written here). What the
+  two share is in `wpcore.h`. `wp.prg` 50 KB (51 KB of code), `wpin.prg`
+  13 KB.
+- `tools/wptest` puts in made-up pictures at random, hides and shows
+  them, and checks them through the RTF round trip (size and bits);
+  it links `wpin.c` and starts it as the loader would. With `WPIMG` it
+  reads a picture file and writes what came out.
+
 ## 4. Licences
 
 - PC/GEOS code (Apache 2.0): logic rewritten in C, the file keeps the

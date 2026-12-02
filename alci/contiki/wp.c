@@ -52,6 +52,8 @@
 #include "ctk-draw.h"
 #include "filedlg.h"
 #include "desk.h"
+#include "wpcore.h"
+#include "wpin.h"
 
 void ctk_gfx_bitmap_part(struct ctk_widget *w, unsigned char x1, unsigned char y1,
                          unsigned char x2, unsigned char y2);
@@ -85,10 +87,12 @@ static struct ctk_button m_rename = {CTK_BUTTON(0, 3, 9, "Rename...")};
 static struct ctk_button m_revert = {CTK_BUTTON(0, 4, 9, "Revert   ")};
 static struct ctk_button m_new = {CTK_BUTTON(0, 5, 9, "New      ")};
 static struct ctk_button m_print = {CTK_BUTTON(0, 6, 9, "Print... ")};
-static struct ctk_button m_back = {CTK_BUTTON(0, 7, 9, "Back     ")};
+static struct ctk_button m_pict = {CTK_BUTTON(0, 7, 9, "Picture..")};
+static struct ctk_button m_back = {CTK_BUTTON(0, 8, 9, "Back     ")};
 static struct ctk_button *const mitems[] = {
-  &m_open, &m_save, &m_saveas, &m_rename, &m_revert, &m_new, &m_print, &m_back
+  &m_open, &m_save, &m_saveas, &m_rename, &m_revert, &m_new, &m_print, &m_pict, &m_back
 };
+#define NMENU 9
 static unsigned char fmenu_open, fmsel;
 static void ask(unsigned char a);
 static void redisplay(void);
@@ -115,9 +119,11 @@ static struct ctk_textentry pgfe = {CTK_TEXTENTRY_INPUT(13, 1, 5, 1, pgfirst, 5,
 static struct ctk_label pglab3 = {CTK_LABEL(0, 2, 13, 1, "Title page")};
 static struct ctk_button pgtbut = {CTK_BUTTON(13, 2, 3, "No ")};
 static struct ctk_label pglab4 = {CTK_LABEL(0, 3, 21, 1, "(page 1 without them)")};
-static struct ctk_button pgok = {CTK_BUTTON(0, 5, 2, "OK")};
-static struct ctk_button pgback = {CTK_BUTTON(6, 5, 4, "Back")};
-static unsigned char pgopen, pgtitle, pgfresh;
+static struct ctk_label pglab5 = {CTK_LABEL(0, 4, 13, 1, "Pictures")};
+static struct ctk_button pgpbut = {CTK_BUTTON(13, 4, 5, "Shown")};
+static struct ctk_button pgok = {CTK_BUTTON(0, 6, 2, "OK")};
+static struct ctk_button pgback = {CTK_BUTTON(6, 6, 4, "Back")};
+static unsigned char pgopen, pgtitle, pgfresh, pghide;
 /* the first number typed: it replaces the one shown */
 static unsigned char
 pg_input(ctk_arch_key_t c, struct ctk_textentry *t)
@@ -162,12 +168,6 @@ static const char *message;
 /*---------------------------------------------------------------------------*/
 /* The text */
 
-#define BLK 2048                        /* a block of text */
-#define AREA 16384U                     /* far memory taken at a time */
-#define MAXBLK 192                      /* blocks: up to 384 KB of text */
-#define MAXAREA (MAXBLK * (unsigned long)BLK / AREA)
-#define FILL (BLK * 3 / 4)              /* a block filled from a file */
-
 static char __far *area[MAXAREA];
 static unsigned char nareas;
 static char __far *freelist;            /* free blocks, linked by their start */
@@ -180,13 +180,12 @@ static unsigned long pdirty = 0xffffffffUL;     /* the first change the pages ha
 static unsigned short cb;               /* the last block found */
 static unsigned long cbstart;           /* where it starts */
 static unsigned char hf_on;             /* the text in the engine: 0 the text, 1 the header, 2 the footer */
-#define HMB 8                           /* a header or footer: up to 8 blocks */
-struct hftext {
-  char __far *b[HMB];
-  unsigned short l[HMB];
-  unsigned char n;                      /* blocks; 0: none yet */
-};
 static struct hftext hf[2];
+static struct pic pics[MAXPIC];
+static unsigned char npic, pic_n;       /* pictures; the one of the code read last */
+static unsigned char pic_hide;          /* pictures shown as frames */
+#define PIC_W (pic_n < npic ? pics[pic_n].w : 0)
+#define PIC_H (pic_n < npic ? pics[pic_n].h : 0)
 
 #ifndef __ia16__                        /* the engine tested on a PC */
 #define fmove(d, s, n) memmove(d, s, n)
@@ -265,6 +264,11 @@ free_all(void)
   nblk = 0;
   len = 0;
   hf[0].n = hf[1].n = 0;
+  while(npic > 0) {
+    if(pics[--npic].bits != NULL) {
+      fmemfree(pics[npic].bits);
+    }
+  }
   cb = 0;
   cbstart = 0;
 }
@@ -543,51 +547,6 @@ hf_len(unsigned char i)
   return n;
 }
 
-/*---------------------------------------------------------------------------*/
-/* Formatting in the text (geoWrite's way): ESC, font + 32, point size + 32,
-   style + 64, END. The bytes inside are never below 32, so a search for a
-   new line never stops in one; the two marks at its ends let the cursor
-   step over a code either way and tell where one starts and ends. */
-
-#define ESC 0x17                        /* a code starts */
-#define END 0x18                        /* and ends */
-#define RULER 0x19                      /* a ruler code starts */
-#define CODE 5
-#define S_BOLD 1
-#define S_ITALIC 2
-#define S_UNDER 4
-#define S_OUTLINE 8
-#define S_SUPER 16                      /* raised, a smaller size */
-#define S_SUB 32                        /* lowered, a smaller size */
-
-/* The ruler of a paragraph (geoWrite's ruler escape): in pixels, left
-   margin and first line from the page's left edge, the right margin from
-   its right edge; alignment and spacing; tab stops (0: none). In the
-   text: RULER, each value in two bytes of six bits + 64, END (25 bytes,
-   no byte inside below 64). A ruler code only ever opens a paragraph and
-   holds for the paragraphs after it up to the next one. */
-#define NTAB 8
-#define RLEN 25
-#define A_LEFT 0
-#define A_CENTER 1
-#define A_RIGHT 2
-#define A_JUST 3
-struct ruler {
-  unsigned short left, right, indent;
-  unsigned char align, spacing;         /* spacing: 0 single, 1 one and a half, 2 double */
-  unsigned short tab[NTAB];             /* left to right, 0s at the end */
-};
-struct st {
-  unsigned char fam, pt, sty;
-  struct ruler r;
-};
-static const struct st plain = {1, 12, 0, {8, 8, 8, A_LEFT, 0, {0}}};  /* University 12 */
-
-static unsigned char
-font_eq(const struct st *a, const struct st *b)
-{
-  return a->fam == b->fam && a->pt == b->pt && a->sty == b->sty;
-}
 static unsigned char
 st_eq(const struct st *a, const struct st *b)
 {
@@ -607,21 +566,6 @@ ruler_get(struct ruler *r, const unsigned char *a)
     r->tab[i] = ((a[7 + 2 * i] - 64) << 6) | (a[8 + 2 * i] - 64);
   }
 }
-static void
-ruler_put(const struct ruler *r, unsigned char *a)
-{
-  unsigned char i;
-  a[0] = RULER;
-  a[1] = 64 + (r->left >> 6); a[2] = 64 + (r->left & 63);
-  a[3] = 64 + (r->right >> 6); a[4] = 64 + (r->right & 63);
-  a[5] = 64 + (r->indent >> 6); a[6] = 64 + (r->indent & 63);
-  a[7] = 64 + r->align + (r->spacing << 2);
-  for(i = 0; i < NTAB; ++i) {
-    a[8 + 2 * i] = 64 + (r->tab[i] >> 6);
-    a[9 + 2 * i] = 64 + (r->tab[i] & 63);
-  }
-  a[RLEN - 1] = END;
-}
 /* the code (font or ruler) starting at p read into *s: its length, 0 if
    none starts there */
 static unsigned char
@@ -632,6 +576,10 @@ code_at(unsigned long p, struct st *s)
     return 0;
   }
   c = char_at(p);
+  if(c == PIC && p + CODE <= len && char_at(p + CODE - 1) == END) {
+    pic_n = (char_at(p + 1) - 32) << 6 | (char_at(p + 2) - 32);
+    return CODE;
+  }
   if(c == ESC && p + CODE <= len && char_at(p + CODE - 1) == END) {
     s->fam = char_at(p + 1) - 32;
     s->pt = char_at(p + 2) - 32;
@@ -672,7 +620,7 @@ out_of_code(unsigned long p)
   unsigned char k, c;
   for(k = 1; k < RLEN && k <= p; ++k) {
     c = char_at(p - k);
-    if(c == ESC && k < CODE) {
+    if((c == ESC || c == PIC) && k < CODE) {
       return p - k + CODE;
     }
     if(c == RULER) {
@@ -1131,13 +1079,6 @@ static unsigned short pw, ph;           /* in pixels */
    On the screen a gap with a dashed line between pages. */
 static unsigned short pgw, pbh;
 #define GAP 6
-#define PB 0x0c                         /* a page break in the text */
-/* fields, a byte each, shown as what they stand for: the page's number
-   ("#" while edited), today's date, the time */
-#define F_PAGE 0x1d
-#define F_DATE 0x1e
-#define F_TIME 0x1f
-#define ISFIELD(c) ((c) >= F_PAGE && (c) <= F_TIME)
 static unsigned short fld_page;         /* the page drawn; 0: none */
 static char fld_date[12], fld_time[6], fld_num[6];
 static unsigned char titlepg;           /* no header nor footer on the first page */
@@ -1456,7 +1397,7 @@ para_start(unsigned long s, struct st *t)
 static unsigned char
 read_code(unsigned short *b, unsigned short *o, struct st *s)
 {
-  unsigned char a[RLEN], k, n = blk[*b][*o] == RULER ? RLEN : CODE;
+  unsigned char a[RLEN], k, n = blk[*b][*o] == RULER ? RLEN : CODE, pic = blk[*b][*o] == PIC;
   for(k = 0; k < n - 1; ++k) {
     if(++*o >= blen[*b]) {
       ++*b;
@@ -1464,7 +1405,9 @@ read_code(unsigned short *b, unsigned short *o, struct st *s)
     }
     a[k] = blk[*b][*o];
   }
-  if(n == CODE) {
+  if(n == CODE && pic) {
+    pic_n = (a[0] - 32) << 6 | (a[1] - 32);
+  } else if(n == CODE) {
     s->fam = a[0] - 32;
     s->pt = a[1] - 32;
     s->sty = a[2] - 64;
@@ -1473,7 +1416,7 @@ read_code(unsigned short *b, unsigned short *o, struct st *s)
   }
   return n;
 }
-#define ISCODE(c) ((c) == ESC || (c) == RULER)
+#define ISCODE(c) ((c) == ESC || (c) == RULER || (c) == PIC)
 /* the line starting at s with formatting *s0 (s < len): where the next one
    would start; *s0 becomes the formatting there */
 static unsigned long
@@ -1506,9 +1449,21 @@ line_end(unsigned long s, struct st *s0)
       return p + 1;
     }
     if(ISCODE(c)) {                     /* a code: no width, another font */
+      unsigned long q = p;
       p += read_code(&b, &o, &st);
       f = get_set(&st);
       ++o;
+      if(c == PIC) {                    /* a picture: as wide as it is */
+        x += PIC_W;
+        if(x > right && q > s) {
+          *s0 = st;
+          return sp != NONE ? sp : q;
+        }
+        sp = p;                         /* (a line may break after it) */
+        spf = st.fam;
+        spp = st.pt;
+        sps = st.sty;
+      }
       continue;
     }
     x += wid(f, c, x, &st.r);
@@ -1573,7 +1528,11 @@ line_h(unsigned long s, unsigned long e, struct st *t, unsigned char *upp, unsig
       c = blk[b][o];
       if(ISCODE(c)) {
         s += read_code(&b, &o, t) - 1;
-        if((f = get_set(t)) != NULL) {
+        if(c == PIC) {                  /* a picture stands on the baseline */
+          if(PIC_H > up) {
+            up = PIC_H;
+          }
+        } else if((f = get_set(t)) != NULL) {
           short v = vshift(f, t->sty);
           if(f->base - v > up) up = f->base - v;
           if(f->h - f->base + v > down) down = f->h - f->base + v;
@@ -1583,9 +1542,12 @@ line_h(unsigned long s, unsigned long e, struct st *t, unsigned char *upp, unsig
       }
     }
   }
-  h = up + down;
-  if(t->r.spacing) {
-    h += (unsigned char)((up + down) * t->r.spacing / 2);
+  {
+    unsigned short hh = up + down;
+    if(t->r.spacing) {
+      hh += (up + down) * t->r.spacing / 2;
+    }
+    h = hh > 255 ? 255 : (unsigned char)hh;
   }
   *upp = up;
   return h;
@@ -1643,8 +1605,15 @@ measure(unsigned char j)
     }
     c = blk[b][o];
     if(ISCODE(c)) {
+      unsigned long q = p;
       p += read_code(&b, &o, &t) - 1;
       f = get_set(&t);
+      if(c == PIC) {
+        x += PIC_W;
+        xv = x;
+        spv = sp;
+        last = q;
+      }
       continue;
     }
     if(c == '\n' || c == PB) {
@@ -1831,6 +1800,41 @@ invert(unsigned short y0, unsigned short y1, unsigned short xa, unsigned short x
     }
   }
 }
+/* picture pic_n drawn with its top left corner at x, y (rows above y0
+   not: they belong to the line above); hidden, its frame */
+static unsigned char pv_d, pv_dx;      /* the preview's shrinking, while it draws */
+static void
+pic_draw(unsigned short x, unsigned short y, unsigned short y0)
+{
+  struct pic *q = &pics[pic_n];
+  unsigned short r, i, bw = (q->w + 7) >> 3;
+  unsigned char __far *row = q->bits;
+  for(r = 0; r < q->h; ++r, row += bw) {
+    if(y + r < y0 || (pv_d > 1 && (y + r) % pv_d)) {
+      continue;                         /* (shrunk: one row of d, one pixel of dx, */
+    }                                   /* so that greys stay grey) */
+    if(pic_hide) {
+      if(r == 0 || r == q->h - 1) {
+        hline(x, y + r, q->w);
+      } else {
+        put8(x, y + r, 0x80);
+        put8(x + q->w - 1, y + r, 0x80);
+      }
+      continue;
+    }
+    for(i = 0; i < bw; ++i) {
+      unsigned char m = 0xff, k;
+      if(pv_dx > 1) {
+        for(k = 0, m = 0; k < 8; ++k) {
+          if((x + (i << 3) + k) % pv_dx == 0) {
+            m |= 0x80 >> k;
+          }
+        }
+      }
+      put8(x + (i << 3), y + r, row[i] & m);
+    }
+  }
+}
 /* line j drawn again: its rows cleared, its letters and underlines put */
 static void
 draw_line(unsigned char j)
@@ -1877,6 +1881,10 @@ draw_line(unsigned char j)
         p += read_code(&b, &o, &s);
         f = get_set(&s);
         ++o;
+        if(c == PIC && PIC_W) {
+          pic_draw(x, y0 + lb[j] - PIC_H, y0);
+          x += PIC_W;
+        }
         continue;
       }
       k = wid(f, c, x, &s.r);
@@ -2103,6 +2111,9 @@ x_of(unsigned char j, unsigned long p, struct st *s)
     if(ISCODE(c) && (n = code_at(q, &t)) != 0) {
       f = get_set(&t);
       q += n - 1;
+      if(c == PIC) {
+        x += PIC_W;
+      }
       continue;
     }
     x += wid(f, c, x, &t.r);
@@ -2134,6 +2145,12 @@ at_x(unsigned char j, unsigned short want_)
     unsigned char c = char_at(q);
     if(ISCODE(c) && (n = code_at(q, &t)) != 0) {
       f = get_set(&t);
+      if(c == PIC) {                    /* a picture: before or after it */
+        if(x + PIC_W / 2 >= want_) {
+          break;
+        }
+        x += PIC_W;
+      }
       q += n - 1;
       continue;
     }
@@ -2454,7 +2471,7 @@ typed(unsigned char c)
      the codes that open it (the bar stays where it was) */
   if(cur == 0 || char_at(cur - 1) == '\n') {
     unsigned char n;
-    while((n = code_at(cur, &s)) != 0) {
+    while((n = code_at(cur, &s)) != 0 && char_at(cur) != PIC) {
       cur += n;
     }
   }
@@ -3055,7 +3072,7 @@ letter_before(unsigned long p)
     if(c != END) {
       return c;
     }
-    p -= p >= CODE && char_at(p - CODE) == ESC ? CODE : RLEN;
+    p -= p >= CODE && (char_at(p - CODE) == ESC || char_at(p - CODE) == PIC) ? CODE : RLEN;
   }
   return 0;
 }
@@ -3333,6 +3350,38 @@ u_play(unsigned char back)
   refresh(top > lo ? lo : top);
 }
 
+/* a picture (w by h pixels, rows of bits taken over) put in at the
+   cursor */
+static void
+pic_put(unsigned char __far *bits, unsigned short w, unsigned char h)
+{
+  unsigned char cd[CODE];
+  unsigned long a, b, top = ls[0];
+  if(npic == MAXPIC) {
+    fmemfree(bits);
+    message = "Too many pictures";
+    return;
+  }
+  if(sel_range(&a, &b)) {
+    cut_range(a, b);
+    top = ls[0];
+  }
+  pics[npic].bits = bits;
+  pics[npic].w = w;
+  pics[npic].h = h;
+  cd[0] = PIC;
+  cd[1] = 32 + npic / 64;
+  cd[2] = 32 + npic % 64;
+  cd[3] = 32;
+  cd[4] = END;
+  ++npic;
+  cursor_off();
+  if(ins(cur, cd, CODE)) {
+    cur += CODE;
+  }
+  refresh(top);
+}
+
 static struct ruler shown;             /* the ruler bar shows this one */
 static unsigned char shown_ok, grab;    /* grab: 1 left, 2 first line, 3 right, 4 + tab */
 static unsigned char rtf = 1;           /* the file is RTF */
@@ -3495,6 +3544,10 @@ out_font(const struct st *t)
   if(t->sty & S_OUTLINE) outs("\\outl");
   if(t->sty & S_SUPER) outs("\\super");
   if(t->sty & S_SUB) outs("\\sub");
+  if(!(t->sty & (S_SUPER | S_SUB))) {
+    outs("\\nosupersub");             /* (LibreOffice keeps a raised text raised
+                                           past \plain, and loses what follows) */
+  }
   out(' ');
 }
 /* the text area stands for an A4 page, 11906 twips wide (no page margins
@@ -3522,6 +3575,100 @@ out_ruler(const struct ruler *r)
   for(i = 0; i < NTAB && r->tab[i]; ++i) {
     outw("tx", px_tw(r->tab[i]));
   }
+}
+/* picture pic_n as RTF: a PNG (the deflate blocks stored, not packed:
+   Word, LibreOffice and the others read it), in hexadecimal */
+static unsigned long pcrc, padl;
+static unsigned char pnl;
+static void
+png_b(unsigned char b, unsigned char z)
+{
+  static const char hex[] = "0123456789abcdef";
+  unsigned char k;
+  pcrc ^= b;
+  for(k = 0; k < 8; ++k) {
+    pcrc = pcrc & 1 ? (pcrc >> 1) ^ 0xedb88320UL : pcrc >> 1;
+  }
+  if(z) {                               /* the zlib data's Adler-32 */
+    unsigned long a = (padl & 0xffff) + b, c = padl >> 16;
+    if(a >= 65521UL) {
+      a -= 65521UL;
+    }
+    c += a;
+    if(c >= 65521UL) {
+      c -= 65521UL;
+    }
+    padl = c << 16 | a;
+  }
+  out(hex[b >> 4]);
+  out(hex[b & 15]);
+  if(++pnl == 39) {
+    out('\n');
+    pnl = 0;
+  }
+}
+static void
+png_w(unsigned long v)
+{
+  png_b((unsigned char)(v >> 24), 0);
+  png_b((unsigned char)(v >> 16), 0);
+  png_b((unsigned char)(v >> 8), 0);
+  png_b((unsigned char)v, 0);
+}
+static void
+png_chunk(unsigned long n, const char *type)
+{
+  png_w(n);
+  pcrc = 0xffffffffUL;
+  while(*type) {
+    png_b(*type++, 0);
+  }
+}
+static void
+out_pic(void)
+{
+  static const unsigned char sig[] = {0x89, 'P', 'N', 'G', 13, 10, 26, 10};
+  struct pic *q = &pics[pic_n];
+  unsigned short bw = (q->w + 7) >> 3, raw = (bw + 1) * q->h, r, i;
+  unsigned char __far *row = q->bits;
+  outs("{\\pict\\pngblip");
+  outw("picw", q->w);
+  outw("pich", q->h);
+  outw("picwgoal", px_tw(q->w));
+  outw("pichgoal", px_tw(q->h));
+  out('\n');
+  pnl = 0;
+  for(i = 0; i < 8; ++i) {
+    png_b(sig[i], 0);
+  }
+  png_chunk(13, "IHDR");
+  png_w(q->w);
+  png_w(q->h);
+  png_b(1, 0);                          /* 1 bit, grey, no interlace */
+  for(i = 0; i < 4; ++i) {
+    png_b(0, 0);
+  }
+  png_w(pcrc ^ 0xffffffffUL);
+  png_chunk(2 + 5 + raw + 4, "IDAT");
+  png_b(0x78, 0);
+  png_b(0x01, 0);
+  png_b(0x01, 0);                       /* the last block, stored */
+  png_b((unsigned char)raw, 0);
+  png_b((unsigned char)(raw >> 8), 0);
+  png_b((unsigned char)~raw, 0);
+  png_b((unsigned char)(~raw >> 8), 0);
+  padl = 1;
+  for(r = 0; r < q->h; ++r, row += bw) {
+    png_b(0, 1);                        /* no filter */
+    for(i = 0; i < bw; ++i) {
+      png_b(~row[i], 1);                /* (in PNG 1 is white) */
+    }
+  }
+  png_w(padl);
+  png_w(pcrc ^ 0xffffffffUL);
+  png_chunk(0, "IEND");
+  png_w(pcrc ^ 0xffffffffUL);
+  outs("}");
 }
 static void write_text(void);
 static void
@@ -3583,6 +3730,8 @@ write_text(void)
     if(ISCODE(c) && (n = code_at(p, &t)) != 0) {
       if(c == ESC) {
         out_font(&t);
+      } else if(c == PIC && PIC_W) {
+        out_pic();
       }
       p += n - 1;
       continue;
@@ -3711,439 +3860,6 @@ emit(unsigned char c)
   return 1;
 }
 
-#define RDEPTH 24
-struct rgroup {
-  unsigned char fam, pt, sty, dest;     /* dest: 0 text, 1 skipped, 2 font table,
-                                           3 header, 4 footer, 5 a field's instruction */
-};
-#define TEXTD(d) ((d) == 0 || (d) == 3 || (d) == 4)
-struct rpara {                          /* a paragraph's look as read */
-  long li, ri, fi;
-  unsigned char align, spacing, ntab;
-  long tab[NTAB];
-};
-static struct {
-  struct rgroup g[RDEPTH];
-  unsigned char d;                      /* depth */
-  struct st now, put;                   /* the font asked, the font last coded */
-  struct ruler pr;                      /* the paragraph's ruler as read */
-  struct rpara a, ba;                   /* the paragraph's look; the text's, in a header */
-  long margl, margr, paperw;
-  unsigned char start, deff, uc, skipn;
-  struct st bput;                       /* the text's last code, in a header */
-  unsigned char bstart, hd, hw, star;   /* hd: the header's group depth, hw: which */
-  unsigned char fmap[32][2];            /* font table: number, family */
-  unsigned char nf, fnum, fclass;
-  char fname[12];
-  unsigned char fnl;
-} *R;                                   /* while reading only (malloc) */
-
-static unsigned short
-twips_px(long v)
-{
-  long w = R->paperw > 0 ? R->paperw : 12240;
-  v = (v * (long)pgw + w / 2) / w;
-  return v < 0 ? 0 : v > 4000 ? 4000 : (unsigned short)v;
-}
-static unsigned char
-fam_of(unsigned char n)
-{
-  unsigned char i;
-  for(i = 0; i < R->nf; ++i) {
-    if(R->fmap[i][0] == n) {
-      return R->fmap[i][1];
-    }
-  }
-  return plain.fam;
-}
-/* the font table's entry just read: a family for its name */
-static void
-font_entry(void)
-{
-  static const char *const known[] = {
-    "berkel", "univer", "esquir", "bison", "verdan", "tahoma", "geneva", "narrow",
-    "condens", "courier", "mono", "consol", NULL
-  };
-  static const unsigned char fam[] = {0, 1, 2, 3, 0, 0, 0, 2, 2, 3, 3, 3};
-  unsigned char i, k = 255;
-  R->fname[R->fnl] = 0;
-  for(i = 0; known[i] && k == 255; ++i) {
-    if(strstr(R->fname, known[i]) != NULL) {
-      k = fam[i];
-    }
-  }
-  if(k == 255) {
-    k = R->fclass == 'm' ? 3 : 1;      /* the rest (Arial, Times...): University */
-  }
-  if(R->nf < 32) {
-    R->fmap[R->nf][0] = R->fnum;
-    R->fmap[R->nf][1] = k;
-    ++R->nf;
-  }
-  R->fnl = 0;
-  R->fclass = 0;
-}
-static void
-para_ruler(void)
-{
-  struct ruler *r = &R->pr;
-  unsigned char i;
-  long right = R->margr + R->a.ri;
-  r->left = twips_px(R->margl + R->a.li);
-  r->indent = twips_px(R->margl + R->a.li + R->a.fi);
-  r->right = twips_px(right);
-  if(r->left + r->right + 24 > pgw) {   /* too narrow here: as it fits */
-    r->left = r->indent = 8;
-    r->right = 8;
-  }
-  r->align = R->a.align;
-  r->spacing = R->a.spacing;
-  for(i = 0; i < NTAB; ++i) {
-    r->tab[i] = i < R->a.ntab ? twips_px(R->margl + R->a.tab[i]) : 0;
-  }
-}
-/* a byte of header or footer i read (more than it can hold: dropped) */
-static unsigned char
-hemit(unsigned char i, unsigned char c)
-{
-  struct hftext *h = &hf[i];
-  if(h->n == 0 || h->l[h->n - 1] == FILL) {
-    if(h->n == HMB) {
-      return 1;
-    }
-    if((h->b[h->n] = new_block()) == NULL) {
-      return 0;
-    }
-    h->l[h->n++] = 0;
-  }
-  h->b[h->n - 1][h->l[h->n - 1]++] = c;
-  return 1;
-}
-static unsigned char
-put(unsigned char c)
-{
-  unsigned char d = R->g[R->d].dest;
-  return d == 3 || d == 4 ? hemit(d - 3, c) : emit(c);
-}
-/* a header or footer group starts (i: which) */
-static void
-hf_begin(unsigned char i)
-{
-  struct rgroup *g = &R->g[R->d];
-  if(R->hd) {
-    g->dest = 1;                        /* (one inside another: skipped) */
-    return;
-  }
-  g->dest = 3 + i;
-  R->hd = R->d;
-  R->hw = i;
-  R->bput = R->put;
-  R->bstart = R->start;
-  R->ba = R->a;
-  R->put = plain;
-  R->start = 1;
-  hf[i].n = 0;                          /* (a second one: the last wins) */
-}
-/* and ends: its last new line dropped, the text's state back */
-static void
-hf_end(unsigned char i)
-{
-  struct hftext *h = &hf[i];
-  if(h->n && h->l[h->n - 1] && h->b[h->n - 1][h->l[h->n - 1] - 1] == '\n') {
-    --h->l[h->n - 1];
-  }
-  R->hd = 0;
-  R->put = R->bput;
-  R->start = R->bstart;
-  R->a = R->ba;
-}
-/* a letter of the text, with the codes it needs before it */
-static unsigned char
-text(unsigned char c)
-{
-  unsigned char a[RLEN], k;
-  if(R->skipn) {                        /* the stand-in after \uN */
-    --R->skipn;
-    return 1;
-  }
-  if(c == PB && R->hd) {
-    return 1;                           /* no pages in a header */
-  }
-  if(R->start) {
-    struct st t;
-    para_ruler();
-    t.r = R->pr;
-    if(memcmp(&R->put.r, &t.r, sizeof(t.r)) != 0) {
-      ruler_put(&t.r, a);
-      for(k = 0; k < RLEN; ++k) {
-        if(!put(a[k])) return 0;
-      }
-      R->put.r = t.r;
-    }
-    R->start = 0;
-  }
-  if(!font_eq(&R->now, &R->put)) {
-    if(!put(ESC) || !put(R->now.fam + 32) || !put(R->now.pt + 32)
-       || !put(R->now.sty + 64) || !put(END)) {
-      return 0;
-    }
-    R->put.fam = R->now.fam;
-    R->put.pt = R->now.pt;
-    R->put.sty = R->now.sty;
-  }
-  if(c == '\n') {
-    R->start = 1;
-  }
-  return put(c);
-}
-/* a control word (letters in w, its number v, has: there was one) */
-static unsigned char
-word(const char *w, long v, unsigned char has)
-{
-  struct rgroup *g = &R->g[R->d];
-  static const char *const skip[] = {
-    "colortbl", "stylesheet", "info", "pict", "headerl", "headerf", "footerl",
-    "footerf", "footnote", "object", "xe", "tc", "listtable", "listoverridetable",
-    "revtbl", NULL
-  };
-  unsigned char i, k, star = R->star;
-  R->star = 0;
-  if(!strcmp(w, "fldinst") && (star || g->dest != 1)) {
-    g->dest = 5;                        /* a field's instruction: read for its name */
-    R->fnl = 0;
-    return 1;
-  }
-  if(g->dest == 1 || g->dest == 5) {
-    return 1;
-  }
-  if(g->dest == 2) {                    /* in the font table */
-    if(!strcmp(w, "f")) {
-      R->fnum = (unsigned char)v;
-    } else if(!strcmp(w, "fmodern")) {
-      R->fclass = 'm';
-    }
-    return 1;
-  }
-  if(!strcmp(w, "fonttbl")) {
-    g->dest = 2;
-    return 1;
-  }
-  for(i = 0; skip[i]; ++i) {
-    if(!strcmp(w, skip[i])) {
-      g->dest = 1;
-      return 1;
-    }
-  }
-  if(!strcmp(w, "header") || !strcmp(w, "headerr") || !strcmp(w, "footer") || !strcmp(w, "footerr")) {
-    hf_begin(w[0] == 'f');
-    return 1;
-  }
-  if(!strcmp(w, "fldrslt")) {           /* a field's shown result: the field instead */
-    static const char *const fn[] = {"page", "date", "time"};
-    R->fname[R->fnl < sizeof(R->fname) ? R->fnl : sizeof(R->fname) - 1] = 0;
-    for(i = 0; i < 3; ++i) {
-      if(!strncmp(R->fname, fn[i], 4)) {
-        R->fnl = 0;
-        k = text(F_PAGE + i);
-        g->dest = 1;                    /* (its result shown here: skipped) */
-        return k;
-      }
-    }
-    R->fnl = 0;
-    return 1;
-  }
-  if(!strcmp(w, "chpgn")) return text(F_PAGE);
-  if(!strcmp(w, "titlepg")) {
-    titlepg = 1;
-    return 1;
-  }
-  if(!strcmp(w, "pgnstarts")) {
-    pg1 = v < 1 ? 1 : v > 9999 ? 9999 : (unsigned short)v;
-    return 1;
-  }
-  if(!strcmp(w, "par") || !strcmp(w, "line") || !strcmp(w, "row") || !strcmp(w, "sect")) {
-    return text('\n');
-  }
-  if(!strcmp(w, "page")) {
-    return text(PB);
-  }
-  if(!strcmp(w, "tab") || !strcmp(w, "cell")) return text('\t');
-  if(!strcmp(w, "lquote") || !strcmp(w, "rquote")) return text('\'');
-  if(!strcmp(w, "ldblquote") || !strcmp(w, "rdblquote")) return text('"');
-  if(!strcmp(w, "emdash") || !strcmp(w, "endash")) return text('-');
-  if(!strcmp(w, "bullet")) return text(0xb7);
-  if(!strcmp(w, "u")) {                 /* Unicode: Latin-1 kept, a few mapped */
-    unsigned short u = (unsigned short)v;
-    unsigned char c = u < 256 ? (unsigned char)u : u == 8216 || u == 8217 ? '\'' :
-      u == 8220 || u == 8221 ? '"' : u == 8211 || u == 8212 ? '-' : u == 8226 ? 0xb7 : '?';
-    if(!text(c)) return 0;
-    R->skipn = R->uc;
-    return 1;
-  }
-  if(!strcmp(w, "uc")) R->uc = (unsigned char)v;
-  else if(!strcmp(w, "deff")) R->deff = (unsigned char)v;
-  else if(!strcmp(w, "paperw")) R->paperw = v;
-  else if(!strcmp(w, "margl")) R->margl = v;
-  else if(!strcmp(w, "margr")) R->margr = v;
-  else if(!strcmp(w, "plain")) {
-    R->now.fam = fam_of(R->deff);
-    R->now.pt = 12;
-    R->now.sty = 0;
-  } else if(!strcmp(w, "f")) R->now.fam = fam_of((unsigned char)v);
-  else if(!strcmp(w, "fs")) R->now.pt = v < 8 ? 4 : v > 144 ? 72 : (unsigned char)(v / 2);
-  else if(!strcmp(w, "b")) R->now.sty = has && v == 0 ? R->now.sty & ~S_BOLD : R->now.sty | S_BOLD;
-  else if(!strcmp(w, "i")) R->now.sty = has && v == 0 ? R->now.sty & ~S_ITALIC : R->now.sty | S_ITALIC;
-  else if(!strcmp(w, "ul")) R->now.sty = has && v == 0 ? R->now.sty & ~S_UNDER : R->now.sty | S_UNDER;
-  else if(!strcmp(w, "ulnone")) R->now.sty &= ~S_UNDER;
-  else if(!strcmp(w, "outl")) R->now.sty = has && v == 0 ? R->now.sty & ~S_OUTLINE : R->now.sty | S_OUTLINE;
-  else if(!strcmp(w, "super")) R->now.sty = (R->now.sty | S_SUPER) & ~S_SUB;
-  else if(!strcmp(w, "sub")) R->now.sty = (R->now.sty | S_SUB) & ~S_SUPER;
-  else if(!strcmp(w, "nosupersub")) R->now.sty &= ~(S_SUPER | S_SUB);
-  else if(!strcmp(w, "pard")) {
-    R->a.li = R->a.ri = R->a.fi = 0;
-    R->a.align = A_LEFT;
-    R->a.spacing = 0;
-    R->a.ntab = 0;
-  } else if(!strcmp(w, "li")) R->a.li = v;
-  else if(!strcmp(w, "ri")) R->a.ri = v;
-  else if(!strcmp(w, "fi")) R->a.fi = v;
-  else if(!strcmp(w, "ql")) R->a.align = A_LEFT;
-  else if(!strcmp(w, "qc")) R->a.align = A_CENTER;
-  else if(!strcmp(w, "qr")) R->a.align = A_RIGHT;
-  else if(!strcmp(w, "qj")) R->a.align = A_JUST;
-  else if(!strcmp(w, "sl")) R->a.spacing = v >= 450 ? 2 : v >= 330 ? 1 : 0;
-  else if(!strcmp(w, "tx") && R->a.ntab < NTAB) R->a.tab[R->a.ntab++] = v;
-  return 1;
-}
-static unsigned char
-hexv(int c)
-{
-  return c >= '0' && c <= '9' ? c - '0' : (c | 32) >= 'a' && (c | 32) <= 'f' ? (c | 32) - 'a' + 10 : 0;
-}
-/* the RTF of the open file into the text; 0: out of memory */
-static unsigned char
-read_rtf(int c)
-{
-  char w[20];
-  unsigned char k, has;
-  long v;
-  R->margl = R->margr = 1800;
-  R->paperw = 12240;
-  R->uc = 1;
-  R->deff = 0;
-  R->now = plain;
-  R->put = plain;
-  R->start = 1;
-  R->g[0].fam = 0;
-  R->g[0].dest = 0;
-  while(c >= 0) {
-    struct rgroup *g = &R->g[R->d];
-    if(c == '{') {
-      if(R->d + 1 < RDEPTH) {
-        R->g[R->d + 1] = *g;
-        R->g[R->d].fam = R->now.fam;    /* the font to come back to */
-        R->g[R->d].pt = R->now.pt;
-        R->g[R->d].sty = R->now.sty;
-        ++R->d;
-      }
-      c = in();
-      continue;
-    }
-    if(c == '}') {
-      if(R->d > 0) {
-        --R->d;
-        R->now.fam = R->g[R->d].fam;
-        R->now.pt = R->g[R->d].pt;
-        R->now.sty = R->g[R->d].sty;
-        if(R->hd && R->d < R->hd) {
-          hf_end(R->hw);
-        }
-      }
-      c = in();
-      continue;
-    }
-    if(c == '\\') {
-      c = in();
-      if((c | 32) >= 'a' && (c | 32) <= 'z') {
-        for(k = 0; (c | 32) >= 'a' && (c | 32) <= 'z'; c = in()) {
-          if(k < sizeof(w) - 1) {
-            w[k++] = c;
-          }
-        }
-        w[k] = 0;
-        has = 0;
-        v = 0;
-        if(c == '-' || (c >= '0' && c <= '9')) {
-          unsigned char neg = c == '-';
-          if(neg) {
-            c = in();
-          }
-          for(; c >= '0' && c <= '9'; c = in()) {
-            v = v * 10 + (c - '0');
-          }
-          if(neg) {
-            v = -v;
-          }
-          has = 1;
-        }
-        if(c == ' ') {
-          c = in();
-        }
-        if(!word(w, v, has)) {
-          return 0;
-        }
-        continue;
-      }
-      if(c == '\'') {                   /* a byte in hex (code page 1252) */
-        static const unsigned char w1252[32] = {
-          'E', '?', ',', 'f', '"', '.', '+', '+', '^', '%', 'S', '<', 'O', '?', 'Z', '?',
-          '?', '\'', '\'', '"', '"', 0xb7, '-', '-', '~', 'T', 's', '>', 'o', '?', 'z', 'Y'
-        };
-        unsigned char b = hexv(in()) << 4;
-        b |= hexv(in());
-        if(b >= 0x80 && b < 0xa0) {
-          b = w1252[b - 0x80];
-        }
-        if(TEXTD(g->dest) && b >= 32 && !text(b)) {
-          return 0;
-        }
-        c = in();
-        continue;
-      }
-      if(c == '*') {
-        g->dest = 1;                    /* an optional destination: skipped */
-        R->star = 1;                    /* (but a field's instruction is read) */
-      } else if(c == '~') {
-        if(TEXTD(g->dest) && !text(0xa0)) return 0;
-      } else if(c == '_') {
-        if(TEXTD(g->dest) && !text('-')) return 0;
-      } else if((c == '\\' || c == '{' || c == '}') && TEXTD(g->dest)) {
-        if(!text((unsigned char)c)) return 0;
-      } else if((c == '\n' || c == '\r') && TEXTD(g->dest)) {
-        if(!text('\n')) return 0;       /* \ and a new line: \par */
-      }
-      c = in();
-      continue;
-    }
-    if(c != '\n' && c != '\r') {
-      if(TEXTD(g->dest)) {
-        if(!text((unsigned char)c)) return 0;
-      } else if(g->dest == 5) {         /* a field's name */
-        if(R->fnl < sizeof(R->fname) - 1 && c != ' ') {
-          R->fname[R->fnl++] = c | ((c >= 'A' && c <= 'Z') ? 32 : 0);
-        }
-      } else if(g->dest == 2) {         /* a font's name, up to ; */
-        if(c == ';') {
-          font_entry();
-        } else if(R->fnl < sizeof(R->fname) - 1 && c != ' ') {
-          R->fname[R->fnl++] = c | ((c >= 'A' && c <= 'Z') ? 32 : 0);
-        }
-      }
-    }
-    c = in();
-  }
-  return 1;
-}
 static void
 load(char *name)
 {
@@ -4165,30 +3881,46 @@ load(char *name)
   lb_ = 0;
   ion = iop = 0;
   c = in();
-  if(c == '{' && (R = malloc(sizeof(*R))) != NULL) {
+  rtf = 0;
+  if(c == '{') {
     static const char sig[] = "\\rtf";
     unsigned char k;
-    memset(R, 0, sizeof(*R));
-    for(k = 0; sig[k] && (c = in()) == sig[k]; ++k) ;
-    if(sig[k] == 0) {
+    for(k = 0; sig[k] && in() == sig[k]; ++k) ;
+    if(sig[k] == 0) {                   /* RTF: read by the importer (wpin.c) */
+      static struct wpin rq;
       rtf = 1;
-      R->d = 1;                         /* inside the outer group */
-      R->g[1] = R->g[0];
-      while((c = in()) >= '0' && c <= '9') ;    /* \rtf1 */
-      if(c == ' ') {
-        c = in();
+      memset(&rq, 0, sizeof(rq));
+      rq.magic = WPIN_MAGIC;
+      rq.what = WPIN_RTF;
+      rq.name = name;
+      rq.blk = blk;
+      rq.blen = blen;
+      rq.nblk = &nblk;
+      rq.len = &len;
+      rq.area = area;
+      rq.nareas = &nareas;
+      rq.freelist = &freelist;
+      rq.hf = hf;
+      rq.pics = pics;
+      rq.npic = &npic;
+      rq.titlepg = &titlepg;
+      rq.pg1 = &pg1;
+      rq.pgw = pgw;
+      rq.err = "No importer (wpin.prg)";
+      close(iofd);
+      iofd = -1;
+      LOADER_LOAD("wpin.prg", (char *)&rq);
+      if(rq.err != NULL) {
+        message = rq.err;
       }
-      ok = read_rtf(c);
+      cb = 0;
+      cbstart = 0;
+      xc_ok = 0;
     } else {                            /* not RTF after all: from the start */
       lseek(iofd, 0L, SEEK_SET);
       ion = iop = 0;
       c = in();
-      rtf = 0;
     }
-    free(R);
-    R = NULL;
-  } else {
-    rtf = 0;
   }
   if(!rtf) {
     for(; c >= 0 && ok; c = in()) {     /* plain text: no control bytes but */
@@ -4200,7 +3932,9 @@ load(char *name)
   if(!ok) {
     message = "Too long: cut";
   }
-  close(iofd);
+  if(iofd >= 0) {
+    close(iofd);
+  }
   strcpy(filename, name);
   cur = 0;
   want = MARGIN;
@@ -4359,15 +4093,6 @@ pv_draw(void)
   }
   ink = page + pbw * PGH;
   fzero(page, pbw * PGH + PGH);
-  bm = page;
-  wc = (unsigned char)pbw;
-  ph = PGH;
-  pr_pdf = 0;
-  pr_page(pv_page);
-  bm = keepbm;
-  ink = keepink;
-  wc = keepwc;
-  ph = keepph;
   /* d rows into one, dx pixels across: the screen's pixels are taller
      than wide on CGA (2.4 times) and EGA */
   for(d = 1; (PGH + d - 1) / d > ph - 2; ++d) ;
@@ -4379,6 +4104,23 @@ pv_draw(void)
     }
   }
   for(; (pgw + dx - 1) / dx > pw - 2; ++dx) ;
+  bm = page;
+  wc = (unsigned char)pbw;
+  ph = PGH;
+  pr_pdf = 0;
+  pv_d = d;
+  pv_dx = dx;
+  {
+    unsigned char hid = pic_hide;
+    pic_hide = 0;
+    pr_page(pv_page);
+    pic_hide = hid;
+  }
+  pv_d = pv_dx = 0;
+  bm = keepbm;
+  ink = keepink;
+  wc = keepwc;
+  ph = keepph;
   w = (pgw + dx - 1) / dx;
   h = (PGH + d - 1) / d;
   x0 = (pw - w) / 2;
@@ -4389,7 +4131,7 @@ pv_draw(void)
        bytes skipped: most of a page) */
     unsigned char __far *col = page + pbw * PGH + PGH;
     unsigned char __far *cnt = col + pgw;
-    unsigned char need = d * dx > 4 ? (d * dx + 3) / 4 : 1;
+    unsigned char need = (d * dx + 3) / 4;
     {
       for(x = 0; x < pgw; ++x) {
         col[x] = (unsigned char)(x / dx);
@@ -4652,6 +4394,26 @@ pdf_line(unsigned short y)
       p += read_code(&b, &o, &s);
       f = get_set(&s);
       ++o;
+      if(c == PIC && PIC_W) {           /* a picture: an image mask in place */
+        struct pic *q = &pics[pic_n];
+        unsigned short n = ((q->w + 7) >> 3) * q->h, i;
+        outs("q ");
+        pdf_num(pdf_pt(q->w));
+        outs("0 0 ");
+        pdf_num(pdf_pt(q->h));
+        pdf_num(pdf_pt(x));
+        pdf_num(pdf_pt(PGH) - pdf_pt(y + lb[0]));
+        outs("cm BI /IM true /W ");
+        pdf_num(q->w * 100L);
+        outs("/H ");
+        pdf_num(q->h * 100L);
+        outs("/D [1 0] ID ");
+        for(i = 0; i < n; ++i) {
+          out(q->bits[i]);
+        }
+        outs("\nEI Q\n");
+        x += q->w;
+      }
       continue;
     }
     k = wid(f, c, x, &s.r);
@@ -5108,8 +4870,8 @@ key(ctk_arch_key_t k)
       cut_range(a, b);
       break;
     }
-    if(code_before(cur, &s)) {
-      cur -= CODE;                      /* a font code before: it goes */
+    if(code_before(cur, &s) || (cur >= CODE && char_at(cur - 1) == END && char_at(cur - CODE) == PIC)) {
+      cur -= CODE;                      /* a font code or a picture before: it goes */
       erased(cur, CODE);
       break;
     }
@@ -5594,11 +5356,13 @@ pg_dialog(void)
   pgto[0] = 0;
   pgtitle = titlepg;
   pgtbut.text = pgtitle ? "Yes" : "No ";
+  pghide = pic_hide;
+  pgpbut.text = pghide ? "Frame" : "Shown";
   pgtoe.xpos = 0;
   pgfe.xpos = strlen(pgfirst);
   pgtoe.state = pgfe.state = CTK_TEXTENTRY_NORMAL;
   pgfresh = 1;
-  ctk_dialog_new(&pgdlg, 22, 6);
+  ctk_dialog_new(&pgdlg, 22, 7);
   CTK_WIDGET_ADD(&pgdlg, &pglab1);
   CTK_WIDGET_ADD(&pgdlg, &pgtoe);
   CTK_WIDGET_ADD(&pgdlg, &pglab2);
@@ -5606,6 +5370,8 @@ pg_dialog(void)
   CTK_WIDGET_ADD(&pgdlg, &pglab3);
   CTK_WIDGET_ADD(&pgdlg, &pgtbut);
   CTK_WIDGET_ADD(&pgdlg, &pglab4);
+  CTK_WIDGET_ADD(&pgdlg, &pglab5);
+  CTK_WIDGET_ADD(&pgdlg, &pgpbut);
   CTK_WIDGET_ADD(&pgdlg, &pgok);
   CTK_WIDGET_ADD(&pgdlg, &pgback);
   CTK_WIDGET_FOCUS(&pgdlg, &pgtoe);
@@ -5625,6 +5391,13 @@ pg_done(unsigned char ok)
     }
     if(f > 9999) {
       f = 9999;
+    }
+    if(pghide != pic_hide) {            /* pictures shown, or only their frames */
+      pic_hide = pghide;
+      if(!hf_on || g <= 0) {
+        cursor_off();
+        refresh(ls[0]);
+      }
     }
     if(f != pg1 || pgtitle != titlepg) {
       pg1 = (unsigned short)f;
@@ -5647,7 +5420,7 @@ pg_done(unsigned char ok)
 static void
 file_menu(void)
 {
-  ctk_dialog_new(&fmenu, 9, 8);
+  ctk_dialog_new(&fmenu, 9, NMENU);
   CTK_WIDGET_ADD(&fmenu, &m_open);
   CTK_WIDGET_ADD(&fmenu, &m_save);
   CTK_WIDGET_ADD(&fmenu, &m_saveas);
@@ -5655,6 +5428,7 @@ file_menu(void)
   CTK_WIDGET_ADD(&fmenu, &m_revert);
   CTK_WIDGET_ADD(&fmenu, &m_new);
   CTK_WIDGET_ADD(&fmenu, &m_print);
+  CTK_WIDGET_ADD(&fmenu, &m_pict);
   CTK_WIDGET_ADD(&fmenu, &m_back);
   fmsel = 0;
   CTK_WIDGET_FOCUS(&fmenu, &m_open);
@@ -5692,6 +5466,10 @@ file_item(struct ctk_button *b)
     key(0x0e);
   } else if(b == &m_print) {
     key(0x17);                          /* the preview, where Ctrl-P prints */
+  } else if(b == &m_pict) {
+    pdfname[0] = 0;
+    dialog = 5;
+    filedlg_open("A picture (PNG, BMP, PBM)", "Put in", pdfname);
   }
 }
 static void
@@ -5721,6 +5499,22 @@ EK_EVENTHANDLER(wp_eventhandler, ev, data)
       } else if(dialog == 3) {
         write_pdf(pdfname);
         pv_draw();                      /* (the page table walked) */
+      } else if(dialog == 5) {        /* a picture, read by the importer */
+        static struct wpin rq;
+        memset(&rq, 0, sizeof(rq));
+        rq.magic = WPIN_MAGIC;
+        rq.what = WPIN_PICTURE;
+        rq.name = pdfname;
+        rq.maxw = pgw - 16;
+        rq.maxh = 200;
+        rq.err = "No importer (wpin.prg)";
+        LOADER_LOAD("wpin.prg", (char *)&rq);
+        if(rq.err != NULL) {
+          message = rq.err;
+        } else {
+          u_step(0);
+          pic_put(rq.bits, rq.w, rq.h);
+        }
       } else if(dialog == 4) {
         if(rename(filename, pdfname) == 0) {
           strcpy(filename, pdfname);
@@ -5746,10 +5540,10 @@ EK_EVENTHANDLER(wp_eventhandler, ev, data)
   if(fmenu_open) {
     ctk_arch_key_t k = ev == ctk_signal_keypress ? (ctk_arch_key_t)(unsigned short)data : 0;
     if(k == CH_CURS_DOWN || k == CH_CURS_UP) {   /* the arrows move in the menu */
-      fmsel = (fmsel + (k == CH_CURS_DOWN ? 1 : 7)) % 8;
+      fmsel = (fmsel + (k == CH_CURS_DOWN ? 1 : NMENU - 1)) % NMENU;
       CTK_WIDGET_FOCUS(&fmenu, mitems[fmsel]);
-      CTK_WIDGET_REDRAW(mitems[(fmsel + 1) % 8]);
-      CTK_WIDGET_REDRAW(mitems[(fmsel + 7) % 8]);
+      CTK_WIDGET_REDRAW(mitems[(fmsel + 1) % NMENU]);
+      CTK_WIDGET_REDRAW(mitems[(fmsel + NMENU - 1) % NMENU]);
       CTK_WIDGET_REDRAW(mitems[fmsel]);
     } else if(ev == ctk_signal_widget_activate || k == CH_ENTER || k == CH_ESC) {
       ctk_dialog_close();
@@ -5808,6 +5602,12 @@ EK_EVENTHANDLER(wp_eventhandler, ev, data)
         pgtitle = !pgtitle;
         pgtbut.text = pgtitle ? "Yes" : "No ";
         CTK_WIDGET_REDRAW(&pgtbut);
+        return;
+      }
+      if(data == (ek_data_t)&pgpbut) {
+        pghide = !pghide;
+        pgpbut.text = pghide ? "Frame" : "Shown";
+        CTK_WIDGET_REDRAW(&pgpbut);
         return;
       }
       pg_done(data != (ek_data_t)&pgback);

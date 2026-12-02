@@ -20,13 +20,14 @@ COMMON = main.c ctk.c ek.c arg.c timer.c program-handler.c mouse.c net-elks.c \
 	loader-elks.c ldr.S exports.c lzsa1dec.S
 # The programs, loaded from /lib/ctk when opened (loader-elks.c,
 # tools/mkmod.py): one file each for every screen, sized at run time.
-MODS = calc about edit files term www wp
+MODS = calc about edit files term www wp wpin
 SRC_calc = calc.c
 SRC_about = about.c
 SRC_edit = edit.c filedlg.c
 SRC_files = files.c
 SRC_term = term.c
 SRC_wp = wp.c filedlg.c
+SRC_wpin = wpin.c
 SRC_www = www.c htmlparser.c html-strings.c http-strings.c \
 	http-user-agent-string.c webclient-elks.c resolv-elks.c
 # C library code a program keeps for itself (tools/mkmod.py, PRIVATE)
