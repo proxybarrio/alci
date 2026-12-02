@@ -23,7 +23,7 @@
 #include "ctk-draw.h"
 #include "gfx.h"
 #include "font8x8.h"
-#if defined(GFX_CGA) || defined(GFX_CGA4)
+#if defined(GFX_CGA) || defined(GFX_CGA4) || GFX_CH == 8
 #include "font-bar.h"
 #endif
 #if defined(GFX_MONO) && GFX_CH == 14
@@ -5402,6 +5402,94 @@ ctk_gfx_menu_row(unsigned char y, unsigned char n)
   return MROW(y, n);
 }
 
+/* The Alci button at the left end of the bar, raised as Windows 95's
+   Start button (light edge on top and left, dark on the bottom and right,
+   the name in bold), pressed while its menu is open */
+#if defined(MONO)
+#define BTN_FACE C_PAPER
+#elif defined(GFX_CGA4)
+#define BTN_FACE 1                      /* cyan (light cyan on the Tandy) */
+#elif defined(GFX_TANDY) || defined(GFX_EGA) || defined(GFX_VGA)
+#define BTN_FACE C_GREY                 /* grey, as on Windows 95 */
+#else
+#define BTN_FACE C_HL
+#endif
+#if defined(GFX_CGA4)
+#define BTN_LIGHT 3
+#define BTN_DARK 0
+#else
+#define BTN_LIGHT C_PAPER
+#define BTN_DARK C_INK
+#endif
+static void
+bar_button(unsigned char x0, const char *t, unsigned char len,
+           unsigned char pressed)
+{
+  unsigned char i, w = len + 2, r, c;
+#if defined(MONO)
+  unsigned char face = pressed ? C_INK : C_PAPER, fg = pressed ? C_PAPER : C_INK;
+#else
+  unsigned char face = BTN_FACE, fg = BTN_DARK;
+  unsigned char hi = pressed ? BTN_DARK : BTN_LIGHT, lo = pressed ? BTN_LIGHT : BTN_DARK;
+#endif
+  barfont = 1;
+  for(i = 0; i < w; ++i) {
+    rows_solid(face);
+    pix_rows();
+    if(i >= 1 && i <= len) {
+      /* the letter in bold (and a pixel lower when pressed) */
+#if CH == 8
+      /* the small bold font of the bars: inside the edges */
+      unsigned char ch = (unsigned char)t[i - 1];
+      const unsigned char *g = font_bar[(ch < 32 || ch >= 128 ? '?' : ch) - 32];
+#define BOLD(v) (v)
+#else
+      const unsigned char *g = glyph((unsigned char)t[i - 1]);
+#define BOLD(v) ((v) | ((v) >> 1))
+#endif
+      for(r = 0; r + pressed < CH; ++r) {
+        unsigned char b = BOLD(g[r]);
+        for(c = 0; c < 8; ++c) {
+          if(b & (0x80 >> c)) {
+            pix[r + pressed][c] = fg;
+          }
+        }
+      }
+#undef BOLD
+    }
+#if defined(MONO)
+    /* a frame, with a shadow on the bottom and the right when raised */
+    pix_hline(0, 0, 7, C_INK);
+    pix_hline(CH - 1, 0, 7, C_INK);
+    if(!pressed) {
+      pix_hline(CH - 2, 0, 7, C_INK);
+    }
+    if(i == 0) {
+      pix_vline(0, 0, CH - 1, C_INK);
+    }
+    if(i == w - 1) {
+      pix_vline(7, 0, CH - 1, C_INK);
+      if(!pressed) {
+        pix_vline(6, 0, CH - 1, C_INK);
+      }
+    }
+#else
+    pix_hline(0, 0, 7, hi);
+    pix_hline(CH - 1, 0, 7, lo);
+    if(i == 0) {
+      pix_vline(0, 0, CH - 1, hi);
+      pix[CH - 1][0] = lo;
+    }
+    if(i == w - 1) {
+      pix_vline(7, 0, CH - 1, lo);
+      pix[0][7] = hi;
+    }
+#endif
+    blit(x0 + i, 0);
+  }
+  barfont = 0;
+}
+
 static void
 draw_menu(struct ctk_menus *menus, struct ctk_menu *m)
 {
@@ -5416,6 +5504,10 @@ draw_menu(struct ctk_menus *menus, struct ctk_menu *m)
   rows_solid(C_HL);
 #endif
   x = cursx;
+  if(ctk_gfx_bar && m == menus->menus->next) {
+    bar_button(x, lab, ll, 1);
+    gotoxy(x + ll + 2, 0);
+  } else {
   barfont = 1;
 #if defined(MONO)
 #define MT_FG C_PAPER
@@ -5431,6 +5523,7 @@ draw_menu(struct ctk_menus *menus, struct ctk_menu *m)
   text_cell(' ', MT_FG);
 #undef MT_FG
   barfont = 0;
+  }
   x2 = cursx;
   if(x + CTK_CONF_MENUWIDTH > SW) {
     x = SW - CTK_CONF_MENUWIDTH;
@@ -5779,7 +5872,13 @@ ctk_draw_menus(struct ctk_menus *menus)
     text_cell(' ', fg);
   }
   for(m = menus->menus->next; m != NULL; m = m->next) {
-    if(m != menus->open) {
+    if(m != menus->open && ctk_gfx_bar && m == menus->menus->next) {
+      t = menu_label(menus, m, &l);
+      bar_button(cursx, t, l, 0);
+      gotoxy(cursx + l + 2, 0);
+      menubar_rows();
+      barfont = 1;
+    } else if(m != menus->open) {
       t = menu_label(menus, m, &l);
       if(ctk_gfx_bar) {
         text_cell(' ', fg);
