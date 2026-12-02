@@ -527,6 +527,42 @@ Done in this step:
   checks that what is selected after a search is the word (and a whole
   word when asked). `wp.prg` 43 KB.
 
+## 3l. Preview and print to PDF (2026-12-02)
+
+- Ctrl-W shows the page whole, as printed (geoWrite's preview): A4, the
+  text's lines where the layout puts them, the header in the top margin
+  and the footer in the bottom one (not on page 1 with a title page),
+  fields filled in. The page is drawn in far memory (43 KB at 496 pixels
+  wide), then shrunk into the window: rows taken by d (to fit the
+  height), pixels across by d over the screen's pixel shape (2.4 times
+  taller than wide on CGA), a pixel inked when enough of its block is;
+  white bytes are skipped, so the shrinking costs little. PgDn and PgUp
+  (and the arrows, F7, F8, Home, End) turn the pages; Esc or Ctrl-W goes
+  back; any other key goes back and acts on the text.
+- Ctrl-P in the preview prints to PDF: its name asked (the text's, with
+  `.pdf`), every page written. The letters are the standard PDF fonts
+  (Helvetica in its four styles for the three sans fonts, Courier for
+  Bison; no font in the file), each word placed where the screen has it,
+  in a size that makes the font as wide as the screen font's letters on
+  average, and stretched (80 to 125%) to the word's width, so the lines
+  break as on the screen. Underline as a bar, outline as stroked
+  letters, super and subscript raised and smaller. The widths come from
+  the Adobe Core 14 metrics (`tools/pdfwidths.py` makes the table).
+- The lines of a page are laid out one at a time through the view's
+  first line (`measure`), so a page may have any number of lines.
+- Found on the XT build: a program's own function reached through a
+  pointer goes through the desktop's slots, and a near call to that
+  address from the program's code lands in the wrong segment. The
+  printing first chose its output through a function pointer and crashed
+  the desktop; it now uses a flag. Rule: no pointers to a program's own
+  functions except those the desktop calls (callbacks).
+- The rows' ink table (`ink`) moved to far memory: the near heap is the
+  desktop's, shared by every program.
+- `tools/wptest` opens the preview at random, turns pages, goes back,
+  and at the end writes the PDF and checks it with `qpdf --check`.
+  `wp.prg` 50 KB (51 KB of code): next, the reading and writing of files
+  may move to a module of their own before the code reaches 64 KB.
+
 ## 4. Licences
 
 - PC/GEOS code (Apache 2.0): logic rewritten in C, the file keeps the

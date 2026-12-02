@@ -163,10 +163,15 @@ main(int argc, char **argv)
     FILE *o; unsigned long p;
     load(getenv("WPLOAD"));
     o = fopen("/tmp/wpview.pbm", "wb"); fprintf(o, "P4\n%u %u\n", wc * 8, ph); fwrite(bm, wc, ph, o); fclose(o);
-    printf("%s, %lu bytes, rtf %d\n", message ? message : "read", len, rtf);
+    printf("%s, %lu bytes, rtf %d, header %u footer %u, title %d first %u\n", message ? message : "read", len, rtf, hf_len(0), hf_len(1), titlepg, pg1);
     for (p = 0; p < len && p < 600; ++p) { unsigned char c = char_at(p); if (c < 32 && c != '\n') printf("<%x>", c); else putchar(c); }
     printf("\n");
     if (getenv("WPSAVE")) { strcpy(filename, getenv("WPSAVE")); store(); }
+    if (getenv("WPPDF")) { write_pdf(getenv("WPPDF")); printf("%s\n", message); }
+    if (getenv("WPPV")) {               /* the preview of page WPPV to /tmp/wppv.pbm */
+      FILE *o; key(0x17); while (pv_page < atoi(getenv("WPPV"))) key(CH_PGDN);
+      o = fopen("/tmp/wppv.pbm", "wb"); fprintf(o, "P4\n%u %u\n", wc * 8, ph); fwrite(bm, wc, ph, o); fclose(o);
+    }
     return 0;
   }
   if (seed == 0) {                     /* seed 0: the keys of ctk -Bw, for a profile
@@ -207,7 +212,7 @@ main(int argc, char **argv)
       k = sk[rand() % 13]; if (k == 0x01 && rand() % 4) k = CH_SHIFT_RIGHT; }
     else if (r < 97) k = CH_TAB;
     else if (r < 98) { int q = rand() % 6; k = q < 2 ? 0x05 : q < 4 ? 0x10 : q == 4 ? CH_F2 : (rand() & 1 ? CH_F7 : CH_F8); }
-    else if (r < 99) { int q = rand() % 16; k = q < 10 ? 2000 : q < 12 ? 2001 : q < 13 ? CH_F4 : rand() & 1 ? CH_F9 : CH_F10; }
+    else if (r < 99) { int q = rand() % 17; k = q < 10 ? 2000 : q < 12 ? 2001 : q < 13 ? CH_F4 : q < 14 ? 2002 : rand() & 1 ? CH_F9 : CH_F10; }
     else k = rand() % 3 ? CH_HOME : CH_END;
     if (k == 2000) {                    /* a ruler: margins and tabs at random */
       struct st t; int i, n = rand() % 4, x = 0;
@@ -235,6 +240,13 @@ main(int argc, char **argv)
       cursor_show(); cursor_off(); k = 0;
       if (cur > len) { printf("step %d: cursor %lu past %lu\n", i, cur, len); return 1; }
     }
+    if (k == 2002) {                    /* the preview, a few pages, back */
+      int j, m = rand() % 4;
+      key(0x17);
+      if (!pv_on) { printf("step %d: no preview\n", i); return 1; }
+      for (j = 0; j < m; ++j) key(rand() & 1 ? CH_PGDN : CH_PGUP);
+      k = rand() % 3 ? CH_ESC : 'x';
+    }
     if (k == CH_F4) {                   /* the page dialog: a page, a first number */
       if (getenv("WPF")) printf("step %d: F4\n", i);
       sprintf(pgto, "%d", rand() % 5); sprintf(pgfirst, "%d", 1 + rand() % 3); pgtitle = rand() & 1;
@@ -260,6 +272,8 @@ main(int argc, char **argv)
     if (check(i)) { printf("seed %d after key %u\n", seed, k); return 1; }
   }
   if (roundtrip(seed)) return 1;
+  if (!write_pdf("/tmp/wptest.pdf")) { printf("seed %d: no PDF (%s)\n", seed, message); return 1; }
+  if (system("qpdf --check /tmp/wptest.pdf > /tmp/wptest.qpdf 2>&1") != 0) { printf("seed %d: PDF broken\n", seed); system("tail -5 /tmp/wptest.qpdf"); return 1; }
   printf("seed %d ok, len %lu blocks %u sets %u, header %u footer %u\n", seed, len, nblk, nfs, hf_len(0), hf_len(1));
   return 0;
 }

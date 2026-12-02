@@ -38,6 +38,7 @@
  * terms of Contiki 1.x.
  */
 #include <string.h>
+#include <stdlib.h>
 #include <malloc.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -665,6 +666,7 @@ struct fset {
   unsigned char __far *strip;           /* NULL: not in memory */
   unsigned short stripsize;
   unsigned short used;                  /* when last needed */
+  unsigned short pdfsz;                 /* its size in the PDF, hundredths of a pixel; 0: not known */
 };
 static struct fset fs[NSET];
 static unsigned char nfs;
@@ -1136,7 +1138,7 @@ fld_text(unsigned char c)
   }
 }
 static unsigned char dx1, dy1, dx2, dy2; /* cells changed */
-static unsigned char *ink;              /* per pixel row: bytes holding ink */
+static unsigned char __far *ink;        /* per pixel row: bytes holding ink (far: the near heap is the desktop's) */
 static unsigned char __far *rb;         /* the ruler bar: cell after cell */
 
 #define MARGIN 8
@@ -1962,7 +1964,7 @@ layout_from(unsigned char r, unsigned char first, unsigned char last)
 static void
 draw_all(void)
 {
-  memset(ink, 0, ph);
+  fzero(ink, ph);
   fzero(bm, ph * wc);
   cur_on = 0;
   nv = 0;
@@ -2087,8 +2089,8 @@ scroll(signed char n)
       if(y >= ph - d && ink[y] > wend) wend = ink[y];
     }
     fmove(bm, bm + d * wc, (ph - d) * wc);
-    memmove(ink, ink + d, ph - d);
-    memset(ink + ph - d, 0, d);
+    fmove(ink, ink + d, ph - d);
+    fzero(ink + ph - d, d);
     fzero(bm + (ph - d) * wc, d * wc);
     tpe = lpy[0] + lce[0];              /* the old top line is now the one above */
     tpg = lpg[0];
@@ -2180,8 +2182,8 @@ scroll(signed char n)
       if(y < d && ink[y] > wend) wend = ink[y];
     }
     fmove(bm + d * wc, bm, (ph - d) * wc);
-    memmove(ink + d, ink, ph - d);
-    memset(ink, 0, d);
+    fmove(ink + d, ink, ph - d);
+    fzero(ink, d);
     fzero(bm, d * wc);
     if(curl < MAXL) {
       ++curl;
@@ -3298,9 +3300,11 @@ ends(const char *n, const char *e)
   return k > 4 && n[k - 4] == '.' && (n[k - 3] | 32) == e[0] && (n[k - 2] | 32) == e[1]
     && (n[k - 1] | 32) == e[2];
 }
+static unsigned long iocount;           /* bytes written so far */
 static void
 out(char c)
 {
+  ++iocount;
   iob[ion++] = c;
   if(ion == sizeof(iob)) {
     if(write(iofd, iob, ion) != (int)ion) {
@@ -4061,6 +4065,592 @@ load(char *name)
   curl = 0;
   shown_ok = 0;
 }
+/*---------------------------------------------------------------------------*/
+/* Pages as printed: the whole page with its header and footer, seen
+   smaller in the window (Ctrl-W, geoWrite's preview) or written as PDF
+   (Ctrl-P in the preview). The page as on the screen: A4, the text's
+   lines where the layout puts them, the header in the top margin, the
+   footer in the bottom one; in the PDF the letters are the standard
+   fonts (Helvetica for the three sans fonts, Courier for Bison), each
+   word put where the screen has it and stretched to its width. */
+
+#define PGH ((unsigned short)((unsigned long)pgw * 297 / 210))  /* the paper */
+#define TOPM ((PGH - pbh) / 2)                  /* the margins */
+static unsigned char pr_pdf;            /* lines out: 0 drawn (preview), 1 PDF; (no
+                                           function pointer: a program's own functions
+                                           are reached through the desktop's slots) */
+static void pv_line(unsigned short y);
+static void pdf_line(unsigned short y);
+
+/* the lines of page n (n 0: the header or footer in the engine), each
+   given out with its top on the paper; the view's line arrays
+   used for it (the view is drawn again after) */
+static void
+pr_lines(unsigned short n, unsigned short y0, unsigned short ymax)
+{
+  struct st t;
+  if(n) {
+    ls[0] = page_start(n, &lst[0]);
+    tpe = 0;
+    tpg = n;
+  } else {
+    ls[0] = 0;
+    lst[0] = plain;
+    tpe = 0;
+    tpg = 1;
+  }
+  tfb = 0;
+  if(len == 0) {
+    return;
+  }
+  for(;;) {
+    t = lst[0];
+    ls[1] = next_start(ls[0], &t);
+    lst[1] = t;
+    measure(0);
+    if(n && lpg[0] != n) {
+      break;                            /* the next page */
+    }
+    lb[0] -= lgp[0];                    /* (no gap on paper) */
+    lh[0] = lce[0];
+    if(y0 + lpy[0] + lce[0] > ymax) {
+      break;                            /* (a header: as much as fits) */
+    }
+    if(pr_pdf) {
+      pdf_line(y0 + lpy[0]);
+    } else {
+      pv_line(y0 + lpy[0]);
+    }
+    if(ls[1] == NONE) {
+      break;
+    }
+    tpe = lpy[0] + lce[0];
+    tpg = lpg[0];
+    tfb = lfb[0];
+    ls[0] = ls[1];
+    lst[0] = lst[1];
+  }
+}
+/* page n, header, text and footer, line after line */
+static void
+pr_page(unsigned short n)
+{
+  unsigned char i;
+  unsigned short save = pbh, m = TOPM, h = PGH;
+  fld_page = n + pg1 - 1;
+  pr_lines(n, m, m + pbh);
+  if(n > 1 || !titlepg) {
+    for(i = 0; i < 2; ++i) {
+      if(hf_len(i) && hf_swap_in(i + 1)) {
+        pbh = 0xffff;                   /* one long page */
+        if(i == 0) {
+          pr_lines(0, m / 3, m);
+        } else {
+          pr_lines(0, m + save + m / 3, h);
+        }
+        pbh = save;
+        hf_swap_out();
+      }
+    }
+  }
+  fld_page = 0;
+}
+/* how many pages */
+static unsigned short
+pr_count(void)
+{
+  struct st st;
+  unsigned short n = 1;
+  while(n < MAXPG && page_start(n + 1, &st) != page_start(n, &st)) {
+    ++n;
+  }
+  return n;
+}
+/* the view back as it was */
+static unsigned long pr_top;
+static struct st pr_topst;
+static unsigned long pr_sel;
+static void
+pr_begin(void)
+{
+  if(hf_on) {
+    hf_view(0);
+  }
+  cursor_off();
+  pr_top = ls[0];
+  pr_topst = lst[0];
+  pr_sel = sel;
+  sel = NONE;
+}
+static void
+pr_end(void)
+{
+  sel = pr_sel;
+  view_from(pr_top, pr_topst);
+}
+
+/* The preview: the page drawn whole in far memory, then shrunk into the
+   canvas (a pixel for every d by d, inked if enough of them are) */
+static unsigned char pv_on;
+static unsigned short pv_page, pv_pages;
+static void
+pv_line(unsigned short y)
+{
+  ly[0] = y;
+  draw_line(0);
+}
+static void
+pv_draw(void)
+{
+  unsigned char __far *page;
+  unsigned char __far *keepbm = bm;
+  unsigned char __far *keepink = ink;
+  unsigned char keepwc = wc;
+  unsigned short keepph = ph, pbw = (pgw + 7) >> 3, d, dx, x, y, w, h, x0;
+  page = fmemalloc((unsigned long)pbw * PGH + PGH + 2 * pgw);    /* the page, its ink, the counts */
+  if(page == NULL) {
+    message = "No memory";
+    return;
+  }
+  ink = page + pbw * PGH;
+  fzero(page, pbw * PGH + PGH);
+  bm = page;
+  wc = (unsigned char)pbw;
+  ph = PGH;
+  pr_pdf = 0;
+  pr_page(pv_page);
+  bm = keepbm;
+  ink = keepink;
+  wc = keepwc;
+  ph = keepph;
+  /* d rows into one, dx pixels across: the screen's pixels are taller
+     than wide on CGA (2.4 times) and EGA */
+  for(d = 1; (PGH + d - 1) / d > ph - 2; ++d) ;
+  {
+    unsigned short a = (unsigned short)ctk_draw_width() * 8 * 75 / ((unsigned short)ctk_draw_height() * ch);
+    dx = (d * 100 + a / 2) / a;
+    if(dx < 1) {
+      dx = 1;
+    }
+  }
+  for(; (pgw + dx - 1) / dx > pw - 2; ++dx) ;
+  w = (pgw + dx - 1) / dx;
+  h = (PGH + d - 1) / d;
+  x0 = (pw - w) / 2;
+  fzero(bm, ph * wc);
+  fzero(ink, ph);
+  {
+    /* inked source pixels counted per pixel of the row shrunk (white
+       bytes skipped: most of a page) */
+    unsigned char __far *col = page + pbw * PGH + PGH;
+    unsigned char __far *cnt = col + pgw;
+    unsigned char need = d * dx > 4 ? (d * dx + 3) / 4 : 1;
+    {
+      for(x = 0; x < pgw; ++x) {
+        col[x] = (unsigned char)(x / dx);
+      }
+      for(y = 0; y < h; ++y) {
+        unsigned short b;
+        unsigned char __far *q = bm + (y + 1) * wc;
+        fzero(cnt, w);
+        for(b = y * d; b < y * d + d && b < PGH; ++b) {
+          unsigned char __far *r = page + b * pbw;
+          for(x = 0; x < pbw; ++x) {
+            unsigned char v = r[x], i;
+            if(v) {
+              for(i = 0; i < 8; ++i, v <<= 1) {
+                if((v & 0x80) && (x << 3) + i < pgw) {
+                  ++cnt[col[(x << 3) + i]];
+                }
+              }
+            }
+          }
+        }
+        for(x = 0; x < w; ++x) {
+          if(cnt[x] >= need) {
+            q[(x0 + x) >> 3] |= 0x80 >> ((x0 + x) & 7);
+          }
+        }
+      }
+    }
+  }
+  fmemfree(page);
+  for(x = x0 - 1; x <= x0 + w; ++x) {   /* the paper's edge */
+    bm[(x >> 3)] |= 0x80 >> (x & 7);
+    bm[(h + 1) * wc + (x >> 3)] |= 0x80 >> (x & 7);
+  }
+  for(y = 0; y <= h + 1; ++y) {
+    bm[y * wc + ((x0 - 1) >> 3)] |= 0x80 >> ((x0 - 1) & 7);
+    bm[y * wc + ((x0 + w) >> 3)] |= 0x80 >> ((x0 + w) & 7);
+  }
+  for(y = 0; y < ph; ++y) {
+    ink[y] = wc;
+  }
+  dx1 = dy1 = 0;
+  dx2 = wc;
+  dy2 = crows;
+}
+static void
+pv_status(void)
+{
+  static char said[24];
+  char *q = said + 9;
+  unsigned short n = pv_page + pg1 - 1, m;
+  memcpy(said, "Preview p", 9);
+  for(m = 10000; m > 1 && m > n; m /= 10) ;
+  for(; m; m /= 10) {
+    *q++ = '0' + n / m % 10;
+  }
+  strcpy(q, ", ^P PDF");
+  message = said;
+}
+static void
+pv_show(void)
+{
+  pr_begin();
+  pv_pages = pr_count();
+  pv_page = lpg[curl < nv ? curl : 0];
+  if(pv_page > pv_pages) {
+    pv_page = pv_pages;
+  }
+  pv_on = 1;
+  pv_status();
+  pv_draw();
+}
+static void
+pv_leave(void)
+{
+  pv_on = 0;
+  pr_end();
+  shown_ok = 0;
+}
+
+/* Widths of the PDF standard fonts Helvetica and Helvetica-Bold (the
+   oblique ones are as wide), letters 32 to 255 in WinAnsi (Latin-1), in
+   quarters of a thousandth of the size, from the Adobe Core 14 font
+   metrics (tools/pdfwidths.py); Courier's are 600 each */
+static const unsigned char pdfw[2][224] = {
+  {
+    70, 70, 89, 139, 139, 222, 167, 48, 83, 83, 97, 146, 70, 83, 70, 70,
+    139, 139, 139, 139, 139, 139, 139, 139, 139, 139, 70, 70, 146, 146, 146, 139,
+    254, 167, 167, 181, 181, 167, 153, 195, 181, 70, 125, 167, 139, 208, 181, 195,
+    167, 195, 181, 167, 153, 181, 167, 236, 167, 167, 153, 70, 70, 70, 117, 139,
+    83, 139, 139, 125, 139, 139, 70, 139, 139, 56, 56, 125, 56, 208, 139, 139,
+    139, 139, 83, 125, 70, 139, 125, 181, 125, 125, 125, 84, 65, 84, 146, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    70, 83, 139, 139, 139, 139, 65, 139, 83, 184, 93, 139, 146, 83, 184, 83,
+    100, 146, 83, 83, 83, 139, 134, 70, 83, 83, 91, 139, 209, 209, 209, 153,
+    167, 167, 167, 167, 167, 167, 250, 181, 167, 167, 167, 167, 70, 70, 70, 70,
+    181, 181, 195, 195, 195, 195, 195, 146, 195, 181, 181, 181, 181, 167, 167, 153,
+    139, 139, 139, 139, 139, 139, 222, 125, 139, 139, 139, 139, 70, 70, 70, 70,
+    139, 139, 139, 139, 139, 139, 139, 146, 153, 139, 139, 139, 139, 125, 139, 125
+  },
+  {
+    70, 83, 119, 139, 139, 222, 181, 60, 83, 83, 97, 146, 70, 83, 70, 70,
+    139, 139, 139, 139, 139, 139, 139, 139, 139, 139, 83, 83, 146, 146, 146, 153,
+    244, 181, 181, 181, 181, 167, 153, 195, 181, 70, 139, 181, 153, 208, 181, 195,
+    167, 195, 181, 167, 153, 181, 167, 236, 167, 167, 153, 83, 70, 83, 146, 139,
+    83, 139, 153, 139, 153, 139, 83, 153, 153, 70, 70, 139, 70, 222, 153, 153,
+    153, 153, 97, 139, 83, 153, 139, 195, 139, 139, 125, 97, 70, 97, 146, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    70, 83, 139, 139, 139, 139, 70, 139, 83, 184, 93, 139, 146, 83, 184, 83,
+    100, 146, 83, 83, 83, 153, 139, 70, 83, 83, 91, 139, 209, 209, 209, 153,
+    181, 181, 181, 181, 181, 181, 250, 181, 167, 167, 167, 167, 70, 70, 70, 70,
+    181, 181, 195, 195, 195, 195, 195, 146, 195, 181, 181, 181, 181, 167, 167, 153,
+    139, 139, 139, 139, 139, 139, 222, 139, 139, 139, 139, 139, 70, 70, 70, 70,
+    153, 153, 153, 153, 153, 153, 153, 146, 153, 153, 153, 153, 153, 139, 153, 139
+  }
+};
+/* PDF: the file written through out(), every object's place kept */
+static unsigned long __far *pdfoff;     /* where object k starts, k from 1 */
+static void
+pdf_num(long v)                         /* v hundredths */
+{
+  char d[14], *q = d + sizeof(d);
+  unsigned char neg = v < 0;
+  if(neg) {
+    v = -v;
+  }
+  *--q = 0;
+  if(v % 100) {
+    *--q = '0' + (char)(v % 10);
+    *--q = '0' + (char)(v / 10 % 10);
+    *--q = '.';
+  }
+  v /= 100;
+  do {
+    *--q = '0' + (char)(v % 10);
+  } while((v /= 10) != 0);
+  if(neg) {
+    *--q = '-';
+  }
+  outs(q);
+  out(' ');
+}
+static void
+pdf_obj(unsigned short k)
+{
+  pdfoff[k] = iocount;
+  pdf_num(k * 100L);
+  outs("0 obj\n");
+}
+static long
+pdf_pt(long px)                         /* pixels to hundredths of a point */
+{
+  return px * 59528L / pgw;
+}
+/* a run of letters (a word in one font) at x, y on the paper, w wide */
+static unsigned char pr_run[64], pr_n;
+static unsigned short pr_x, pr_y, pr_w;
+static struct st pr_st;
+static struct fset *pr_f;
+/* the size the PDF's font takes to be as wide as set f's letters */
+static unsigned short
+pdf_size(struct fset *f)
+{
+  if(f->pdfsz == 0) {
+    unsigned char c;
+    unsigned long bw = 0, hw = 0;
+    for(c = 'A'; c <= 'z'; ++c) {
+      if(c <= 'Z' || c >= 'a') {
+        bw += cwidth(f, c);
+        hw += f->fam == 3 ? 150 : pdfw[(f->sty & S_BOLD) != 0][c - 32];
+      }
+    }
+    f->pdfsz = hw ? (unsigned short)(bw * 25000UL / hw) : 1200;
+  }
+  return f->pdfsz;
+}
+static unsigned char pr_ul, pr_under;
+static void
+pdf_run(void)
+{
+  unsigned char k, fi, c;
+  long nat = 0, size, z;
+  if(pr_n == 0) {
+    return;
+  }
+  fi = (pr_st.fam == 3 ? 5 : 1) + (pr_st.sty & S_BOLD ? 1 : 0) + (pr_st.sty & S_ITALIC ? 2 : 0);
+  for(k = 0; k < pr_n; ++k) {
+    c = pr_run[k];
+    nat += pr_st.fam == 3 ? 150 : pdfw[(pr_st.sty & S_BOLD) != 0][c - 32];
+  }
+  size = pdf_pt(pdf_size(pr_f)) / 100;         /* hundredths of a point */
+  nat = nat * 4 * size / 1000;                  /* the natural width, hundredths */
+  z = nat > 0 ? pdf_pt(pr_w) * 100 / nat : 100;
+  if(z < 80) z = 80;                            /* (a little narrower or wider) */
+  if(z > 125) z = 125;
+  if(pr_st.sty & S_OUTLINE) {
+    outs("0.3 w ");
+  }
+  outs("BT /F");
+  out('0' + fi);
+  out(' ');
+  pdf_num(size);
+  outs("Tf ");
+  pdf_num(z * 100);
+  outs("Tz ");
+  if(pr_st.sty & S_OUTLINE) {
+    outs("1 Tr ");
+  }
+  outs("1 0 0 1 ");
+  pdf_num(pdf_pt(pr_x));
+  pdf_num(pdf_pt(PGH) - pdf_pt(pr_y));
+  outs("Tm (");
+  for(k = 0; k < pr_n; ++k) {
+    c = pr_run[k];
+    if(c == '(' || c == ')' || c == '\\') {
+      out('\\');
+      out(c);
+    } else if(c >= 0x80) {
+      out('\\');
+      out('0' + (c >> 6));
+      out('0' + ((c >> 3) & 7));
+      out('0' + (c & 7));
+    } else {
+      out(c);
+    }
+  }
+  outs(") Tj ET\n");
+  if(pr_ul) {                           /* underlined: a thin bar */
+    pdf_num(pdf_pt(pr_x));
+    pdf_num(pdf_pt(PGH) - pdf_pt(pr_under) - 60);
+    pdf_num(pdf_pt(pr_w));
+    outs("0.6 re f\n");
+  }
+  pr_n = 0;
+}
+/* line 0 (laid out by pr_lines) as runs, its top at y */
+static void
+pdf_line(unsigned short y)
+{
+  unsigned long p = ls[0], e = ls[1] == NONE ? len : ls[1];
+  unsigned short x = lx[0], o, b, k;
+  unsigned char c, nsp = 0;
+  struct st s = lst[0];
+  struct fset *f = get_set(&s);
+  pr_n = 0;
+  if(p == NONE || p >= len) {
+    return;
+  }
+  b = find(p, &o);
+  while(p < e) {
+    while(o >= blen[b]) {
+      ++b;
+      o = 0;
+    }
+    c = blk[b][o];
+    if(ISCODE(c)) {
+      pdf_run();
+      p += read_code(&b, &o, &s);
+      f = get_set(&s);
+      ++o;
+      continue;
+    }
+    k = wid(f, c, x, &s.r);
+    if(c == ' ' && p < ljl[0]) {
+      k += lq[0] + (nsp++ < lrm[0]);
+    }
+    if((c > ' ' || ISFIELD(c)) && f != NULL) {
+      const char *q = NULL;
+      if(ISFIELD(c)) {
+        q = fld_text(c);
+      }
+      if(pr_n == 0) {
+        pr_x = x;
+        pr_w = 0;
+        pr_st = s;
+        pr_f = f;
+        pr_y = y + lb[0] + vshift(f, s.sty);
+        pr_ul = (s.sty & S_UNDER) != 0;
+        pr_under = y + lb[0] + vshift(f, s.sty) - f->base + f->under;
+      }
+      if(q) {
+        while(*q && pr_n < sizeof(pr_run)) {
+          pr_run[pr_n++] = *q++;
+        }
+      } else if(c >= 32) {
+        pr_run[pr_n++] = c;
+      }
+      pr_w += k;
+      if(pr_n >= sizeof(pr_run) - 8) {
+        pdf_run();
+      }
+    } else {
+      pdf_run();                        /* a space, a tab: the word ends */
+    }
+    x += k;
+    ++p;
+    ++o;
+  }
+  pdf_run();
+}
+/* the PDF of the whole text into file name; 0: it could not be written */
+static unsigned char
+write_pdf(const char *name)
+{
+  static const char *const fonts[8] = {
+    "Helvetica", "Helvetica-Bold", "Helvetica-Oblique", "Helvetica-BoldOblique",
+    "Courier", "Courier-Bold", "Courier-Oblique", "Courier-BoldOblique"
+  };
+  unsigned short n, np, k, nobj;
+  unsigned long start;
+  np = pr_count();
+  nobj = 11 + 3 * np;
+  pdfoff = fmemalloc((unsigned long)(nobj + 1) * sizeof(unsigned long));
+  if(pdfoff == NULL) {
+    message = "No memory";
+    return 0;
+  }
+  iofd = open(name, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+  if(iofd < 0) {
+    fmemfree(pdfoff);
+    message = "Cannot write";
+    return 0;
+  }
+  ion = 0;
+  iobad = 0;
+  iocount = 0;
+  outs("%PDF-1.4\n%\xe2\xe3\xcf\xd3\n");
+  pdf_obj(1);
+  outs("<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+  for(k = 0; k < 8; ++k) {
+    pdf_obj(3 + k);
+    outs("<< /Type /Font /Subtype /Type1 /BaseFont /");
+    outs(fonts[k]);
+    outs(" /Encoding /WinAnsiEncoding >>\nendobj\n");
+  }
+  pr_pdf = 1;
+  for(n = 1; n <= np; ++n) {
+    k = 11 + 3 * (n - 1);
+    pdf_obj(k);
+    outs("<< /Type /Page /Parent 2 0 R /Contents ");
+    pdf_num((k + 1) * 100L);
+    outs("0 R >>\nendobj\n");
+    pdf_obj(k + 1);
+    outs("<< /Length ");
+    pdf_num((k + 2) * 100L);
+    outs("0 R >>\nstream\n");
+    start = iocount;
+    pr_page(n);
+    start = iocount - start;
+    outs("endstream\nendobj\n");
+    pdf_obj(k + 2);
+    pdf_num(start * 100);
+    outs("\nendobj\n");
+  }
+  pdf_obj(2);
+  outs("<< /Type /Pages /Count ");
+  pdf_num(np * 100L);
+  outs("/MediaBox [0 0 595.28 841.89] /Resources << /Font <<");
+  for(k = 0; k < 8; ++k) {
+    outs(" /F");
+    out('1' + k);
+    out(' ');
+    pdf_num((3 + k) * 100L);
+    outs("0 R");
+  }
+  outs(" >> >>\n/Kids [");
+  for(n = 1; n <= np; ++n) {
+    pdf_num((11 + 3 * (n - 1)) * 100L);
+    outs("0 R ");
+  }
+  outs("] >>\nendobj\n");
+  start = iocount;
+  outs("xref\n0 ");
+  pdf_num((nobj) * 100L);
+  outs("\n0000000000 65535 f \n");
+  for(k = 1; k < nobj; ++k) {
+    char d[11];
+    unsigned long v = pdfoff[k];
+    unsigned char i;
+    for(i = 10; i-- > 0; v /= 10) {
+      d[i] = '0' + (char)(v % 10);
+    }
+    d[10] = 0;
+    outs(d);
+    outs(" 00000 n \n");
+  }
+  outs("trailer\n<< /Size ");
+  pdf_num(nobj * 100L);
+  outs("/Root 1 0 R >>\nstartxref\n");
+  pdf_num(start * 100);
+  outs("\n%%EOF\n");
+  if(ion && write(iofd, iob, ion) != (int)ion) {
+    iobad = 1;
+  }
+  close(iofd);
+  fmemfree(pdfoff);
+  if(iobad) {
+    message = "Disk full?";
+    return 0;
+  }
+  message = "Printed to PDF";
+  return 1;
+}
+
 static void
 save(void)
 {
@@ -4160,12 +4750,81 @@ move_key(ctk_arch_key_t k)
   }
   return keep;
 }
+static char pdfname[FILEDLG_PATHLEN + 1];
+/* a key in the preview: pages, the PDF, or back to the text (any other
+   key goes on to the text) */
+static unsigned char
+pv_key(ctk_arch_key_t k)
+{
+  switch(k) {
+  case CH_PGDN:
+  case CH_CURS_DOWN:
+  case CH_CURS_RIGHT:
+  case CH_F8:
+    if(pv_page < pv_pages) {
+      ++pv_page;
+      pv_draw();
+    }
+    break;
+  case CH_PGUP:
+  case CH_CURS_UP:
+  case CH_CURS_LEFT:
+  case CH_F7:
+    if(pv_page > 1) {
+      --pv_page;
+      pv_draw();
+    }
+    break;
+  case CH_HOME:
+    pv_page = 1;
+    pv_draw();
+    break;
+  case CH_END:
+    pv_page = pv_pages;
+    pv_draw();
+    break;
+  case 0x10: {                          /* Ctrl-P: the PDF, its name asked */
+      char *d, *e;
+      strcpy(pdfname, filename[0] ? filename : "text");
+      d = strrchr(pdfname, '/');
+      e = strrchr(d ? d : pdfname, '.');
+      if(e != NULL) {
+        *e = 0;
+      }
+      if(strlen(pdfname) + 4 < sizeof(pdfname)) {
+        strcat(pdfname, ".pdf");
+      }
+      dialog = 3;
+      filedlg_open("Print to PDF", "Print", pdfname);
+      return 1;
+    }
+  default:
+    pv_leave();
+    return k == CH_ESC || k == 0x17;    /* (Esc, Ctrl-W: only that) */
+  }
+  pv_status();
+  update();
+  status();
+  return 1;
+}
 static void
 key(ctk_arch_key_t k)
 {
   unsigned char r, keep = 0;
   unsigned long a, b;
   struct st s;
+  if(pv_on) {
+    if(pv_key(k)) {
+      if(!pv_on) {                      /* back: the cursor again */
+        cursor_show();
+        ruler_show();
+        update();
+        status();
+      }
+      return;
+    }
+    cursor_show();                      /* (its line and x known again) */
+  }
   cursor_off();
   if(k >= CH_SHIFT_UP && k <= CH_SHIFT_END) {
     static const ctk_arch_key_t to[] = {
@@ -4224,6 +4883,12 @@ key(ctk_arch_key_t k)
     }
     typed(hf_on ? F_PAGE : PB);
     break;
+  case 0x17:                            /* Ctrl-W: the whole page, as printed */
+    sel_clear();
+    pv_show();
+    update();
+    status();
+    return;
   case 0x06:                            /* Ctrl-F: search and replace */
     find_dialog();
     break;
@@ -4612,7 +5277,11 @@ click(void)
   int y;
   unsigned long p;
   int x = (int)ctk_mouse_x() - (window.x + 1) * 8;
-  unsigned char in = at_pointer(&y, &p);
+  unsigned char in;
+  if(pv_on) {
+    return;
+  }
+  in = at_pointer(&y, &p);
   if(x < 0 || x >= (int)pw) {
     return;
   }
@@ -4641,6 +5310,9 @@ drag(void)
 {
   int y;
   unsigned long p, old = cur;
+  if(pv_on) {
+    return;
+  }
   if(!dragging || !at_pointer(&y, &p)) {
     return;
   }
@@ -4704,7 +5376,7 @@ wp_quit(void)
   }
   hf_on = 0;
   if(ink != NULL) {
-    free(ink);
+    fmemfree(ink);
     ink = NULL;
   }
   ek_exit();
@@ -4789,6 +5461,14 @@ pg_done(unsigned char ok)
 static void
 redisplay(void)
 {
+  if(pv_on) {
+    dx1 = dy1 = 0;                      /* the page drawn again whole */
+    dx2 = wc;
+    dy2 = crows;
+    update();
+    status();
+    return;
+  }
   cursor_off();
   cursor_show();
   update();
@@ -4802,6 +5482,9 @@ EK_EVENTHANDLER(wp_eventhandler, ev, data)
     if(r == FILEDLG_OK) {
       if(dialog == 1) {
         load(filename);
+      } else if(dialog == 3) {
+        write_pdf(pdfname);
+        pv_draw();                      /* (the page table walked) */
       } else {
         store();
       }
@@ -4991,7 +5674,7 @@ LOADER_INIT_FUNC(wp_init, arg)
     pbh = (unsigned short)((unsigned long)pgw * 297 / 210 * 5 / 6);
     statuslabel.w = wc > STATUS_X + 4 ? (wc - STATUS_X < 20 ? wc - STATUS_X : 20) : 0;
     bm = fmemalloc((unsigned long)wc * ph);
-    ink = malloc(ph);
+    ink = fmemalloc(ph);
     rb = fmemalloc((unsigned short)wc * ch);
     pgt = fmemalloc(MAXPG * sizeof(struct pgent));
     if(bm == NULL || ink == NULL || rb == NULL || pgt == NULL) {
@@ -5008,7 +5691,7 @@ LOADER_INIT_FUNC(wp_init, arg)
         bm = NULL;
       }
       if(ink != NULL) {
-        free(ink);
+        fmemfree(ink);
         ink = NULL;
       }
       arg_free(arg);
