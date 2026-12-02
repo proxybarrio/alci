@@ -69,18 +69,32 @@ EK_PROCESS(p, "Alci Write", EK_PRIO_NORMAL, wp_eventhandler, NULL, NULL);
 static ek_id_t id = EK_ID_NONE;
 
 static struct ctk_window window;
-static struct ctk_button openbutton = {CTK_BUTTON(0, 0, 4, "Open")};
-static struct ctk_button savebutton = {CTK_BUTTON(7, 0, 4, "Save")};
-static struct ctk_button newbutton = {CTK_BUTTON(14, 0, 3, "New")};
-static struct ctk_button boldbutton = {CTK_BUTTON(19, 0, 1, "B")};
-static struct ctk_button italbutton = {CTK_BUTTON(22, 0, 1, "I")};
-static struct ctk_button underbutton = {CTK_BUTTON(25, 0, 1, "U")};
-static struct ctk_button fontbutton = {CTK_BUTTON(28, 0, 4, "Font")};
-static struct ctk_button sizebutton = {CTK_BUTTON(34, 0, 2, "Pt")};
-#define STATUS_X 38
-#define STATUS_MAX 40
+static struct ctk_button filebutton = {CTK_BUTTON(0, 0, 4, "File")};
+static struct ctk_button boldbutton = {CTK_BUTTON(6, 0, 1, "B")};
+static struct ctk_button italbutton = {CTK_BUTTON(9, 0, 1, "I")};
+static struct ctk_button underbutton = {CTK_BUTTON(12, 0, 1, "U")};
+static struct ctk_button fontbutton = {CTK_BUTTON(15, 0, 4, "Font")};
+static struct ctk_button sizebutton = {CTK_BUTTON(21, 0, 2, "Pt")};
+#define STATUS_X 25
+/* the File menu, a dialog of buttons (geoWrite's file menu) */
+static struct ctk_window fmenu;
+static struct ctk_button m_open = {CTK_BUTTON(0, 0, 9, "Open...  ")};
+static struct ctk_button m_save = {CTK_BUTTON(0, 1, 9, "Save     ")};
+static struct ctk_button m_saveas = {CTK_BUTTON(0, 2, 9, "Save as..")};
+static struct ctk_button m_rename = {CTK_BUTTON(0, 3, 9, "Rename...")};
+static struct ctk_button m_revert = {CTK_BUTTON(0, 4, 9, "Revert   ")};
+static struct ctk_button m_new = {CTK_BUTTON(0, 5, 9, "New      ")};
+static struct ctk_button m_print = {CTK_BUTTON(0, 6, 9, "Print... ")};
+static struct ctk_button m_back = {CTK_BUTTON(0, 7, 9, "Back     ")};
+static struct ctk_button *const mitems[] = {
+  &m_open, &m_save, &m_saveas, &m_rename, &m_revert, &m_new, &m_print, &m_back
+};
+static unsigned char fmenu_open, fmsel;
+static void ask(unsigned char a);
+static void redisplay(void);
+#define STATUS_MAX 60
 static char statustext[STATUS_MAX];
-static struct ctk_label statuslabel = {CTK_LABEL(STATUS_X, 0, 20, 1, statustext)};
+static struct ctk_label statuslabel = {CTK_LABEL(STATUS_X, 0, 40, 1, statustext)};
 static struct ctk_bitmap canvas, rulerbar;
 
 static struct ctk_window confirm;
@@ -311,6 +325,57 @@ split(unsigned short b)
   blen[b] = h;
   return 1;
 }
+/* Undo and redo: every change to the text logged as it is made (a byte
+   put in, a byte taken out, a byte written over), the changes of one
+   action grouped into a step that starts with a mark holding the cursor;
+   a ring in far memory, the oldest steps dropped whole when it is full.
+   Undo plays a step back, redo forward. A new change drops what could
+   be redone. */
+#define ULOG 4096U                      /* entries: 16 KB */
+#define U_INS 0UL
+#define U_DEL 1UL
+#define U_PUT 2UL                       /* the byte: old and new xored */
+#define U_MARK 3UL                      /* a step starts; the cursor before it */
+#define U_POS(e) ((e) & 0x3fffffUL)
+/* (the byte and the type from the high word: ia16-gcc got the byte wrong
+   from a 32-bit shift by 22) */
+#define U_BYTE(e) ((unsigned char)((unsigned short)((e) >> 16) >> 6))
+#define U_TYPE(e) ((unsigned char)((unsigned short)((e) >> 16) >> 14))
+#define U_ENTRY(t, c, p) (((t) << 30) | ((unsigned long)(unsigned char)(c) << 22) | (p))
+static unsigned long __far *ulog;
+static unsigned short uhead, utail, utop;       /* the end, the oldest, the end of what can be redone */
+static unsigned char urec = 1, utyping, upend;  /* upend: a step begun, its mark not yet written */
+static unsigned long upcur;
+#define U_MARKAT(p) ((U_MARK << 30) | (p))
+/* the history forgotten (another text in the engine, a file read) */
+static void
+u_clear(void)
+{
+  uhead = utail = utop = 0;
+  upend = utyping = 0;
+}
+static void
+u_add(unsigned long e)
+{
+  if(!urec) {
+    return;
+  }
+  if(ulog == NULL && (ulog = fmemalloc(ULOG * sizeof(unsigned long))) == NULL) {
+    return;
+  }
+  if(upend) {                           /* the step's first change: its mark first */
+    upend = 0;
+    u_add(U_MARKAT(upcur));
+  }
+  ulog[uhead] = e;
+  uhead = (uhead + 1) % ULOG;
+  utop = uhead;
+  if(uhead == utail) {                  /* full: the oldest step goes */
+    do {
+      utail = (utail + 1) % ULOG;
+    } while(utail != uhead && U_TYPE(ulog[utail]) != U_MARK);
+  }
+}
 static unsigned char
 insert_at(unsigned long p, unsigned char c)
 {
@@ -334,9 +399,23 @@ insert_at(unsigned long p, unsigned char c)
   ++blen[b];
   ++len;
   modified = 1;
+  u_add(U_ENTRY(U_INS, c, p));
   return 1;
 }
 static void delete_at(unsigned long p);
+/* the byte at p written over with c */
+static void
+put_at(unsigned long p, unsigned char c)
+{
+  unsigned short o, b = find(p, &o);
+  u_add(U_ENTRY(U_PUT, blk[b][o] ^ c, p));
+  blk[b][o] = c;
+  xc_ok = 0;
+  if(p < pdirty) {
+    pdirty = p;
+  }
+  modified = 1;
+}
 /* n bytes put in at p, all or none (a code never left half in) */
 static unsigned char
 ins(unsigned long p, const unsigned char __far *a, unsigned char n)
@@ -366,6 +445,7 @@ delete_at(unsigned long p)
   }
   b = find(p, &o);
   q = blk[b];
+  u_add(U_ENTRY(U_DEL, q[o], p));
   n = --blen[b];
   fmove(q + o, q + o + 1, n - o);
   --len;
@@ -2609,12 +2689,7 @@ set_ruler(const struct ruler *r)
     unsigned char a[RLEN], k;
     ruler_put(r, a);
     for(k = 1; k < RLEN - 1; ++k) {     /* the same length: written over */
-      unsigned short o, b = find(q + k, &o);
-      blk[b][o] = a[k];
-    }
-    xc_ok = 0;
-    if(q < pdirty) {
-      pdirty = q;                       /* the pages from here on: again */
+      put_at(q + k, a[k]);
     }
   } else {
     if(!put_ruler(q, r)) {
@@ -2822,8 +2897,15 @@ paste(void)
   pr = state_at(p);
   para_start(p, &pr);                   /* its paragraph's ruler */
   p = cur;
-  if(isrich && n > CODE && src[CODE] == RULER && !(p == 0 || char_at(p - 1) == '\n')) {
-    i = CODE + RLEN;                    /* (not in the middle of a paragraph) */
+  if(isrich && n >= CODE + RLEN && src[CODE] == RULER) {
+    i = CODE + RLEN;
+    if(p == 0 || char_at(p - 1) == '\n') {
+      if(!ins(p, src + CODE, RLEN)) {   /* a paragraph's start: its ruler first */
+        goto full;
+      }
+      p += RLEN;
+      rulers = 1;
+    }                                   /* (not in the middle of a paragraph) */
     if(!ins(p, src, CODE)) {
       goto full;
     }
@@ -2910,14 +2992,10 @@ format_sel(unsigned char what)
     } } while(0)
   for(p = a; p < b; ++p) {              /* the codes inside: changed in place */
     if(char_at(p) == ESC && (n = code_at(p, &t)) == CODE) {
-      unsigned short o, bl;
       CHANGE(t);
-      if(p < pdirty) {
-        pdirty = p;                     /* the pages from here on: again */
-      }
-      bl = find(p + 1, &o); blk[bl][o] = t.fam + 32;
-      bl = find(p + 2, &o); blk[bl][o] = t.pt + 32;
-      bl = find(p + 3, &o); blk[bl][o] = t.sty + 64;
+      put_at(p + 1, t.fam + 32);
+      put_at(p + 2, t.pt + 32);
+      put_at(p + 3, t.sty + 64);
       p += CODE - 1;
     } else if(char_at(p) == RULER && code_at(p, &t)) {
       p += RLEN - 1;
@@ -3191,6 +3269,70 @@ find_dialog(void)
   fopen_ = 1;
 }
 
+/* an action starts a step (typing: letters typed one after another
+   stay in one step) */
+static void
+u_step(unsigned char typing)
+{
+  if(typing && utyping && !upend) {
+    return;
+  }
+  utyping = typing;
+  upend = 1;
+  upcur = cur;
+}
+/* a step played back (undo) or forward (redo) */
+static void
+u_play(unsigned char back)
+{
+  unsigned long e, p, lo = NONE, c = cur, top = ls[0];
+  unsigned char t;
+  upend = utyping = 0;
+  if(ulog == NULL || (back ? uhead == utail : uhead == utop)) {
+    message = back ? "Nothing to undo" : "Nothing to redo";
+    return;
+  }
+  urec = 0;
+  if(!back) {
+    uhead = (uhead + 1) % ULOG;         /* past the step's mark */
+  }
+  for(;;) {
+    if(back) {
+      uhead = (uhead + ULOG - 1) % ULOG;
+    } else if(uhead == utop || U_TYPE(ulog[uhead]) == U_MARK) {
+      break;
+    }
+    e = ulog[uhead];
+    t = (unsigned char)U_TYPE(e);
+    p = U_POS(e);
+    if(t == U_MARK) {
+      c = p;                            /* (back) the cursor as it was */
+      break;
+    }
+    if(t == U_PUT) {
+      put_at(p, char_at(p) ^ U_BYTE(e));
+      c = p;
+    } else if((t == U_INS) == back) {   /* put in: taken out again, and the reverse */
+      delete_at(p);
+      c = p;
+    } else {
+      insert_at(p, U_BYTE(e));
+      c = p + 1;
+    }
+    if(p < lo) {
+      lo = p;
+    }
+    if(!back) {
+      uhead = (uhead + 1) % ULOG;
+    }
+  }
+  urec = 1;
+  cur = c > len ? len : c;
+  sel = NONE;
+  modified = 1;
+  refresh(top > lo ? lo : top);
+}
+
 static struct ruler shown;             /* the ruler bar shows this one */
 static unsigned char shown_ok, grab;    /* grab: 1 left, 2 first line, 3 right, 4 + tab */
 static unsigned char rtf = 1;           /* the file is RTF */
@@ -3216,6 +3358,7 @@ hf_view(unsigned char w)
 {
   unsigned char was = hf_on;
   sel = NONE;
+  u_clear();                            /* (the history is the text's in the engine) */
   cursor_off();
   if(was) {
     hf_swap_out();
@@ -3265,6 +3408,7 @@ start_over(void)
     hf_view(0);
   }
   sel = NONE;
+  u_clear();
   if(!start_text()) {
     message = "No memory";
   }
@@ -4014,6 +4158,7 @@ load(char *name)
     hf_view(0);
   }
   start_text();
+  u_clear();
   sel = NONE;
   titlepg = 0;
   pg1 = 1;
@@ -4825,6 +4970,7 @@ key(ctk_arch_key_t k)
     }
     cursor_show();                      /* (its line and x known again) */
   }
+  u_step((k >= 32 && k < 127) || (k >= 0xa0 && k <= 0xff));
   cursor_off();
   if(k >= CH_SHIFT_UP && k <= CH_SHIFT_END) {
     static const ctk_arch_key_t to[] = {
@@ -5012,18 +5158,21 @@ key(ctk_arch_key_t k)
       }
     }
     break;
-  case 0x0f:                            /* Ctrl-O */
+  case 0x0f:                            /* Ctrl-O (the text not saved: asked first) */
     sel = NONE;
-    dialog = 1;
-    filedlg_open("Open a file", "Open", filename);
+    ask(3);
     break;
   case 0x13:                            /* Ctrl-S */
     save();
     break;
   case 0x0e:                            /* Ctrl-N */
     sel = NONE;
-    start_over();
-    filename[0] = 0;
+    ask(2);
+    break;
+  case 0x1a:                            /* Ctrl-Z undo, Ctrl-Y redo */
+  case 0x19:
+    sel_clear();
+    u_play(k == 0x1a);
     break;
   default:
     if((k >= 32 && k < 127) || (k >= 0xa0 && k <= 0xff)) {   /* Latin-1 */
@@ -5383,10 +5532,47 @@ wp_quit(void)
   id = EK_ID_NONE;
   LOADER_UNLOAD();
 }
+/* what was asked for done (the text saved or thrown out): 1 quit, 2 a
+   new text, 3 another file, 4 the file as saved */
+static void
+act(unsigned char a)
+{
+  quitting = 0;
+  if(a == 1) {
+    ctk_window_close(&window);
+    wp_quit();
+    return;
+  }
+  if(a == 2) {
+    start_over();
+    filename[0] = 0;
+  } else if(a == 3) {
+    dialog = 1;
+    filedlg_open("Open a file", "Open", filename);
+    return;
+  } else if(a == 4) {
+    load(filename);
+  }
+  redisplay();
+}
+static void ask_before_closing(void);
+/* a with the text not saved: asked first */
+static void
+ask(unsigned char a)
+{
+  if(!modified) {
+    act(a);
+    return;
+  }
+  quitting = a;
+  ask_before_closing();
+}
 static void
 ask_before_closing(void)
 {
-  ctk_window_open(&window);             /* CTK has closed it: back it comes */
+  if(quitting == 1) {
+    ctk_window_open(&window);           /* CTK has closed it: back it comes */
+  }
   ctk_dialog_new(&confirm, 24, 3);
   CTK_WIDGET_ADD(&confirm, &confirmlabel);
   CTK_WIDGET_ADD(&confirm, &csavebutton);
@@ -5459,6 +5645,56 @@ pg_done(unsigned char ok)
   }
 }
 static void
+file_menu(void)
+{
+  ctk_dialog_new(&fmenu, 9, 8);
+  CTK_WIDGET_ADD(&fmenu, &m_open);
+  CTK_WIDGET_ADD(&fmenu, &m_save);
+  CTK_WIDGET_ADD(&fmenu, &m_saveas);
+  CTK_WIDGET_ADD(&fmenu, &m_rename);
+  CTK_WIDGET_ADD(&fmenu, &m_revert);
+  CTK_WIDGET_ADD(&fmenu, &m_new);
+  CTK_WIDGET_ADD(&fmenu, &m_print);
+  CTK_WIDGET_ADD(&fmenu, &m_back);
+  fmsel = 0;
+  CTK_WIDGET_FOCUS(&fmenu, &m_open);
+  ctk_dialog_open(&fmenu);
+  fmenu_open = 1;
+}
+/* an entry of the File menu chosen */
+static void
+file_item(struct ctk_button *b)
+{
+  if(b == &m_open) {
+    key(0x0f);
+  } else if(b == &m_save) {
+    key(0x13);
+  } else if(b == &m_saveas) {
+    dialog = 2;
+    filedlg_open("Save as", "Save", filename);
+  } else if(b == &m_rename) {
+    if(filename[0] == 0) {
+      dialog = 2;                       /* not saved yet: a name for it */
+      filedlg_open("Save as", "Save", filename);
+    } else {
+      strcpy(pdfname, filename);
+      dialog = 4;
+      filedlg_open("Rename to", "Rename", pdfname);
+    }
+  } else if(b == &m_revert) {
+    if(filename[0] == 0) {
+      message = "Not saved yet";
+      status();
+    } else {
+      ask(4);
+    }
+  } else if(b == &m_new) {
+    key(0x0e);
+  } else if(b == &m_print) {
+    key(0x17);                          /* the preview, where Ctrl-P prints */
+  }
+}
+static void
 redisplay(void)
 {
   if(pv_on) {
@@ -5485,6 +5721,13 @@ EK_EVENTHANDLER(wp_eventhandler, ev, data)
       } else if(dialog == 3) {
         write_pdf(pdfname);
         pv_draw();                      /* (the page table walked) */
+      } else if(dialog == 4) {
+        if(rename(filename, pdfname) == 0) {
+          strcpy(filename, pdfname);
+          message = "Renamed";
+        } else {
+          message = "Cannot rename";
+        }
       } else {
         store();
       }
@@ -5492,14 +5735,36 @@ EK_EVENTHANDLER(wp_eventhandler, ev, data)
     if(r != FILEDLG_BUSY) {
       dialog = 0;
       if(quitting && !modified) {
-        ctk_window_close(&window);
-        wp_quit();
+        act(quitting);                  /* saved: then what was asked for */
         return;
       }
       quitting = 0;
       redisplay();
     }
     return;
+  }
+  if(fmenu_open) {
+    ctk_arch_key_t k = ev == ctk_signal_keypress ? (ctk_arch_key_t)(unsigned short)data : 0;
+    if(k == CH_CURS_DOWN || k == CH_CURS_UP) {   /* the arrows move in the menu */
+      fmsel = (fmsel + (k == CH_CURS_DOWN ? 1 : 7)) % 8;
+      CTK_WIDGET_FOCUS(&fmenu, mitems[fmsel]);
+      CTK_WIDGET_REDRAW(mitems[(fmsel + 1) % 8]);
+      CTK_WIDGET_REDRAW(mitems[(fmsel + 7) % 8]);
+      CTK_WIDGET_REDRAW(mitems[fmsel]);
+    } else if(ev == ctk_signal_widget_activate || k == CH_ENTER || k == CH_ESC) {
+      ctk_dialog_close();
+      fmenu_open = 0;
+      redisplay();
+      if(ev == ctk_signal_widget_activate) {
+        file_item((struct ctk_button *)data);
+      } else if(k == CH_ENTER) {
+        file_item(mitems[fmsel]);
+      }
+    }
+    if(ev == ctk_signal_keypress || ev == ctk_signal_pointer_button
+       || ev == ctk_signal_widget_activate || ev == ctk_signal_pointer_move) {
+      return;
+    }
   }
   if(fopen_) {
     if(ev == ctk_signal_widget_activate) {
@@ -5559,13 +5824,11 @@ EK_EVENTHANDLER(wp_eventhandler, ev, data)
   if(quitting && ev == ctk_signal_widget_activate) {
     ctk_dialog_close();
     if(data == (ek_data_t)&cdropbutton) {
-      ctk_window_close(&window);
-      wp_quit();
+      act(quitting);
     } else if(data == (ek_data_t)&csavebutton) {
       save();                           /* asks for a name if there is none */
       if(!dialog && !modified) {
-        ctk_window_close(&window);
-        wp_quit();
+        act(quitting);
       } else if(!dialog) {
         quitting = 0;
         redisplay();
@@ -5586,9 +5849,7 @@ EK_EVENTHANDLER(wp_eventhandler, ev, data)
   }
   if(ev == EK_EVENT_INIT) {
     ctk_window_new(&window, wc, hc, "Alci Write");
-    CTK_WIDGET_ADD(&window, &openbutton);
-    CTK_WIDGET_ADD(&window, &savebutton);
-    CTK_WIDGET_ADD(&window, &newbutton);
+    CTK_WIDGET_ADD(&window, &filebutton);
     CTK_WIDGET_ADD(&window, &boldbutton);
     CTK_WIDGET_ADD(&window, &italbutton);
     CTK_WIDGET_ADD(&window, &underbutton);
@@ -5627,12 +5888,8 @@ EK_EVENTHANDLER(wp_eventhandler, ev, data)
     drag();
   } else if(ev == ctk_signal_widget_activate) {
     CTK_WIDGET_FOCUS(&window, NULL);    /* Enter goes back to the text */
-    if(data == (ek_data_t)&openbutton) {
-      key(0x0f);
-    } else if(data == (ek_data_t)&savebutton) {
-      key(0x13);
-    } else if(data == (ek_data_t)&newbutton) {
-      key(0x0e);
+    if(data == (ek_data_t)&filebutton) {
+      file_menu();
     } else if(data == (ek_data_t)&boldbutton) {
       key(0x02);
     } else if(data == (ek_data_t)&italbutton) {
@@ -5672,7 +5929,7 @@ LOADER_INIT_FUNC(wp_init, arg)
     ph = (unsigned short)crows * ch;
     pgw = pw >= 512 ? 496 : pw;
     pbh = (unsigned short)((unsigned long)pgw * 297 / 210 * 5 / 6);
-    statuslabel.w = wc > STATUS_X + 4 ? (wc - STATUS_X < 20 ? wc - STATUS_X : 20) : 0;
+    statuslabel.w = wc > STATUS_X + 4 ? (wc - STATUS_X < 40 ? wc - STATUS_X : 40) : 0;
     bm = fmemalloc((unsigned long)wc * ph);
     ink = fmemalloc(ph);
     rb = fmemalloc((unsigned short)wc * ch);

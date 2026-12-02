@@ -563,6 +563,35 @@ Done in this step:
   `wp.prg` 50 KB (51 KB of code): next, the reading and writing of files
   may move to a module of their own before the code reaches 64 KB.
 
+## 3m. Undo, redo, the File menu (2026-12-02)
+
+- Undo (Ctrl-Z) and redo (Ctrl-Y), many levels: every change to the text
+  is logged as it is made (a byte put in, a byte taken out, a byte written
+  over, the last two with the byte), in a ring of 4096 entries (16 KB of
+  far memory, taken at the first change); the changes of one action form
+  a step that starts with a mark holding the cursor, letters typed one
+  after another stay in one step. Undo plays the last step back and puts
+  the cursor where it was; redo plays it forward; a new change drops what
+  could be redone; when the ring is full the oldest steps go whole. The
+  codes rewritten in place (a selection's font, a ruler) go through one
+  function (`put_at`) so they are logged too. Switching to the header or
+  footer, opening and New forget the history.
+- Found on the XT build: ia16-gcc got `(unsigned char)(x >> 22)` wrong
+  for a 32-bit `x` (redo put in wrong letters); the byte and the type are
+  now taken from the high word first.
+- The File button (in place of Open, Save and New, which leaves the
+  status line more room) opens geoWrite's file menu: Open, Save, Save as,
+  Rename, Revert (the file as last saved), New, Print (the preview, where
+  Ctrl-P writes the PDF), Back; the arrows move in it, Enter chooses.
+  New, Open and Revert now ask first when the text is not saved (Save,
+  Throw out, Back), as closing did.
+- Pasting a copy that begins with a ruler at the start of a paragraph
+  without one put the ruler after a font code, inside the paragraph
+  (found when the header's rulers were checked): the ruler now goes first.
+- `tools/wptest` undoes and redoes one action at random and checks the
+  text byte for byte against the text before and after it, and presses
+  Ctrl-Z and Ctrl-Y among the other keys.
+
 ## 4. Licences
 
 - PC/GEOS code (Apache 2.0): logic rewritten in C, the file keeps the

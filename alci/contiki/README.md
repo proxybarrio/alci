@@ -65,7 +65,8 @@ page before and after (F7, F8), a header and a footer edited with F9 and
 F10, with fields for the page, the date and the time, and a page dialog
 (F4) for going to a page, the first page's number and a title page (3i,
 3j). Ctrl-F searches and replaces (3k). Ctrl-W shows the whole page as
-printed, Ctrl-P there prints it to PDF (3l).
+printed, Ctrl-P there prints it to PDF (3l). Ctrl-Z undoes, Ctrl-Y
+redoes; the File button opens the file menu (3m).
 `ctk -W` opens it, `ctk -Bw` times it, `tools/wptest` tests its engine on
 the PC. Design and results in `alci/docs/wp.md`.
 

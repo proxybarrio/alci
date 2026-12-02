@@ -107,7 +107,7 @@ same_hf(int seed, struct sg **h, unsigned long *hn, int i)
   if (n != hn[i]) { printf("seed %d: header %d: %lu letters, %lu read back\n", seed, i, hn[i], n); return 1; }
   for (k = 0; k < n; ++k)
     if (b[k].c != h[i][k].c || b[k].fam != h[i][k].fam || b[k].pt != h[i][k].pt || b[k].sty != h[i][k].sty
-        || memcmp(&b[k].r, &h[i][k].r, sizeof(b[k].r))) { printf("seed %d: header %d letter %lu differs (%02x/%02x)\n", seed, i, k, h[i][k].c, b[k].c); return 1; }
+        || memcmp(&b[k].r, &h[i][k].r, sizeof(b[k].r))) { printf("seed %d: header %d letter %lu differs (%02x/%02x) fam %d/%d pt %d/%d sty %d/%d L%u/%u I%u/%u R%u/%u A%d/%d S%d/%d\n", seed, i, k, h[i][k].c, b[k].c, h[i][k].fam, b[k].fam, h[i][k].pt, b[k].pt, h[i][k].sty, b[k].sty, h[i][k].r.left, b[k].r.left, h[i][k].r.indent, b[k].r.indent, h[i][k].r.right, b[k].r.right, h[i][k].r.align, b[k].r.align, h[i][k].r.spacing, b[k].r.spacing); return 1; }
   free(b);
   return 0;
 }
@@ -116,7 +116,9 @@ roundtrip(int seed)
 {
   unsigned long n1, n2, i, hn[2]; struct sg *a, *b, *h[2]; unsigned char tp; unsigned short p1;
   if (hf_on) hf_view(0);
-  for (i = 0; i < 2; ++i) { hf_swap_in(i + 1); h[i] = signature(&hn[i]); hf_swap_out(); }
+  for (i = 0; i < 2; ++i) { hf_swap_in(i + 1); h[i] = signature(&hn[i]);
+    if (getenv("WPHD")) { unsigned long q; printf("hf %lu: ", i); for (q = 0; q < len && q < 400; ++q) { unsigned char c = char_at(q); if (c < 32 || c > 126) printf("\\%x", c); else putchar(c); } printf("\n"); }
+    hf_swap_out(); }
   tp = titlepg = seed & 1; p1 = pg1 = 1 + seed % 3;
   a = signature(&n1);
   strcpy(filename, "/tmp/wptest.rtf"); rtf = 1; store();
@@ -208,11 +210,11 @@ main(int argc, char **argv)
     else if (r < 91) k = CH_HOME;
     else if (r < 92) k = CH_END;
     else if (r < 94) k = "\x02\x0b\x15\x11\x07\x07\x02\x11\x0c\x12\x04\x14"[rand() % 12];
-    else if (r < 96) { static const unsigned short sk[] = {CH_SHIFT_UP, CH_SHIFT_DOWN, CH_SHIFT_LEFT, CH_SHIFT_RIGHT, CH_SHIFT_HOME, CH_SHIFT_END, CH_SHIFT_LEFT, CH_SHIFT_RIGHT, 0x03, 0x18, 0x16, 0x16, 0x01};
-      k = sk[rand() % 13]; if (k == 0x01 && rand() % 4) k = CH_SHIFT_RIGHT; }
+    else if (r < 96) { static const unsigned short sk[] = {CH_SHIFT_UP, CH_SHIFT_DOWN, CH_SHIFT_LEFT, CH_SHIFT_RIGHT, CH_SHIFT_HOME, CH_SHIFT_END, CH_SHIFT_LEFT, CH_SHIFT_RIGHT, 0x03, 0x18, 0x16, 0x16, 0x01, 0x1a, 0x1a, 0x19};
+      k = sk[rand() % 16]; if (k == 0x01 && rand() % 4) k = CH_SHIFT_RIGHT; }
     else if (r < 97) k = CH_TAB;
     else if (r < 98) { int q = rand() % 6; k = q < 2 ? 0x05 : q < 4 ? 0x10 : q == 4 ? CH_F2 : (rand() & 1 ? CH_F7 : CH_F8); }
-    else if (r < 99) { int q = rand() % 17; k = q < 10 ? 2000 : q < 12 ? 2001 : q < 13 ? CH_F4 : q < 14 ? 2002 : rand() & 1 ? CH_F9 : CH_F10; }
+    else if (r < 99) { int q = rand() % 19; k = q < 10 ? 2000 : q < 12 ? 2001 : q < 13 ? CH_F4 : q < 14 ? 2002 : q < 16 ? 2003 : rand() & 1 ? CH_F9 : CH_F10; }
     else k = rand() % 3 ? CH_HOME : CH_END;
     if (k == 2000) {                    /* a ruler: margins and tabs at random */
       struct st t; int i, n = rand() % 4, x = 0;
@@ -239,6 +241,23 @@ main(int argc, char **argv)
       }
       cursor_show(); cursor_off(); k = 0;
       if (cur > len) { printf("step %d: cursor %lu past %lu\n", i, cur, len); return 1; }
+    }
+    if (k == 2003) {                    /* an action undone and redone: the text as before, as after */
+      static const unsigned short ak[] = {CH_ENTER, CH_DEL, CH_DELFWD, 0x02, 0x16, 0x18, CH_TAB, 'x', 0x05, 0x10, 0x07, CH_F2};
+      unsigned long n0 = len, n1, j; unsigned char *t0 = malloc(len + 1), *t1;
+      for (j = 0; j < len; ++j) t0[j] = char_at(j);
+      { int a = ak[rand() % 12]; if (getenv("WPU")) printf("step %d: action %d, before len %lu cur %lu sel %lu hf %d utyping %d upend %d\n", i, a, len, cur, sel, hf_on, utyping, upend); utyping = 0; key(a); }
+      n1 = len; t1 = malloc(len + 1); for (j = 0; j < len; ++j) t1[j] = char_at(j);
+      if (n1 != n0 || memcmp(t0, t1, n0)) {
+        key(0x1a);
+        if (len != n0) { printf("step %d: undone to %lu bytes, was %lu\n", i, len, n0); return 1; }
+        for (j = 0; j < len; ++j) if (char_at(j) != t0[j]) { printf("step %d: undone, byte %lu differs\n", i, j); return 1; }
+        if (check(i)) { printf("after undo\n"); return 1; }
+        key(0x19);
+        if (len != n1) { printf("step %d: redone to %lu bytes, was %lu\n", i, len, n1); return 1; }
+        for (j = 0; j < len; ++j) if (char_at(j) != t1[j]) { printf("step %d: redone, byte %lu differs\n", i, j); return 1; }
+      }
+      free(t0); free(t1); k = 0;
     }
     if (k == 2002) {                    /* the preview, a few pages, back */
       int j, m = rand() % 4;
