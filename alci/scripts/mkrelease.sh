@@ -178,6 +178,8 @@ sed -e 's/^CONFIG_SOCKET=y/# CONFIG_SOCKET is not set/' \
 echo 'CONFIG_EXEC_LOWMEM=y' >> /tmp/alci-256k.config
 ! grep -q '^CONFIG_INET=y\|^CONFIG_FS_FAT=y\|^CONFIG_ETH=y\|^CONFIG_FS_XMS=y' /tmp/alci-256k.config
 kernel /tmp/alci-256k.config
+# its size is frozen: over the ceiling the 256 KB machines may not boot
+python3 alci/scripts/kbudget.py 256k
 make -C image fd720-minix fd360-minix >> $LOG 2>&1
 cp image/fd720-minix.img $OUT/$N-fd720-256k.img
 # the same system for the 360K drives of the first PCs and XTs, where

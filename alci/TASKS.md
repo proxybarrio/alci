@@ -345,6 +345,13 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   `smoke-256.txt` now checks them (a failed check waits for input, so it
   shows as a timeout). Left: two large programs in one pipe (`ls -l |
   sort`) do not fit.
+- [x] M12 `DONE` (2026-12-02) The reduced kernel of the 256 KB images
+  has a size ceiling: the memory it keeps for good (near text, far text
+  without the init code, data, bss; its heap is fixed at 32 KB) may not
+  go over 76541 bytes, its size of 2026-12-02. `mkrelease.sh` checks it
+  with `alci/scripts/kbudget.py 256k` and stops when it is over; the
+  ceiling (`alci/kernel-budget.txt`) goes up only on purpose. Any
+  growth must be paid with a cut.
 - [x] M11 `DONE` (2026-12-02) `mkrelease.sh` stopped: the 720K first
   disk had 31 KB free, the script asked 32 (0.2 preview: 42 KB). The
   kernel grew by 10.8 KB since (B2, B3, F1), rc.sys and sh a little.

@@ -1,0 +1,4 @@
+# Ceilings for the memory a kernel keeps for good, in bytes (alci/scripts/kbudget.py).
+# mkrelease.sh stops when a kernel is over. A ceiling goes up only on purpose.
+# 256k: the reduced kernel of the 256 KB images, frozen at its size of 2026-12-02.
+256k 76541
