@@ -213,6 +213,37 @@ the next.
   went through every cell of the canvas to find the changed ones; it now
   starts at the changed rectangle.
 
+## 3c. Step 2 done (2026-12-02)
+
+- Text in blocks of 2 KB in far memory, cut from areas of 16 KB, a full
+  block split in two (up to 384 KB of text); positions are offsets in the
+  whole text, the last block found is remembered.
+- Lines break after the last space that fits and after a new line; one
+  line is one row of cells (the desktop's font, letters as wide as their
+  ink).
+- The screen's line table, the layout again from the line before a
+  change until a line starts where it did, only those rows drawn again;
+  a row sends to the screen only the cells that held ink or will hold it,
+  so an empty row costs nothing. A letter at the end of a line draws only
+  itself. Moving the view a line copies the rows in video memory
+  (`ctk_gfx_scroll`) and draws the new one. When a change in the top row
+  lets the line above it (off the screen) take a word, the view starts
+  with that line.
+- Keys: letters, Enter, Backspace, Delete, arrows, Home, End, Page Up and
+  Down, Tab; Open, Save, New (the editor's file dialog), a click places
+  the cursor; plain text files; the quit question knows an unsaved text.
+- `wp.prg` 10.8 KB with the file dialog.
+- 86Box XT, 8088 at 4.77 MHz, CGA (`ctk -Bw`): a letter at the end of a
+  line 57 ms, at the start of a paragraph of five lines 59 ms, Enter 48 ms
+  (the desktop's editor: 58 ms a letter). Typing keeps up.
+- `tools/wptest`: the engine built on the PC with stand-ins for the
+  desktop; random keys, and after each one the line table must equal a
+  layout made from scratch, the canvas a drawing made from scratch, the
+  cursor on the screen. It found two faults before release: rows drawn
+  before their end was known, and the top row not following a word moved
+  to the line above. 8 x 20,000 keys pass (`make -C tools/wptest`).
+- Checked on QEMU (EGA, CGA four colours).
+
 ## 4. Licences
 
 - PC/GEOS code (Apache 2.0): logic rewritten in C, the file keeps the

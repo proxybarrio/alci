@@ -910,7 +910,9 @@ main(int argc, char **argv)
     memset(t, 0, sizeof(t));
     t[0] = clock_time();
     if(part == 'w') {
-      /* -Bw: the word processor (D8): open, forty letters, ten Enters */
+      /* -Bw: the word processor (D8): open; letters at the end of a line;
+         Enter; a paragraph of five lines, then letters at its start, which
+         move every line of it */
       const char *s = "The quick brown fox jumps over the dogs. ";
       LOADER_LOAD("wp.prg", NULL);
       settle();
@@ -925,10 +927,29 @@ main(int argc, char **argv)
         settle();
       }
       t[3] = clock_time();
+      for(k = 0; k < 8; ++k) {
+        for(p = s; *p; ++p) {
+          push((unsigned char)*p);
+          settle();
+        }
+      }
+      for(k = 0; k < 6; ++k) {
+        push(CH_CURS_UP);
+        settle();
+      }
+      push(CH_HOME);
+      settle();
+      t[4] = clock_time();
+      for(p = s; *p; ++p) {
+        push((unsigned char)*p);
+        settle();
+      }
+      t[5] = clock_time();
       ctk_cga_exit();
       tcsetattr(0, TCSANOW, &saved);
-      say(1, "ctk ms: wp open %lu key %lu enter %lu\n", t[1] - t[0],
-          (t[2] - t[1]) / strlen(s), (t[3] - t[2]) / 10);
+      say(1, "ctk ms: wp open %lu key %lu enter %lu key-at-paragraph-start %lu\n",
+          t[1] - t[0], (t[2] - t[1]) / strlen(s), (t[3] - t[2]) / 10,
+          (t[5] - t[4]) / strlen(s));
       return 0;
     }
     if(part != 't') {

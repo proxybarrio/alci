@@ -26,7 +26,7 @@ SRC_about = about.c
 SRC_edit = edit.c filedlg.c
 SRC_files = files.c
 SRC_term = term.c
-SRC_wp = wp.c
+SRC_wp = wp.c filedlg.c
 SRC_www = www.c htmlparser.c html-strings.c http-strings.c \
 	http-user-agent-string.c webclient-elks.c resolv-elks.c
 # C library code a program keeps for itself (tools/mkmod.py, PRIVATE)

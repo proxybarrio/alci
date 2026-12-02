@@ -18,3 +18,4 @@ ctk-t1200
 lib/
 exports.list
 exports.c
+tools/wptest/wptest

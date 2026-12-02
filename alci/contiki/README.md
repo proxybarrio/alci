@@ -38,11 +38,13 @@ plus its icon).
 `ctk-tandy` and `ctk-tandy4` were checked on 86Box (Tandy 1000 HX),
 `ctk-t1200` (47.6 KB) on 86Box's Toshiba T1200 with its LCD.
 
-Word processor (task D8, step 1, 2026-12-02): `wp.prg`, a window whose
-inside is a canvas, a bitmap widget the program draws pixels into
+Word processor (task D8, steps 1 and 2, 2026-12-02): `wp.prg`, a window
+whose inside is a canvas, a bitmap widget the program draws pixels into
 (`ctk_gfx_bitmap_part` redraws only the cells that changed,
-`ctk_gfx_glyph` gives the window font's rows); `ctk -W` opens it, `ctk
--Bw` times it. Design and results in `alci/docs/wp.md`.
+`ctk_gfx_glyph` gives the window font's rows), with lines broken at
+words, laid out again only where a change reaches, plain text files.
+`ctk -W` opens it, `ctk -Bw` times it, `tools/wptest` tests its engine on
+the PC. Design and results in `alci/docs/wp.md`.
 
 Programs loaded from disk (2026-11-29): the desktop has Contiki's own
 program loader again, as on the C64, where a program is read from disk
