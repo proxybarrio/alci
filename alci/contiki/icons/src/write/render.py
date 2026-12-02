@@ -1,50 +1,73 @@
-"""The Alci Write icon on the grid of each set, reduced from its design
-sheet (design.png, one picture a screen type): python3 render.py PNGDIR
+"""The Alci Write icon (a typewriter, a sheet and a fountain pen, after the
+design sheet design.png) on the grid of each set: python3 render.py PNGDIR
 
-For each set the picture of its screen type is cut out of the sheet, fitted
-to the set's icon box at the screen's pixel shape, and reduced block by
-block: every pixel of the sheet first takes the nearest colour of the set's
-palette, then a block becomes the outline colour where enough of it is
-outline, otherwise its most frequent colour; outside the drawing it is the
-paper (or transparent). Two-colour sets show the coloured parts as a
-checker of ink and paper."""
+The small sets are one pixel drawing (MASTER, 30x32, one letter a role),
+scaled whole pixels where it can and coloured from each set's palette; the
+two-colour sets draw it as line art. The modern sets are the design
+sheet's full-colour picture scaled down."""
 import os, sys
 import numpy as np
 from PIL import Image
 from scipy import ndimage
 
-DARK = 0.4                      # the share of outline that makes a block outline
 HERE = os.path.dirname(os.path.abspath(__file__))
-# the pictures on the sheet: left, top, right, bottom (inside their frames)
-CELLS = {'cga320': (33, 177, 206, 409), 'cga640': (253, 177, 424, 409),
-         'tandy320': (469, 177, 640, 409), 'tandy640': (685, 177, 853, 409),
-         'ega': (906, 187, 1061, 399), 'vga16': (1122, 187, 1278, 400),
-         'mcga': (1339, 187, 1494, 398), 'svga': (552, 603, 738, 830),
-         'true': (1304, 603, 1486, 833)}
-# set: (size, pixel shape w/h, cell of the sheet, kind)
-SETS = {
-    'cga640-mono': ((80, 32), 0.4167, 'cga640', 'mono'),
-    'hercules-mono': ((80, 42), 0.644, 'cga640', 'mono'),
-    'hires640x400-mono': ((96, 64), 0.833, 'cga640', 'mono'),
-    't1200-lcd-mono': ((56, 32), 0.68 * 0.4167 / 0.42, 'cga640', 'mono'),
-    'cga320-4col': ((40, 32), 0.833, 'cga320', 'pal'),
-    'tandy320-16col': ((40, 32), 0.833, 'tandy320', 'pal'),
-    'tandy640-4col': ((80, 32), 0.4167, 'tandy640', 'pal'),
-    'ega640x350-16col': ((72, 42), 0.729, 'ega', 'pal'),
-    'vga640-16col': ((104, 80), 1.0, 'vga16', 'pal'),
-    'mcga320-256col': ((40, 32), 0.833, 'mcga', 'pal'),
-    'svga-64': ((64, 64), 1.0, 'svga', 'pal'),
-    'modern-64': ((64, 64), 1.0, 'true', 'rgb'),
-    'modern-128': ((128, 128), 1.0, 'true', 'rgb'),
-}
-# colours of the sheet a palette lacks, taken as another (Tandy 640x200
-# has no magenta: its body is cyan, the cyan parts white)
-SUBST = {'tandy640-4col': [((255, 85, 255), (85, 255, 255)), ((85, 255, 255), (255, 255, 255)),
-                           ((200, 60, 200), (85, 255, 255))]}
+CELLS = {'true': (1304, 603, 1486, 833)}
 
 
-RICH = [0, 6, 7, 8, 9, 5, 33, 32, 3, 22, 23, 21, 36]
-USE = {'mcga320-256col': RICH, 'svga-64': RICH}
+def master():
+    HALF = [
+    "..........OOOOO",
+    "..........OWWWW",
+    "..OOO.....OWWWW",
+    ".OGGGOOOOOOOOOO",
+    ".OGgGWWWWWWWWWW",
+    ".OGgGOOOOOOOOOO",
+    "..OOOBBBBBBOOOG",
+    "...OBHHHHBBOKKK",
+    "..OBBBBBBBBBOOO",
+    ".OBBBBBBBBBBBBB",
+    ".OBOOOOOOOOOOOO",
+    ".OBOKYYKYYKYYKY",
+    ".OBOKKKKKKKKKKK",
+    "OBBOKYYKYYKYYKY",
+    "OBBOKKKKKKKKKKK",
+    "OBBOOOOOOOOOOOO",
+    "ODDDDDDDDDDDDDD",
+    ".OOOOOOOOOOOOOO",
+    ]
+    W, H = 30, 32
+    g = np.full((H, W), '.', dtype='<U1')
+    for y, row in enumerate(HALF):
+        for x, c in enumerate(row + row[::-1]):
+            g[y, x] = c
+    def edges(y):
+        return (8, 22) if y < 21 else (7, 21) if y < 27 else (6, 20)
+    for y in range(14, 32):
+        l, r = edges(y)
+        for x in range(l, r + 1):
+            g[y, x] = 'O' if (y in (14, 31) or x in (l, r)) else 'P'
+    for k, y in enumerate((17, 19, 21, 23, 25)):
+        l, r = edges(y)
+        for x in range(l + 3, r - (3 if k < 4 else 7)):
+            g[y, x] = 'L'
+    for y in range(28, 31):                       # the curled corner
+        l, _ = edges(y)
+        for x in range(l + 1, l + y - 26):
+            g[y, x] = 'S'
+        g[y, l + y - 26] = 'O'
+    g[27, 7] = 'O'
+    # the fountain pen, nib down to the left
+    C = {13: 27, 14: 27, 15: 26, 16: 26, 17: 25, 18: 24, 19: 24, 20: 23, 21: 22, 22: 22, 23: 21, 24: 20, 25: 20, 26: 19}
+    for y, c in C.items():
+        for x, ch in ((c - 2, 'O'), (c - 1, 'N'), (c, 'N'), (c + 1, 'n'), (c + 2, 'O')):
+            if 0 <= x < W: g[y, x] = ch
+        if y in (17, 18):
+            g[y, c - 1] = g[y, c] = 'G'; g[y, c + 1] = 'g'
+    for x in (26, 27, 28): g[12, x] = 'O'
+    for y, row in ((27, "OGGgO"), (28, "OGGO"), (29, "OGO"), (30, "OO")):
+        for i, ch in enumerate(row):
+            g[y, 16 + i] = ch
+    return g
 
 
 def sheet():
@@ -68,111 +91,73 @@ def cut(sh, cell):
     return a[ys.min():ys.max() + 1, xs.min():xs.max() + 1], outside[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
 
 
-def boxes(src_h, src_w, W, H, shape):
-    """the target pixel -> source rectangle map, the drawing fitted and centred"""
-    # displayed size of the target box, in square units
-    dw, dh = W * shape, H
-    s = min(dw / src_w, dh / src_h)
-    tw, th = src_w * s / shape, src_h * s        # in target pixels
-    ox, oy = (W - tw) / 2, (H - th) / 2
-    fx, fy = src_w / tw, src_h / th
-    return ox, oy, tw, th, fx, fy
-
-
-def reduce(idx, out, W, H, shape, ncol, dark):
-    """idx: sheet pixels as palette indices (-1 outside); dark: outline index"""
-    sh_, sw_ = idx.shape
-    ox, oy, tw, th, fx, fy = boxes(sh_, sw_, W, H, shape)
-    res = np.full((H, W), -1, int)
-    for ty in range(H):
-        for tx in range(W):
-            sx0, sx1 = (tx - ox) * fx, (tx + 1 - ox) * fx
-            sy0, sy1 = (ty - oy) * fy, (ty + 1 - oy) * fy
-            a, b = int(max(0, np.floor(sx0))), int(min(sw_, np.ceil(sx1)))
-            c, d = int(max(0, np.floor(sy0))), int(min(sh_, np.ceil(sy1)))
-            if a >= b or c >= d:
-                continue
-            blk = idx[c:d, a:b].ravel()
-            if (blk < 0).mean() > 0.5:
-                continue
-            blk = blk[blk >= 0]
-            if (blk == dark).mean() > DARK:
-                res[ty, tx] = dark
-                continue
-            v, n = np.unique(blk[blk != dark] if (blk != dark).any() else blk, return_counts=True)
-            res[ty, tx] = v[n.argmax()]
-    return res
-
-
-def nearest(a, pal):
-    d = ((a[..., None, :] - pal[None, None]) ** 2).sum(-1)
-    return d.argmin(-1)
-
-
+MONO = {'O': 1, 'B': 0, 'D': 1, 'H': 0, 'K': 1, 'Y': 0, 'W': 0, 'P': 0, 'S': 0, 'L': 1, 'G': 0, 'g': 1, 'N': 0, 'n': 1, '.': 0}
+C4 = {'O': (0,0,0), 'B': (255,85,255), 'D': (255,85,255), 'H': (255,255,255), 'K': (0,0,0), 'Y': (255,255,255), 'W': (255,255,255),
+      'P': (255,255,255), 'S': (85,255,255), 'L': (0,0,0), 'G': (85,255,255), 'g': (0,0,0), 'N': (255,85,255), 'n': (0,0,0), '.': None}
+T4 = dict(C4, B=(85,255,255), D=(85,255,255), N=(85,255,255), G=(255,255,85), S=(255,255,85))
+T16 = {'O': (0,0,0), 'B': (255,85,255), 'D': (170,0,170), 'H': (255,255,255), 'K': (0,0,0), 'Y': (255,255,255), 'W': (255,255,255),
+       'P': (85,255,255), 'S': (255,255,255), 'L': (0,0,170), 'G': (255,255,85), 'g': (170,85,0), 'N': (255,85,255), 'n': (170,0,170), '.': None}
+EGA = {'O': (0,0,0), 'B': (85,85,255), 'D': (0,0,85), 'H': (170,170,255), 'K': (0,0,85), 'Y': (255,255,255), 'W': (255,255,255),
+       'P': (255,255,255), 'S': (170,170,170), 'L': (0,0,255), 'G': (255,255,0), 'g': (255,170,0), 'N': (85,85,255), 'n': (0,0,85), '.': None}
+VGA = {'O': (12,40,110), 'B': (25,110,236), 'D': (12,40,110), 'H': (160,168,226), 'K': (58,64,80), 'Y': (250,251,252), 'W': (250,251,252),
+       'P': (251,248,222), 'S': (208,214,249), 'L': (25,110,236), 'G': (245,205,30), 'g': (252,230,148), 'N': (25,110,236), 'n': (12,40,110), '.': None}
+RICH = {'O': (17,23,39), 'B': (53,120,204), 'D': (24,43,96), 'H': (105,167,239), 'K': (17,23,39), 'Y': (217,237,255), 'W': (255,255,255),
+        'P': (245,245,236), 'S': (183,197,215), 'L': (36,77,150), 'G': (232,173,54), 'g': (255,227,109), 'N': (53,120,204), 'n': (24,43,96), '.': None}
+def scale(g, sx, sy):
+    H, W = g.shape
+    nh, nw = int(round(H * sy)), int(round(W * sx))
+    ys = (np.arange(nh) / sy).astype(int); xs = (np.arange(nw) / sx).astype(int)
+    return g[ys][:, xs]
+SETS = {  # set: (size, sx, sy, roles)
+    'cga640-mono': ((80, 32), 2, 1, MONO), 't1200-lcd-mono': ((56, 32), 1.5, 1, MONO),
+    'hercules-mono': ((80, 42), 1.6, 1.3125, MONO), 'hires640x400-mono': ((96, 64), 2, 2, MONO),
+    'cga320-4col': ((40, 32), 1, 1, C4), 'tandy640-4col': ((80, 32), 2, 1, T4), 'tandy320-16col': ((40, 32), 1, 1, T16),
+    'ega640x350-16col': ((72, 42), 1.5, 1.3125, EGA), 'vga640-16col': ((104, 80), 2, 2.5, VGA),
+    'mcga320-256col': ((40, 32), 1, 1, RICH), 'svga-64': ((64, 64), 2, 2, RICH),
+}
 def main():
-    out = sys.argv[1]
-    sh = sheet()
-    for name, (size, shape, cell, kind) in SETS.items():
-        W, H = size
-        a, outside = cut(sh, cell)
-        dst = os.path.join(out, name, 'write.png')
-        os.makedirs(os.path.dirname(dst), exist_ok=True)
-        if kind == 'rgb':
-            # full colour: the drawing scaled down whole, white round it clear
-            ys, xs = a.shape[:2]
-            s = min(W / xs, H / ys)
-            im = Image.fromarray(a.astype(np.uint8)).resize((round(xs * s), round(ys * s)), Image.LANCZOS)
-            m = Image.fromarray((~outside * 255).astype(np.uint8)).resize(im.size, Image.LANCZOS)
-            o = Image.new('RGBA', (W, H), (0, 0, 0, 0))
-            o.paste(im.convert('RGBA'), ((W - im.width) // 2, (H - im.height) // 2), m)
-            o.save(dst)
-            continue
-        ref = Image.open(os.path.join(out, name, 'editor.png'))
-        p, t = ref.getpalette(), ref.info.get('transparency')
-        if kind == 'mono':
-            # ink where the sheet is dark; the coloured parts a checker
-            lum = a.mean(-1)
-            sat = a.max(-1) - a.min(-1)
-            cls = np.where(lum < 90, 0, np.where((sat > 90) & (lum < 215), 1, 2))   # 0 ink 1 colour 2 paper
-            cls[outside] = -1
-            r = reduce(cls, None, W, H, shape, 3, 0)
-            yy, xx = np.mgrid[0:H, 0:W]
-            ink = (r == 0) | ((r == 1) & ((xx + yy) % 2 == 0))
-            lum_p = [sum(p[3 * i:3 * i + 3]) for i in range(2)]
-            inkidx = 0 if lum_p[0] < lum_p[1] else 1
-            if name == 'hercules-mono':
-                inkidx = 1 - inkidx               # light on black there
-            res = np.where(ink, inkidx, 1 - inkidx).astype(np.uint8)
-            o = Image.fromarray(res, 'P'); o.putpalette(p); o.save(dst)
-            continue
-        n = t if t is not None else (len(p) // 3 if len(p) // 3 <= 16 else 16)
-        if name in ('cga320-4col', 'tandy640-4col'):
-            n = 4
-        pal = np.array([p[3 * i:3 * i + 3] for i in range(n)])
-        # the sheet's grain smoothed first, so that a flat colour stays one
-        b = np.stack([ndimage.median_filter(a[..., k], size=5) for k in range(3)], -1)
-        src = b.copy()                          # (all from the sheet's colours)
-        for f, to in SUBST.get(name, []):
-            m = (np.abs(src - np.array(f)).sum(-1) < 120)
-            b[m] = to
-        # the shared palettes of MCGA and Super VGA have many near shades:
-        # the sheet's colours only from those the drawing needs
-        keep = USE.get(name)
-        if keep:
-            sub = nearest(b, pal[keep])
-            idx = np.array(keep)[sub]
-        else:
-            idx = nearest(b, pal)
-        idx[outside] = -1
-        dark = int(np.argmin(pal.sum(1)))
-        r = reduce(idx, None, W, H, shape, n, dark)
-        if t is not None:
-            r[r < 0] = t
-        else:
-            # paper round the drawing: the set's paper (its editor's corner)
-            r[r < 0] = int(np.asarray(ref)[0, 0])
-        o = Image.fromarray(r.astype(np.uint8), 'P'); o.putpalette(p)
-        o.save(dst, transparency=t) if t is not None else o.save(dst)
+  P = sys.argv[1]
+  g = master()
+  for name, ((W, H), sx, sy, roles) in SETS.items():
+      s = scale(g, sx, sy)
+      h, w = s.shape
+      ox, oy = (W - w) // 2, (H - h) // 2
+      ref = Image.open(f'{P}/{name}/editor.png'); p = ref.getpalette(); t = ref.info.get('transparency')
+      if roles is MONO:
+          lum = [sum(p[3 * i:3 * i + 3]) for i in range(2)]
+          ink = 0 if lum[0] < lum[1] else 1
+          if name == 'hercules-mono': ink = 1 - ink
+          out = np.full((H, W), 1 - ink, np.uint8)
+          for y in range(h):
+              for x in range(w):
+                  v = MONO[s[y, x]]
+                  if v == 'c': v = 1 if (x + y) % 2 == 0 else 0
+                  out[oy + y, ox + x] = ink if v == 1 else 1 - ink
+          o = Image.fromarray(out, 'P'); o.putpalette(p); o.save(f'{P}/{name}/write.png'); continue
+      n = t if t is not None else 16
+      pal = np.array([p[3 * i:3 * i + 3] for i in range(n)])
+      bgi = t if t is not None else int(np.asarray(ref)[0, 0])
+      out = np.full((H, W), bgi, np.uint8)
+      for y in range(h):
+          for x in range(w):
+              c = roles[s[y, x]]
+              if c is None: continue
+              d = ((pal - np.array(c)) ** 2).sum(1)
+              assert d.min() == 0, (name, c)
+              out[oy + y, ox + x] = int(d.argmin())
+      o = Image.fromarray(out, 'P'); o.putpalette(p)
+      o.save(f'{P}/{name}/write.png', transparency=t) if t is not None else o.save(f'{P}/{name}/write.png')
+
+  sh = sheet()
+  for name, W in (('modern-64', 64), ('modern-128', 128)):
+    a, outside = cut(sh, 'true')
+    ys, xs = a.shape[:2]
+    s = min(W / xs, W / ys)
+    im = Image.fromarray(a.astype(np.uint8)).resize((round(xs * s), round(ys * s)), Image.LANCZOS)
+    m = Image.fromarray((~outside * 255).astype(np.uint8)).resize(im.size, Image.LANCZOS)
+    o = Image.new('RGBA', (W, W), (0, 0, 0, 0))
+    o.paste(im.convert('RGBA'), ((W - im.width) // 2, (W - im.height) // 2), m)
+    o.save(os.path.join(P, name, 'write.png'))
 
 
 if __name__ == '__main__':

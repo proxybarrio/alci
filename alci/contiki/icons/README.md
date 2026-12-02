@@ -37,13 +37,13 @@ four without mixing colours, and draws the calculator again.
 The Hercules palette entry (mint green) is only for previews: the colour
 is the monitor's phosphor.
 
-Alci Write's icon, `write` (a typewriter, a sheet and a fountain pen), is
-reduced for every set from its design sheet, `src/write/design.png`, by
-`src/write/render.py`: the picture drawn for each screen type is fitted to
-the set's icon box at the screen's pixel shape and reduced block by block
-into the set's palette (the outline kept, the colours by majority; the
-two-colour sets show the coloured parts as a checker). Its 32x24 forms
-come from `tools/shrink32x24.py`.
+Alci Write's icon, `write` (a typewriter, a sheet and a fountain pen, after
+the design sheet `src/write/design.png`), is one pixel drawing of 30x32 in
+`src/write/render.py`, a letter a role (outline, body, keys, paper, gold,
+pen), scaled by whole pixels where the set allows and coloured from each
+set's palette; the two-colour sets draw it as line art, the modern sets
+take the design sheet's picture scaled down. Its 32x24 forms come from
+`tools/shrink32x24.py`.
 
 The names are those of the Contiki programs: `about`, `calculator`,
 `dhcp`, `directory`, `editor`, `email`, `ftp`, `irc`, `netconf`,
