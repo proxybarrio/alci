@@ -29,6 +29,7 @@ struct ctk_button { int x; }; struct ctk_label { int w; char *t; }; struct ctk_b
 #define CH_DEL 8
 #define CH_DELFWD 0x8d
 #define CH_ESC 27
+#define CH_TAB 9
 #define ctk_arch_isprint(c) ((c) >= 32 && (c) < 127)
 #define CTK_WIDGET_REDRAW(w)
 #define CTK_WIDGET_ADD(a,b)
@@ -47,6 +48,7 @@ static void ctk_gfx_bitmap_part(struct ctk_widget *w, unsigned char a, unsigned 
 static int envn(const char *n, int d) { const char *v = getenv(n); return v ? atoi(v) : d; }
 static unsigned char ctk_draw_cellh(void) { return envn("WPC", 8); }
 static void ctk_gfx_bitmap_rows(struct ctk_widget *w) {}
+struct ctk_window *ctk_tabkey_window;
 static void ctk_gfx_scroll_px(unsigned char a, unsigned char b, unsigned char c, unsigned char d, short n) {}
 #include <fcntl.h>
 #include <unistd.h>

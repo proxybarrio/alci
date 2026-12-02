@@ -189,7 +189,7 @@ the next.
    step 7): codes in the text as on the C64, bold, italic, underline,
    font and size; the GEOS bitmap fonts with the two caches.
 4. Paragraph formatting: margins, indent, alignment, tabs, line spacing;
-   a ruler.
+   a ruler (done, 3f).
 5. RTF save and open.
 6. Pages: page table, lazy pagination, page breaks, header and footer.
 7. Selection, cut and paste.
@@ -315,6 +315,43 @@ the next.
   accent above it when the letter leaves two rows free (all of them on
   screens with tall cells; on 8x8 cells the lower-case ones), the cedilla
   below.
+
+## 3f. Step 4: paragraphs and the ruler (2026-12-02)
+
+- A paragraph's ruler is a code in the text, as geoWrite's ruler escape:
+  RULER, left margin and first line (pixels from the page's left edge),
+  right margin (from its right edge), alignment and spacing, eight tab
+  stops, END; 25 bytes, every byte inside 64 or more, so it is never
+  taken for a new line or another code. A ruler code only ever opens a
+  paragraph and holds for the paragraphs after it up to the next one; the
+  formatting kept at the start of each screen line holds the ruler too.
+- Changing the ruler of the cursor's paragraph writes its code (or puts
+  one in) and, as geoWrite's `reinsertCurrentRuler`, opens the next
+  paragraph with a copy of the ruler it had, so that only that paragraph
+  changes. Joining two paragraphs takes the second one's ruler away and,
+  the same way, keeps it for the paragraphs after.
+- Alignment left, centred, right, justified (the spaces of a line broken
+  by wrapping widened, the extra pixels shared out from the left; the
+  last line of a paragraph and lines with tabs stay left); spacing single,
+  one and a half, double; tabs at the ruler's stops, then every 32 pixels
+  from the left margin. Typing at the end of a line still draws one
+  letter when the paragraph is left-aligned or justified.
+- Keys: Ctrl-E the next alignment, Ctrl-P the next spacing, Tab a tab
+  (CTK gives the window the Tab key when none of its buttons has the
+  focus: `patches/ctk-tab-key.patch`). The ruler bar above the text shows
+  the cursor's paragraph's ruler; with the pointer, a click near a mark
+  takes it (the first line's mark in the upper half, the left margin's in
+  the lower) and a second click on the ruler puts it there; a click away
+  from the marks sets a tab, a taken tab dropped off the ruler goes away,
+  Esc leaves a taken mark where it was. The desktop's keyboard pointer
+  (F6) does the same without a mouse.
+- `tools/wptest` sets random rulers (margins, first line, tabs) among the
+  keys, and checks every 97 keys that every ruler code opens a paragraph.
+  It found two faults the old texts never showed: a word cut because it
+  was longer than a line went back up two lines when it got shorter, and
+  the line after a deleted new line kept the first-line margin.
+- 86Box XT: a letter 60 ms, at the start of a paragraph 61 ms, Enter
+  94 ms; `wp.prg` 23.8 KB.
 
 ## 4. Licences
 

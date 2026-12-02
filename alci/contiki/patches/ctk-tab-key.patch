@@ -1,0 +1,25 @@
+--- a/contiki/ctk/ctk.c
++++ b/contiki/ctk/ctk.c
+@@ -1107,6 +1107,9 @@
+  * Alci's shell window scrolls its text in video memory.
+  */
+ /*-----------------------------------------------------------------------------------*/
++/* (Alci) the window that takes the Tab key when no widget of it has the
++   focus; NULL: none */
++struct ctk_window *ctk_tabkey_window;
+ unsigned char
+ ctk_window_isfront(struct ctk_window *w)
+ {
+@@ -2244,6 +2247,12 @@
+       } else {      
+ 	switch(c) {
+ 	case CTK_CONF_WIDGETDOWN_KEY:
++	  /* (Alci) a window that asked for it gets the key itself when none
++	     of its widgets has the focus (the word processor's tabs) */
++	  if(window == ctk_tabkey_window && window->focused == NULL) {
++	    ek_post_synch(window->owner, ctk_signal_keypress, (ek_data_t)c);
++	    break;
++	  }
+ 	  switch_focus_widget(DOWN);
+ 	  break;
+ 	case CTK_CONF_WIDGETUP_KEY:

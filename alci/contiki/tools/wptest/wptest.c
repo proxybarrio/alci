@@ -27,6 +27,15 @@ check(int step)
     unsigned short cx = curx ? curx - 1 : 0;
     for (y = ly[curl]; y < y1; ++y) mine[y * wc + (cx >> 3)] ^= 0x80 >> (cx & 7);
   }
+  if (step % 97 == 0) {                /* rulers only open paragraphs */
+    unsigned long q; struct st t;
+    for (q = 0; q < len; ++q) {
+      if (char_at(q) == RULER) {
+        if (q > 0 && char_at(q - 1) != '\n') { printf("step %d: ruler at %lu inside a paragraph\n", step, q); return 1; }
+        if (code_at(q, &t) != RLEN) { printf("step %d: broken ruler at %lu\n", step, q); return 1; }
+      }
+    }
+  }
   if (out_of_code(cur) != cur) { printf("step %d: cursor %lu inside a code\n", step, cur); return 1; }
   bm = fresh; ink = sink;
   view_from(sls[0], slst[0]);
@@ -34,6 +43,8 @@ check(int step)
     if (ls[j] != sls[j] || !st_eq(&lst[j], &slst[j]) || ly[j] != sly[j] || lh[j] != slh[j] || lb[j] != slb[j]) {
       printf("step %d: line %d: start %lu/%lu y %u/%u h %u/%u (len %lu cur %lu nv %d/%d)\n", step, j,
              sls[j], ls[j], sly[j], ly[j], slh[j], lh[j], len, cur, snv, nv);
+      if (getenv("WPDBG")) { unsigned char i2; for (i2 = 0; i2 <= snv; ++i2) printf("  %d: mine %lu fresh %lu\n", i2, sls[i2], ls[i2]);
+        { unsigned long q; for (q = ls[0]; q < ls[0] + 300 && q < len; ++q) { unsigned char c = char_at(q); if (c < 32 || c > 126) printf("\\%x", c); else putchar(c);} printf("\n"); } }
       return 1;
     }
   }
@@ -94,7 +105,26 @@ main(int argc, char **argv)
     else if (r < 90) k = CH_PGDN;
     else if (r < 91) k = CH_HOME;
     else if (r < 92) k = CH_END;
-    else k = "\x02\x0b\x15\x06\x07\x07\x02\x06"[rand() % 8];
+    else if (r < 96) k = "\x02\x0b\x15\x06\x07\x07\x02\x06"[rand() % 8];
+    else if (r < 97) k = CH_TAB;
+    else if (r < 98) k = rand() & 1 ? 0x05 : 0x10;
+    else if (r < 99) k = 2000;
+    else k = rand() % 3 ? CH_HOME : CH_END;
+    if (k == 2000) {                    /* a ruler: margins and tabs at random */
+      struct st t; int i, n = rand() % 4, x = 0;
+      x_of(curl, cur, &t);
+      t.r.left = 4 + rand() % 60; t.r.indent = 4 + rand() % 80; t.r.right = 4 + rand() % 60;
+      for (i = 0; i < NTAB; ++i) t.r.tab[i] = 0;
+      for (i = 0; i < n; ++i) { x += 10 + rand() % 60; t.r.tab[i] = x; }
+      cursor_off(); set_ruler(&t.r); k = 0;
+    }
+    if (getenv("WPDBG") && i == atoi(getenv("WPDBG"))) {
+      unsigned long q; unsigned char jj;
+      printf("before key %u: cur %lu len %lu curl %d\n", k, cur, len, curl);
+      for (jj = 0; jj < nv + 1; ++jj) printf(" ls[%d]=%lu lx %u lq %u\n", jj, ls[jj], lx[jj], lq[jj]);
+      for (q = cur > 60 ? cur - 60 : 0; q < cur + 60 && q < len; ++q) { unsigned char c = char_at(q); if (q == cur) printf("|"); if (c < 32 || c > 126) printf("\\%x", c); else putchar(c); }
+      printf("\n");
+    }
     key(k);
     if (check(i)) { printf("seed %d after key %u\n", seed, k); return 1; }
   }

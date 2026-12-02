@@ -160,6 +160,8 @@ fetch:
 	# pictures from alciproxy in a window of their own (CTK bitmap
 	# widget in far memory, cells of the screen's height)
 	git -C contiki-1.x apply ../patches/www-pictures.patch
+	# a window may take the Tab key itself (the word processor's tabs)
+	git -C contiki-1.x apply ../patches/ctk-tab-key.patch
 
 clean:
 	rm -rf $(PROGS) obj-* lib exports.list exports.c

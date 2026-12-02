@@ -60,6 +60,7 @@ void ctk_gfx_scroll_px(unsigned char x1, unsigned char x2, unsigned char y1,
                        unsigned char y2, short n);
 int ldr_open(const char *name);
 const unsigned char *ctk_gfx_glyph(unsigned char c);
+extern struct ctk_window *ctk_tabkey_window;
 
 EK_EVENTHANDLER(wp_eventhandler, ev, data);
 EK_PROCESS(p, "Word processor", EK_PRIO_NORMAL, wp_eventhandler, NULL, NULL);
@@ -78,7 +79,7 @@ static struct ctk_button sizebutton = {CTK_BUTTON(34, 0, 2, "Pt")};
 #define STATUS_MAX 40
 static char statustext[STATUS_MAX];
 static struct ctk_label statuslabel = {CTK_LABEL(STATUS_X, 0, 20, 1, statustext)};
-static struct ctk_bitmap canvas;
+static struct ctk_bitmap canvas, rulerbar;
 
 static struct ctk_window confirm;
 static struct ctk_label confirmlabel = {CTK_LABEL(0, 0, 22, 1, "The text is not saved.")};
@@ -304,20 +305,104 @@ delete_at(unsigned long p)
 
 #define ESC 0x17                        /* a code starts */
 #define END 0x18                        /* and ends */
+#define RULER 0x19                      /* a ruler code starts */
 #define CODE 5
 #define S_BOLD 1
 #define S_ITALIC 2
 #define S_UNDER 4
 
+/* The ruler of a paragraph (geoWrite's ruler escape): in pixels, left
+   margin and first line from the page's left edge, the right margin from
+   its right edge; alignment and spacing; tab stops (0: none). In the
+   text: RULER, each value in two bytes of six bits + 64, END (25 bytes,
+   no byte inside below 64). A ruler code only ever opens a paragraph and
+   holds for the paragraphs after it up to the next one. */
+#define NTAB 8
+#define RLEN 25
+#define A_LEFT 0
+#define A_CENTER 1
+#define A_RIGHT 2
+#define A_JUST 3
+struct ruler {
+  unsigned short left, right, indent;
+  unsigned char align, spacing;         /* spacing: 0 single, 1 one and a half, 2 double */
+  unsigned short tab[NTAB];             /* left to right, 0s at the end */
+};
 struct st {
   unsigned char fam, pt, sty;
+  struct ruler r;
 };
-static const struct st plain = {1, 12, 0};      /* University 12 */
+static const struct st plain = {1, 12, 0, {8, 8, 8, A_LEFT, 0, {0}}};  /* University 12 */
 
+static unsigned char
+font_eq(const struct st *a, const struct st *b)
+{
+  return a->fam == b->fam && a->pt == b->pt && a->sty == b->sty;
+}
 static unsigned char
 st_eq(const struct st *a, const struct st *b)
 {
-  return a->fam == b->fam && a->pt == b->pt && a->sty == b->sty;
+  return font_eq(a, b) && memcmp(&a->r, &b->r, sizeof(a->r)) == 0;
+}
+/* a ruler from its 23 bytes */
+static void
+ruler_get(struct ruler *r, const unsigned char *a)
+{
+  unsigned char i;
+  r->left = ((a[0] - 64) << 6) | (a[1] - 64);
+  r->right = ((a[2] - 64) << 6) | (a[3] - 64);
+  r->indent = ((a[4] - 64) << 6) | (a[5] - 64);
+  r->align = (a[6] - 64) & 3;
+  r->spacing = ((a[6] - 64) >> 2) & 3;
+  for(i = 0; i < NTAB; ++i) {
+    r->tab[i] = ((a[7 + 2 * i] - 64) << 6) | (a[8 + 2 * i] - 64);
+  }
+}
+static void
+ruler_put(const struct ruler *r, unsigned char *a)
+{
+  unsigned char i;
+  a[0] = RULER;
+  a[1] = 64 + (r->left >> 6); a[2] = 64 + (r->left & 63);
+  a[3] = 64 + (r->right >> 6); a[4] = 64 + (r->right & 63);
+  a[5] = 64 + (r->indent >> 6); a[6] = 64 + (r->indent & 63);
+  a[7] = 64 + r->align + (r->spacing << 2);
+  for(i = 0; i < NTAB; ++i) {
+    a[8 + 2 * i] = 64 + (r->tab[i] >> 6);
+    a[9 + 2 * i] = 64 + (r->tab[i] & 63);
+  }
+  a[RLEN - 1] = END;
+}
+/* the code (font or ruler) starting at p read into *s: its length, 0 if
+   none starts there */
+static unsigned char
+code_at(unsigned long p, struct st *s)
+{
+  unsigned char c, a[RLEN], k;
+  if(p >= len) {
+    return 0;
+  }
+  c = char_at(p);
+  if(c == ESC && p + CODE <= len && char_at(p + CODE - 1) == END) {
+    s->fam = char_at(p + 1) - 32;
+    s->pt = char_at(p + 2) - 32;
+    s->sty = char_at(p + 3) - 64;
+    return CODE;
+  }
+  if(c == RULER && p + RLEN <= len && char_at(p + RLEN - 1) == END) {
+    for(k = 0; k < RLEN - 2; ++k) {
+      a[k] = char_at(p + 1 + k);
+    }
+    ruler_get(&s->r, a);
+    return RLEN;
+  }
+  return 0;
+}
+/* a ruler code ends just before p */
+static unsigned char
+ruler_before(unsigned long p)
+{
+  return p >= RLEN && p <= len && char_at(p - 1) == END && char_at(p - RLEN) == RULER;
 }
 /* the code ending at p - 1 read into *s; 0 if p is not just after one */
 static unsigned char
@@ -335,22 +420,40 @@ code_before(unsigned long p, struct st *s)
 static unsigned long
 out_of_code(unsigned long p)
 {
-  unsigned char k;
-  for(k = 1; k < CODE && k <= p; ++k) {
-    if(char_at(p - k) == ESC) {
+  unsigned char k, c;
+  for(k = 1; k < RLEN && k <= p; ++k) {
+    c = char_at(p - k);
+    if(c == ESC && k < CODE) {
       return p - k + CODE;
+    }
+    if(c == RULER) {
+      return p - k + RLEN;
+    }
+    if(k >= CODE && c < 64) {           /* past a font code, and no ruler */
+      break;                            /* holds such a byte */
     }
   }
   return p;
 }
-/* the formatting in force at p: the last code before it */
+/* the formatting in force at p: the last font code and the last ruler
+   code before it */
 static struct st
 state_at(unsigned long p)
 {
-  struct st s = plain;
-  while(p > 0) {
-    if(char_at(p - 1) == END && code_before(p, &s)) {
-      return s;
+  struct st s = plain, t;
+  unsigned char font = 0, rul = 0;
+  while(p > 0 && !(font && rul)) {
+    if(char_at(p - 1) == END) {
+      if(!font && code_before(p, &t)) {
+        s.fam = t.fam;
+        s.pt = t.pt;
+        s.sty = t.sty;
+        font = 1;
+      } else if(!rul && ruler_before(p)) {
+        code_at(p - RLEN, &t);
+        s.r = t.r;
+        rul = 1;
+      }
     }
     --p;
   }
@@ -765,6 +868,7 @@ static unsigned char __far *bm;
 static unsigned short pw, ph;           /* in pixels */
 static unsigned char dx1, dy1, dx2, dy2; /* cells changed */
 static unsigned char *ink;              /* per pixel row: bytes holding ink */
+static unsigned char __far *rb;         /* the ruler bar: cell after cell */
 
 #define MARGIN 8
 #define RIGHT (pw - MARGIN)
@@ -902,6 +1006,10 @@ static unsigned long ls[MAXL + 1];      /* where each line starts */
 static struct st lst[MAXL + 1];         /* the formatting in force there */
 static unsigned short ly[MAXL + 1];     /* its top */
 static unsigned char lh[MAXL + 1], lb[MAXL + 1]; /* height, baseline */
+static unsigned short lx[MAXL + 1];     /* where its first letter goes */
+static unsigned short lq[MAXL + 1];     /* justified: pixels added to each space */
+static unsigned char lrm[MAXL + 1];     /* and one more to the first lrm spaces */
+static unsigned long ljl[MAXL + 1];     /* the spaces before this one */
 static unsigned char nv;                /* lines in the view, the last cut */
 static unsigned long cur;               /* the cursor */
 static unsigned short want;             /* its x, kept going up and down */
@@ -909,43 +1017,78 @@ static unsigned short curx;
 static unsigned char curl;              /* its line */
 static unsigned char cur_on;
 
-/* the width of c at x in set f */
+/* the width of c at x in set f, ruler r (a tab: to the next stop, the
+   ruler's, then every TABW from the left margin) */
 static unsigned char
-wid(struct fset *f, unsigned char c, unsigned short x)
+wid(struct fset *f, unsigned char c, unsigned short x, const struct ruler *r)
 {
   if(c == '\t') {
-    return TABW - (x - MARGIN) % TABW;
+    unsigned char i;
+    for(i = 0; i < NTAB && r->tab[i]; ++i) {
+      if(r->tab[i] > x) {
+        return r->tab[i] - x < 255 ? r->tab[i] - x : 255;
+      }
+    }
+    if(x < r->left) {
+      return r->left - x;
+    }
+    return TABW - (x - r->left) % TABW;
   }
   return cwidth(f, c);
 }
-/* the code starting at b, *o read into *s; b, o left on its last byte */
-static void
+/* s starts a paragraph: then the ruler code opening it, if any, read
+   into *t; 1 if so */
+static unsigned char
+para_start(unsigned long s, struct st *t)
+{
+  if(s != 0 && (s > len || char_at(s - 1) != '\n')) {
+    return 0;
+  }
+  if(s < len && char_at(s) == RULER) {
+    code_at(s, t);
+  }
+  return 1;
+}
+/* the code starting at b, *o read into *s; b, o left on its last byte;
+   its length */
+static unsigned char
 read_code(unsigned short *b, unsigned short *o, struct st *s)
 {
-  unsigned char a[3], k;
-  for(k = 0; k < 4; ++k) {
+  unsigned char a[RLEN], k, n = blk[*b][*o] == RULER ? RLEN : CODE;
+  for(k = 0; k < n - 1; ++k) {
     if(++*o >= blen[*b]) {
       ++*b;
       *o = 0;
     }
-    if(k < 3) {
-      a[k] = blk[*b][*o];
-    }
+    a[k] = blk[*b][*o];
   }
-  s->fam = a[0] - 32;
-  s->pt = a[1] - 32;
-  s->sty = a[2] - 64;
+  if(n == CODE) {
+    s->fam = a[0] - 32;
+    s->pt = a[1] - 32;
+    s->sty = a[2] - 64;
+  } else {
+    ruler_get(&s->r, a);
+  }
+  return n;
 }
+#define ISCODE(c) ((c) == ESC || (c) == RULER)
 /* the line starting at s with formatting *s0 (s < len): where the next one
    would start; *s0 becomes the formatting there */
 static unsigned long
 line_end(unsigned long s, struct st *s0)
 {
   unsigned long p = s, sp = NONE;
-  unsigned short x = MARGIN, o, b;
+  unsigned short x, o, b, right;
   unsigned char c;
-  struct st st = *s0, spst = st;
-  struct fset *f = get_set(&st);
+  struct st st = *s0;
+  unsigned char spf, spp, sps;          /* the font after the last space */
+  struct fset *f;
+  x = para_start(s, &st) ? st.r.indent : st.r.left;
+  right = pw - st.r.right;
+  if(right < x + 16) {
+    right = x + 16;
+  }
+  f = get_set(&st);
   b = find(s, &o);
   for(;;) {
     while(o >= blen[b]) {
@@ -960,21 +1103,23 @@ line_end(unsigned long s, struct st *s0)
       *s0 = st;
       return p + 1;
     }
-    if(c == ESC) {                      /* a code: no width, another font */
-      read_code(&b, &o, &st);
+    if(ISCODE(c)) {                     /* a code: no width, another font */
+      p += read_code(&b, &o, &st);
       f = get_set(&st);
-      p += CODE;
       ++o;
       continue;
     }
-    x += wid(f, c, x);
-    if(x > RIGHT && p > s) {
+    x += wid(f, c, x, &st.r);
+    if(x > right && p > s) {
       if(c == ' ') {
         *s0 = st;
         return p + 1;                   /* the space stays at the end */
       }
       if(sp != NONE) {
-        *s0 = spst;
+        st.fam = spf;
+        st.pt = spp;
+        st.sty = sps;
+        *s0 = st;
         return sp;
       }
       *s0 = st;
@@ -982,7 +1127,9 @@ line_end(unsigned long s, struct st *s0)
     }
     if(c == ' ' || c == '\t') {
       sp = p + 1;
-      spst = st;
+      spf = st.fam;
+      spp = st.pt;
+      sps = st.sty;
     }
     ++p;
     ++o;
@@ -1003,15 +1150,20 @@ next_start(unsigned long s, struct st *s0)
   }
   return e;
 }
-/* height and baseline of line j (ls[j] .. ls[j + 1], formatting lst[j]) */
+/* height and baseline of line j (ls[j] .. ls[j + 1], formatting lst[j]),
+   and where its letters go: the ruler's alignment, the spaces widened
+   when justified (not in the last line of a paragraph) */
 static void
 measure(unsigned char j)
 {
-  unsigned long p = ls[j], e = ls[j + 1] == NONE ? len : ls[j + 1];
+  unsigned long p = ls[j], e = ls[j + 1] == NONE ? len : ls[j + 1], last = 0;
   struct st t = lst[j];
+  unsigned char first = p != NONE && para_start(p, &t);
   struct fset *f = get_set(&t);
-  unsigned char up = f ? f->base : 8, down = f ? f->h - f->base : 2;
-  unsigned short b, o;
+  unsigned char up = f ? f->base : 8, down = f ? f->h - f->base : 2, c, tabs = 0;
+  unsigned short b, o, x, x0, xv, sp = 0, spv = 0, right;
+  x0 = first ? t.r.indent : t.r.left;
+  x = xv = x0;
   if(p != NONE && p < e) {
     b = find(p, &o);
     for(; p < e; ++p, ++o) {
@@ -1019,18 +1171,52 @@ measure(unsigned char j)
         ++b;
         o = 0;
       }
-      if(blk[b][o] == ESC) {
-        read_code(&b, &o, &t);
-        p += CODE - 1;
+      c = blk[b][o];
+      if(ISCODE(c)) {
+        p += read_code(&b, &o, &t) - 1;
         if((f = get_set(&t)) != NULL) {
           if(f->base > up) up = f->base;
           if(f->h - f->base > down) down = f->h - f->base;
         }
+        continue;
+      }
+      if(c == '\n' || t.r.align == A_LEFT) {
+        continue;                       /* (left: no widths needed) */
+      }
+      x += wid(f, c, x, &t.r);
+      if(c == ' ') {
+        ++sp;
+      } else if(c == '\t') {
+        tabs = 1;
+      } else {
+        xv = x;                         /* the last letter's end */
+        spv = sp;
+        last = p;
       }
     }
   }
   lh[j] = up + down;
+  if(t.r.spacing) {
+    lh[j] += (unsigned char)((up + down) * t.r.spacing / 2);
+  }
   lb[j] = up;
+  lx[j] = x0;
+  lq[j] = 0;
+  lrm[j] = 0;
+  ljl[j] = 0;
+  right = pw - t.r.right;
+  if(t.r.align != A_LEFT && !tabs && xv < right) {
+    unsigned short room = right - xv;
+    if(t.r.align == A_CENTER) {
+      lx[j] = x0 + room / 2;
+    } else if(t.r.align == A_RIGHT) {
+      lx[j] = x0 + room;
+    } else if(spv && e < len && char_at(e - 1) != '\n') {
+      lq[j] = room / spv;               /* justified: a line broken by wrapping */
+      lrm[j] = (unsigned char)(room % spv);
+      ljl[j] = last;
+    }
+  }
 }
 /* the start of the line holding position p (p < len) */
 static unsigned long
@@ -1057,8 +1243,8 @@ static void
 draw_line(unsigned char j)
 {
   unsigned long p, e;
-  unsigned short x = MARGIN, y0 = ly[j], y1 = ly[j] + lh[j], y, o, b;
-  unsigned char c, old = 0, now = 0, k;
+  unsigned short x = lx[j], y0 = ly[j], y1 = ly[j] + lh[j], y, o, b, k;
+  unsigned char c, old = 0, now = 0, nsp = 0;
   struct st s = lst[j];
   struct fset *f;
   if(y1 > ph) {
@@ -1094,14 +1280,16 @@ draw_line(unsigned char j)
         o = 0;
       }
       c = blk[b][o];
-      if(c == ESC) {
-        read_code(&b, &o, &s);
+      if(ISCODE(c)) {
+        p += read_code(&b, &o, &s);
         f = get_set(&s);
-        p += CODE;
         ++o;
         continue;
       }
-      k = wid(f, c, x);
+      k = wid(f, c, x, &s.r);
+      if(c == ' ' && p < ljl[j]) {      /* justified */
+        k += lq[j] + (nsp++ < lrm[j]);
+      }
       if(f != NULL && c >= 32) {
         unsigned short top = y0 + lb[j] - f->base;
         if(c > ' ') {
@@ -1123,6 +1311,22 @@ draw_line(unsigned char j)
   }
   dirty_px(y0, y1, 0, old > now ? old : now);
 }
+/* where a layout after a change in line r starts: the line before it
+   (it may take a word back), and further up while lines were cut inside
+   a word too long for them, which a shorter word lets go back up */
+static unsigned char
+back_from(unsigned char r)
+{
+  unsigned char j = r > 0 ? r - 1 : 0, c;
+  while(j > 0 && ls[j + 1] != NONE && ls[j + 1] > 0) {
+    c = char_at(ls[j + 1] - 1);
+    if(c == ' ' || c == '\n' || c == '\t') {
+      break;                            /* line j + 1 starts a word */
+    }
+    --j;
+  }
+  return j;
+}
 /* the lines from row r down laid out again; the rows from "first" to
    "last" changed in any case; stops at a line past "last" that ends and
    is placed as before */
@@ -1130,8 +1334,8 @@ static unsigned char same_row = 255;   /* a line known not to change */
 static void
 layout_from(unsigned char r, unsigned char first, unsigned char last)
 {
-  unsigned char j, moved = 0, ended, oh, ob;
-  unsigned short oy;
+  unsigned char j, moved = 0, ended, oh, ob, orm;
+  unsigned short oy, ox, oq, ojl;
   unsigned long e;
   struct st t;
   for(j = r; j < MAXL && ly[j] < ph; ++j) {
@@ -1165,8 +1369,13 @@ layout_from(unsigned char r, unsigned char first, unsigned char last)
     lst[j + 1] = t;
     oh = lh[j];
     ob = lb[j];
+    ox = lx[j];
+    oq = lq[j];
+    orm = lrm[j];
+    ojl = ljl[j] ? ljl[j] - ls[j] : 0xffff;
     measure(j);
-    if(oh != lh[j] || ob != lb[j]) {
+    if(oh != lh[j] || ob != lb[j] || ox != lx[j] || oq != lq[j] || orm != lrm[j]
+       || ojl != (ljl[j] ? ljl[j] - ls[j] : 0xffff)) {
       moved = 1;                        /* drawn again */
     }
     oy = ly[j + 1];
@@ -1230,12 +1439,14 @@ row_of(unsigned long p)
 /* x of position p in line j; *s: the formatting there */
 static unsigned long xc_ls, xc_p;       /* x_of's last walk: line, end */
 static unsigned short xc_x;
+static unsigned char xc_k;              /* the widened spaces passed */
 static struct st xc_s;
 static unsigned short
 x_of(unsigned char j, unsigned long p, struct st *s)
 {
   unsigned long q = ls[j];
-  unsigned short x = MARGIN;
+  unsigned short x = lx[j];
+  unsigned char k = 0, n;
   struct st t = lst[j];
   struct fset *f;
   /* the walk goes on from the last one in the same line when the text
@@ -1245,22 +1456,27 @@ x_of(unsigned char j, unsigned long p, struct st *s)
     q = xc_p;
     x = xc_x;
     t = xc_s;
+    k = xc_k;
   }
   f = get_set(&t);
   for(; q < p; ++q) {
     unsigned char c = char_at(q);
-    if(c == ESC && code_before(q + CODE, &t)) {
+    if(ISCODE(c) && (n = code_at(q, &t)) != 0) {
       f = get_set(&t);
-      q += CODE - 1;
+      q += n - 1;
       continue;
     }
-    x += wid(f, c, x);
+    x += wid(f, c, x, &t.r);
+    if(c == ' ' && q < ljl[j]) {
+      x += lq[j] + (k++ < lrm[j]);
+    }
   }
   xc_ok = 1;
   xc_ls = ls[j];
   xc_p = q;
   xc_x = x;
   xc_s = t;
+  xc_k = k;
   if(s) {
     *s = t;
   }
@@ -1271,17 +1487,21 @@ static unsigned long
 at_x(unsigned char j, unsigned short want_)
 {
   unsigned long q = ls[j], e = ls[j + 1] == NONE ? len : ls[j + 1] - 1;
-  unsigned short x = MARGIN, w;
+  unsigned short x = lx[j], w;
+  unsigned char k = 0, n;
   struct st t = lst[j];
   struct fset *f = get_set(&t);
   for(; q < e; ++q) {
     unsigned char c = char_at(q);
-    if(c == ESC && code_before(q + CODE, &t)) {
+    if(ISCODE(c) && (n = code_at(q, &t)) != 0) {
       f = get_set(&t);
-      q += CODE - 1;
+      q += n - 1;
       continue;
     }
-    w = wid(f, c, x);
+    w = wid(f, c, x, &t.r);
+    if(c == ' ' && q < ljl[j]) {
+      w += lq[j] + (k++ < lrm[j]);
+    }
     if(x + w / 2 >= want_) {
       break;
     }
@@ -1318,6 +1538,10 @@ scroll(signed char n)
       lst[j] = lst[j + 1];
       lh[j] = lh[j + 1];
       lb[j] = lb[j + 1];
+      lx[j] = lx[j + 1];
+      lq[j] = lq[j + 1];
+      lrm[j] = lrm[j + 1];
+      ljl[j] = ljl[j + 1];
     }
     for(j = 0, ly[0] = 0; j < MAXL; ++j) {
       ly[j + 1] = ly[j] + lh[j];
@@ -1326,7 +1550,7 @@ scroll(signed char n)
       --curl;
     }
     if(fast) {
-      unsigned char wx = window.x + 1, wy = window.y + 3;
+      unsigned char wx = window.x + 1, wy = window.y + 4;
       if(wmax) {
         ctk_gfx_scroll_px(wx, wx + wmax, wy, wy + crows, d);
       }
@@ -1350,6 +1574,10 @@ scroll(signed char n)
       lst[j] = lst[j - 1];
       lh[j] = lh[j - 1];
       lb[j] = lb[j - 1];
+      lx[j] = lx[j - 1];
+      lq[j] = lq[j - 1];
+      lrm[j] = lrm[j - 1];
+      ljl[j] = ljl[j - 1];
     }
     ls[0] = line_start(ls[1] - 1, &s0);
     lst[0] = s0;
@@ -1378,7 +1606,7 @@ scroll(signed char n)
       dy2 = (a + ch - 1) / ch > crows ? crows : (a + ch - 1) / ch;
     }
     if(fast) {
-      unsigned char wx = window.x + 1, wy = window.y + 3;
+      unsigned char wx = window.x + 1, wy = window.y + 4;
       if(wmax) {
         ctk_gfx_scroll_px(wx, wx + wmax, wy, wy + crows, -(short)d);
       }
@@ -1526,8 +1754,9 @@ typed(unsigned char c)
   /* at a paragraph's start the letter takes the paragraph's look: past
      the codes that open it (the bar stays where it was) */
   if(cur == 0 || char_at(cur - 1) == '\n') {
-    while(cur + CODE <= len && char_at(cur) == ESC) {
-      cur += CODE;
+    unsigned char n;
+    while((n = code_at(cur, &s)) != 0) {
+      cur += n;
     }
   }
   x_of(r, cur, &s);
@@ -1535,7 +1764,8 @@ typed(unsigned char c)
   /* the fast way: a letter added at the end of a line, room left in it,
      the font no taller than the line */
   atend = e == NONE ? cur == len : (cur + 1 == e && char_at(cur) == '\n');
-  fast = atend && c >= ' ' && f != NULL && x + cwidth(f, c) <= RIGHT
+  fast = atend && c >= ' ' && f != NULL && x + cwidth(f, c) <= pw - s.r.right
+         && (s.r.align == A_LEFT || s.r.align == A_JUST)
          && f->base <= lb[r] && f->h - f->base <= lh[r] - lb[r]
          && ly[r] + lh[r] <= ph;
   if(!insert_at(cur, c)) {
@@ -1573,14 +1803,14 @@ typed(unsigned char c)
     layout_from(r, r + 1, r + 1);
     same_row = 255;
   } else {
-    layout_from(r > 0 ? r - 1 : 0, r, r);
+    layout_from(back_from(r), r, r);
   }
 }
 /* n bytes at p taken out (p in the cursor's line or the line before) */
 static void
 erased(unsigned long p, unsigned char n)
 {
-  unsigned char r = row_of(p), j;
+  unsigned char r = row_of(p), j, nl;
   struct st s0;
   if(r == 255) {                        /* above the screen: from there */
     for(j = 0; j < n; ++j) {
@@ -1591,7 +1821,9 @@ erased(unsigned long p, unsigned char n)
     view_from(p, s0);
     return;
   }
+  nl = 0;
   for(j = 0; j < n; ++j) {
+    nl |= char_at(p) == '\n';
     delete_at(p);
   }
   for(j = r + 1; j <= MAXL; ++j) {
@@ -1605,7 +1837,8 @@ erased(unsigned long p, unsigned char n)
   if(r == 0 && top_moved()) {
     return;
   }
-  layout_from(r > 0 ? r - 1 : 0, r, r);
+  /* a new line gone: the line after it is no longer a paragraph's first */
+  layout_from(back_from(r), r, nl ? r + 1 : r);
 }
 /* the formatting from the cursor on: a code put there, or the one just
    before it changed (taken out if the formatting is as before it again) */
@@ -1614,6 +1847,10 @@ format(unsigned char what)
 {
   struct st now, before;
   unsigned char r = curl, k;
+  if((cur == 0 || char_at(cur - 1) == '\n') && char_at(cur) == RULER && cur < len) {
+    cur += RLEN;                        /* the ruler stays first in its paragraph */
+  }
+  x_of(r, cur, &now);
   if(code_before(cur, &now)) {
     cur -= CODE;                        /* the code just before: changed */
     before = state_at(cur);
@@ -1640,7 +1877,7 @@ format(unsigned char what)
     }
     break;
   }
-  if(st_eq(&now, &before)) {
+  if(font_eq(&now, &before)) {
     return;                             /* as before: no code */
   }
   if(!insert_at(cur, ESC) || !insert_at(cur + 1, now.fam + 32)
@@ -1653,7 +1890,122 @@ format(unsigned char what)
   if(r == 0 && top_moved()) {
     return;
   }
-  layout_from(r > 0 ? r - 1 : 0, r, r);
+  layout_from(back_from(r), r, r);
+}
+/* Rulers. After a change that may reach far (a ruler set, paragraphs
+   joined) the view is laid out again from its top. */
+static void
+refresh(unsigned long top)
+{
+  struct st s0;
+  if(top >= len) {
+    top = len ? len - 1 : 0;
+  }
+  top = len ? line_start(top, &s0) : 0;
+  if(len == 0) {
+    s0 = plain;
+  }
+  cursor_off();
+  view_from(top, s0);
+}
+/* where the paragraph after the one holding p starts; NONE if none */
+static unsigned long
+para_after(unsigned long p)
+{
+  for(; p < len; ++p) {
+    if(char_at(p) == '\n') {
+      return p + 1;
+    }
+  }
+  return NONE;
+}
+static unsigned char
+put_ruler(unsigned long p, const struct ruler *r)
+{
+  unsigned char a[RLEN], k;
+  struct st t;
+  t.r = *r;
+  ruler_put(&t.r, a);
+  for(k = 0; k < RLEN; ++k) {
+    if(!insert_at(p + k, a[k])) {
+      while(k--) {
+        delete_at(p);
+      }
+      return 0;
+    }
+  }
+  return 1;
+}
+/* the paragraphs after the one holding p keep ruler r: a copy of it opens
+   the next paragraph unless that has its own; how many bytes went in */
+static unsigned char
+pin_next(unsigned long p, const struct ruler *r)
+{
+  unsigned long n = para_after(p);
+  if(n == NONE || (n < len && char_at(n) == RULER)) {
+    return 0;
+  }
+  return put_ruler(n, r) ? RLEN : 0;
+}
+/* the new line at nl taken out, and the ruler opening the paragraph after
+   it, which stays for the paragraphs after the joined one */
+static void
+join(unsigned long nl)
+{
+  struct st t;
+  unsigned long top = ls[0];
+  unsigned char k;
+  code_at(nl + 1, &t);
+  pin_next(nl + 1 + RLEN, &t.r);
+  for(k = 0; k <= RLEN; ++k) {
+    delete_at(nl);
+  }
+  cur = nl;
+  modified = 1;
+  refresh(top > nl ? nl : top);
+}
+/* the ruler of the cursor's paragraph changed to *r (only that paragraph) */
+static void
+set_ruler(const struct ruler *r)
+{
+  unsigned long q = cur, top = ls[0];
+  struct st t;
+  while(q > 0 && char_at(q - 1) != '\n') {
+    --q;
+  }
+  t = state_at(q);
+  para_start(q, &t);
+  if(memcmp(&t.r, r, sizeof(*r)) == 0) {
+    return;
+  }
+  {
+    unsigned long n = para_after(q);
+    if(pin_next(q, &t.r) && n < top) {
+      top += RLEN;
+    }
+  }
+  if(q < len && char_at(q) == RULER) {
+    unsigned char a[RLEN], k;
+    ruler_put(r, a);
+    for(k = 1; k < RLEN - 1; ++k) {     /* the same length: written over */
+      unsigned short o, b = find(q + k, &o);
+      blk[b][o] = a[k];
+    }
+    xc_ok = 0;
+  } else {
+    if(!put_ruler(q, r)) {
+      message = "No memory";
+      return;
+    }
+    if(cur >= q) {
+      cur += RLEN;
+    }
+    if(top > q) {
+      top += RLEN;
+    }
+  }
+  modified = 1;
+  refresh(top);
 }
 static void
 start_over(void)
@@ -1779,6 +2131,9 @@ line_down(void)
   }
   cur = at_x(r + 1, want);
 }
+static struct ruler shown;             /* the ruler bar shows this one */
+static unsigned char shown_ok, grab;    /* grab: 1 left, 2 first line, 3 right, 4 + tab */
+static void ruler_show(void);
 static char fontmsg[24];
 static void
 key(ctk_arch_key_t k)
@@ -1788,16 +2143,22 @@ key(ctk_arch_key_t k)
   cursor_off();
   switch(k) {
   case CH_CURS_LEFT:
-    while(cur > 0 && code_before(cur, &s)) {
-      cur -= CODE;                      /* codes stepped over */
+    for(;;) {                           /* codes stepped over */
+      if(code_before(cur, &s)) {
+        cur -= CODE;
+      } else if(ruler_before(cur)) {
+        cur -= RLEN;
+      } else {
+        break;
+      }
     }
     if(cur > 0) {
       --cur;
     }
     break;
   case CH_CURS_RIGHT:
-    while(cur + CODE <= len && char_at(cur) == ESC && code_before(cur + CODE, &s)) {
-      cur += CODE;
+    while((r = code_at(cur, &s)) != 0) {
+      cur += r;
     }
     if(cur < len) {
       ++cur;
@@ -1832,18 +2193,57 @@ key(ctk_arch_key_t k)
   case CH_ENTER:
     typed('\n');
     break;
+  case CH_TAB:
+    typed('\t');
+    break;
+  case CH_ESC:
+    if(grab) {
+      grab = 0;                         /* the mark taken stays */
+      message = " ";
+    }
+    break;
+  case 0x05:                            /* Ctrl-E: the alignment */
+  case 0x10: {                          /* Ctrl-P: the line spacing */
+      static const char *const said[] = {
+        "Left", "Centred", "Right", "Justified", "Single", "One and a half", "Double"
+      };
+      struct st t;
+      x_of(curl, cur, &t);
+      para_start(ls[curl], &t);         /* (the cursor may be before the ruler) */
+      if(k == 0x05) {
+        t.r.align = (t.r.align + 1) & 3;
+        message = said[t.r.align];
+      } else {
+        t.r.spacing = t.r.spacing == 2 ? 0 : t.r.spacing + 1;
+        message = said[4 + t.r.spacing];
+      }
+      set_ruler(&t.r);
+    }
+    break;
   case CH_DEL:
     if(code_before(cur, &s)) {
-      cur -= CODE;                      /* a code before: it goes */
+      cur -= CODE;                      /* a font code before: it goes */
       erased(cur, CODE);
+      break;
+    }
+    if(ruler_before(cur)) {
+      cur -= RLEN;                      /* a ruler stays: the new line before it goes */
+    }
+    if(cur > 0 && char_at(cur - 1) == '\n' && cur < len && char_at(cur) == RULER) {
+      join(cur - 1);
     } else if(cur > 0) {
       --cur;
       erased(cur, 1);
     }
     break;
   case CH_DELFWD:
-    if(cur + CODE <= len && char_at(cur) == ESC && code_before(cur + CODE, &s)) {
+    while(char_at(cur) == RULER && cur + RLEN < len && code_at(cur, &s)) {
+      cur += RLEN;                      /* the letter after the ruler */
+    }
+    if(code_at(cur, &s) == CODE) {
       erased(cur, CODE);
+    } else if(cur + 1 < len && char_at(cur) == '\n' && char_at(cur + 1) == RULER) {
+      join(cur);
     } else if(cur < len) {
       erased(cur, 1);
     }
@@ -1885,6 +2285,7 @@ key(ctk_arch_key_t k)
   }
   cur = out_of_code(cur);
   cursor_show();
+  ruler_show();
   if(!keep) {
     want = curx;
   }
@@ -1910,14 +2311,201 @@ key(ctk_arch_key_t k)
     status();
   }
 }
+/* The ruler bar above the text: the cursor's paragraph's ruler drawn
+   as geoWrite draws it, and changed with the pointer: a click near a
+   mark takes it (the first line's mark in the upper half, the left
+   margin's in the lower), a second click on the ruler puts it there,
+   anywhere else takes a tab away; a click away from the marks sets a
+   tab. */
+static void
+rpix(unsigned short x, unsigned char y)
+{
+  if(x < pw && y < ch) {
+    rb[(x >> 3) * ch + y] |= 0x80 >> (x & 7);
+  }
+}
+static void
+rvline(unsigned short x, unsigned char y1, unsigned char y2)
+{
+  for(; y1 <= y2; ++y1) {
+    rpix(x, y1);
+  }
+}
+static void
+ruler_draw(const struct ruler *r)
+{
+  unsigned short x, right = pw - r->right, i;
+  unsigned char b = ch - 1, k;          /* the bottom row */
+  for(i = 0; i < (unsigned short)wc * ch; ++i) {
+    rb[i] = 0;
+  }
+  for(x = r->left; x <= right && x < pw; ++x) {        /* the line */
+    if((x & 7) == 0 && x + 8 <= right) {
+      rb[(x >> 3) * ch + b] = 0xff;
+      x += 7;
+    } else {
+      rpix(x, b);
+    }
+  }
+  for(x = 0; x < pw; x += 8) {          /* the scale: every 8 pixels, longer every 32 */
+    rvline(x, b - ((x & 31) ? 1 : 3), b);
+  }
+  for(k = 0; k < 4; ++k) {              /* left margin: a wedge pointing right */
+    rvline(r->left + k, b - 6 + k, b - k);
+  }
+  for(k = 0; k < 4; ++k) {              /* right margin: pointing left */
+    rvline(right - k, b - 6 + k, b - k);
+  }
+  for(k = 0; k < 3; ++k) {              /* first line: pointing down, at the top */
+    rpix(r->indent - k, b - 7 + k > b ? 0 : b - 7 + k);
+    rpix(r->indent + k, b - 7 + k > b ? 0 : b - 7 + k);
+  }
+  rvline(r->indent, b > 7 ? b - 7 : 0, b > 5 ? b - 5 : 0);
+  for(i = 0; i < NTAB && r->tab[i]; ++i) {      /* tabs: an L */
+    rvline(r->tab[i], b - 5, b - 1);
+    rpix(r->tab[i] + 1, b - 1);
+    rpix(r->tab[i] + 2, b - 1);
+  }
+  shown = *r;
+  shown_ok = 1;
+  CTK_WIDGET_REDRAW(&rulerbar);
+}
+/* the ruler of the cursor's paragraph */
+static void
+cur_ruler(struct ruler *r)
+{
+  struct st t;
+  t.r = lst[curl].r;                    /* the line's, or the code opening it */
+  para_start(ls[curl], &t);
+  *r = t.r;
+}
+static void
+ruler_show(void)
+{
+  struct ruler r;
+  cur_ruler(&r);
+  if(!shown_ok || memcmp(&r, &shown, sizeof(r)) != 0) {
+    ruler_draw(&r);
+  }
+}
+static unsigned char
+near(unsigned short a, unsigned short b)
+{
+  return a + 4 >= b && a <= b + 4;
+}
+static void
+ruler_set(struct ruler *r)
+{
+  unsigned char i, j;
+  unsigned short t;
+  for(i = 0; i < NTAB; ++i) {           /* the tabs in order, the 0s last */
+    for(j = i + 1; j < NTAB; ++j) {
+      if(r->tab[j] && (!r->tab[i] || r->tab[j] < r->tab[i])) {
+        t = r->tab[i];
+        r->tab[i] = r->tab[j];
+        r->tab[j] = t;
+      }
+    }
+  }
+  cursor_off();
+  set_ruler(r);
+  cursor_show();
+  ruler_show();
+  update();
+}
+static void
+ruler_drop(void)
+{
+  struct ruler r;
+  cur_ruler(&r);
+  if(grab >= 4) {
+    r.tab[grab - 4] = 0;
+    grab = 0;
+    message = "Tab taken away";
+    ruler_set(&r);
+  }
+  grab = 0;
+  status();
+}
+static void
+ruler_click(unsigned short x, unsigned char y)
+{
+  struct ruler r;
+  unsigned short right;
+  unsigned char i;
+  cur_ruler(&r);
+  right = pw - r.right;
+  x &= ~1;
+  if(grab) {                            /* the mark taken: put here */
+    switch(grab) {
+    case 1:
+      if(x + 16 < right) r.left = x;
+      break;
+    case 2:
+      if(x + 16 < right) r.indent = x;
+      break;
+    case 3:
+      if(x > r.left + 16 && x > r.indent + 16) r.right = pw - x;
+      break;
+    default:
+      if(x > 0 && x < pw) r.tab[grab - 4] = x;
+      break;
+    }
+    grab = 0;
+    message = " ";
+    ruler_set(&r);
+    status();
+    return;
+  }
+  if(y < ch / 2 && near(x, r.indent)) {
+    grab = 2;
+  } else if(near(x, r.left)) {
+    grab = 1;
+  } else if(near(x, r.indent)) {
+    grab = 2;
+  } else if(near(x, right)) {
+    grab = 3;
+  } else {
+    for(i = 0; i < NTAB && r.tab[i]; ++i) {
+      if(near(x, r.tab[i])) {
+        grab = 4 + i;
+        break;
+      }
+    }
+  }
+  if(grab) {
+    message = grab >= 4 ? "Click where it goes, off the ruler: none" : "Click where it goes";
+    status();
+    return;
+  }
+  for(i = 0; i < NTAB && r.tab[i]; ++i) ;
+  if(i == NTAB) {
+    message = "No more tabs";
+  } else {
+    r.tab[i] = x;                       /* a new tab */
+    message = "Tab set";
+    ruler_set(&r);
+  }
+  status();
+}
 /* a click in the text: the cursor there */
 static void
 click(void)
 {
-  int y = (int)ctk_mouse_y() - (int)(window.y + 3) * ch;
+  int y = (int)ctk_mouse_y() - (int)(window.y + 4) * ch;
   int x = (int)ctk_mouse_x() - (window.x + 1) * 8;
   unsigned char j;
-  if(y < 0 || x < 0) {
+  if(x < 0 || x >= (int)pw) {
+    return;
+  }
+  if(y < 0 && y >= -(int)ch) {          /* on the ruler */
+    ruler_click((unsigned short)x, (unsigned char)(y + ch));
+    return;
+  }
+  if(grab) {                            /* a tab taken off the ruler: gone */
+    ruler_drop();
+  }
+  if(y < 0) {
     return;
   }
   for(j = 0; j < nv && ls[j] != NONE; ++j) {
@@ -1925,6 +2513,7 @@ click(void)
       cursor_off();
       cur = at_x(j, (unsigned short)x);
       cursor_show();
+      ruler_show();
       want = curx;
       update();
       return;
@@ -1942,6 +2531,7 @@ wp_quit(void)
   unsigned char i;
   desk_hook_remove(&hook);
   ctk_gfx_bitmap_rows(NULL);
+  ctk_tabkey_window = NULL;
   free_all();
   for(i = 0; i < nfs; ++i) {
     if(fs[i].strip != NULL) {
@@ -1954,6 +2544,10 @@ wp_quit(void)
   if(bm != NULL) {
     fmemfree(bm);
     bm = NULL;
+  }
+  if(rb != NULL) {
+    fmemfree(rb);
+    rb = NULL;
   }
   if(ink != NULL) {
     free(ink);
@@ -2048,15 +2642,20 @@ EK_EVENTHANDLER(wp_eventhandler, ev, data)
     if(statuslabel.w) {
       CTK_WIDGET_ADD(&window, &statuslabel);
     }
-    CTK_BITMAP_NEW(&canvas, 0, 1, wc, crows, bm);
+    CTK_BITMAP_NEW(&rulerbar, 0, 1, wc, 1, rb);
+    CTK_WIDGET_ADD(&window, &rulerbar);
+    CTK_BITMAP_NEW(&canvas, 0, 2, wc, crows, bm);
     CTK_WIDGET_ADD(&window, &canvas);
     ctk_gfx_bitmap_rows((struct ctk_widget *)&canvas);
+    ctk_tabkey_window = &window;        /* Tab types a tab */
     if(filename[0]) {
       load(filename);
     } else {
       start_over();
     }
     cursor_show();
+    shown_ok = 0;
+    ruler_show();
     dx2 = 0;                            /* the window is drawn whole */
     status();
     ctk_window_open(&window);
@@ -2107,13 +2706,18 @@ LOADER_INIT_FUNC(wp_init, arg)
     wc = ctk_draw_width() - 2;
     hc = ctk_draw_height() - 4;
     ch = ctk_draw_cellh();
-    crows = hc - 1;
+    crows = hc - 2;                     /* the buttons, the ruler, the text */
     pw = (unsigned short)wc * 8;
     ph = (unsigned short)crows * ch;
     statuslabel.w = wc > STATUS_X + 4 ? (wc - STATUS_X < 20 ? wc - STATUS_X : 20) : 0;
     bm = fmemalloc((unsigned long)wc * ph);
     ink = malloc(ph);
-    if(bm == NULL || ink == NULL) {
+    rb = fmemalloc((unsigned short)wc * ch);
+    if(bm == NULL || ink == NULL || rb == NULL) {
+      if(rb != NULL) {
+        fmemfree(rb);
+        rb = NULL;
+      }
       if(bm != NULL) {
         fmemfree(bm);
         bm = NULL;
