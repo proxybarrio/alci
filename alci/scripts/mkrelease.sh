@@ -158,9 +158,12 @@ fonts() {     # fonts <image> <KB kept free> <font>...: the word processor's
 }
 FONTS="universi.wpf berkeley.wpf esquire.wpf bison.wpf alcisans.wpf alciserf.wpf alcimono.wpf"
 DISK2="ctk-t1200 ctk-cga4 ctk-ega ctk-vga ctk-herc ctk-mcga ctk-tandy ctk-tandy4 ctk-att ctk-ega2 ctk-vga2"
+# disk 2 keeps room for Alci Write's Alci Sans and Alci Serif too (the
+# programs that do not fit go to disk 3)
+DISK2_FONTS=$(( $(kbytes alci/contiki/fonts/alcisans.wpf alci/contiki/fonts/alciserf.wpf alci/contiki/fonts/LICENSE-OFL-1.1.txt) + 3 ))
 alci/scripts/mkextra.sh $OUT/$N-fd720-disk1.img $OUT/$N-fd1440.img \
   $OUT/$N-fd720-disk2.img $OUT/$N-fd720-disk3.img \
-  $(( $(cd $CTK && kbytes $DISK2) + $(kbytes $CTK/full.lib) + 2 ))
+  $(( $(cd $CTK && kbytes $DISK2) + $(kbytes $CTK/full.lib) + 2 + DISK2_FONTS ))
 $MFS $OUT/$N-fd720-disk1.img cp $CTK/dos /bin/dos > /dev/null
 LITE=1 desktop $OUT/$N-fd720-disk1.img must own 20 desk ctk
 desktop $OUT/$N-fd720-disk2.img must all 8 $DISK2
@@ -180,6 +183,8 @@ done
 desktop $OUT/$N-fd1440.img must own 12 desk ctk
 desktop $OUT/$N-fd1440.img must own 12 ctk-vga
 # (no fonts on disk 1: Alci Write is on disk 2)
+# on the 720K set Alci Write is on disk 2, and its fonts with it
+fonts $OUT/$N-fd720-disk2.img 4 alcisans.wpf alciserf.wpf alcimono.wpf $FONTS
 fonts $OUT/$N-fd1200.img 16 $FONTS
 fonts $OUT/$N-fd1440.img 12 $FONTS
 

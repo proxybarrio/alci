@@ -45,7 +45,7 @@ Measured on the same configuration (details in [`alci/RESULTS.md`](https://githu
 - The desktop itself is about 90 KB of code and data, with 32 KB of it for the open programs' data; on a 640 KB XT with CGA about 220 KB stay free with it running. On CGA the windows behind keep a copy of up to 32 KB each in that free memory.
 - `nofat` in `/bootopts` gives back the FAT code at boot (7 KB more memory); DOS disks then cannot be mounted ("No such device"), but the small `dos` program (4 KB, on 720K disk 1) still reads and writes them: `dos ls a:`, `dos get a:FILE.TXT`, `dos put file a:`, `dos rm a:FILE.TXT` (`b:` for the second drive).
 - No safe floppy swapping yet (see disks 2 and 3 above).
-- Alci Write's font files are on the hard disk image only; on the floppies it writes with the desktop's own font. On the 720K set it comes with disk 2 (set up in drive B as above).
+- On the 720K set Alci Write comes with disk 2 (set up in drive B as above), with Alci Sans and Alci Serif; all its fonts are on the hard disk image. On the 1.2M and 1.44M floppies it writes with the desktop's own font.
 - To make room for the desktop and Alci Write, the 1.2M and 1.44M images leave out four games (`ttyclock`, `invaders`, `sl`, `ttypong`); they are on the 720K disks and the hard disk image.
 
 ## Source and licence
