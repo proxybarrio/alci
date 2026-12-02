@@ -9,7 +9,12 @@
 #define EK_ID_NONE 0
 typedef int ek_id_t; typedef int ek_event_t; typedef void *ek_data_t; typedef unsigned short ctk_arch_key_t;
 struct ctk_widget { int x; }; struct ctk_window { int x, y; };
-struct ctk_button { int x; }; struct ctk_label { int w; char *t; }; struct ctk_bitmap { int x; };
+struct ctk_button { int x; char *text; }; struct ctk_textentry { int x; int xpos, state; char *text; };
+#define CTK_TEXTENTRY(a,b,c,d,e,f) 0
+#define CTK_TEXTENTRY_INPUT(a,b,c,d,e,f,g) 0
+#define CTK_TEXTENTRY_NORMAL 0
+#define CH_F4 1026
+struct ctk_label { int w; char *t; }; struct ctk_bitmap { int x; };
 #define CTK_BUTTON(a,b,c,d) 0
 #define CTK_LABEL(a,b,c,d,e) c, e
 #define FILEDLG_PATHLEN 79
@@ -39,6 +44,8 @@ struct ctk_button { int x; }; struct ctk_label { int w; char *t; }; struct ctk_b
 #define CH_F2 1021
 #define CH_F7 1022
 #define CH_F8 1023
+#define CH_F9 1024
+#define CH_F10 1025
 #define ctk_arch_isprint(c) ((c) >= 32 && (c) < 127)
 #define CTK_WIDGET_REDRAW(w)
 #define CTK_WIDGET_ADD(a,b)

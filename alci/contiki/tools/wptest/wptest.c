@@ -98,14 +98,33 @@ signature(unsigned long *n)
 }
 /* saved as RTF and read back: the same text, fonts and rulers */
 static int
+same_hf(int seed, struct sg **h, unsigned long *hn, int i)
+{
+  unsigned long n, k; struct sg *b;
+  if (!hf_swap_in(i + 1)) { printf("seed %d: no memory for header\n", seed); return 1; }
+  b = signature(&n);
+  hf_swap_out();
+  if (n != hn[i]) { printf("seed %d: header %d: %lu letters, %lu read back\n", seed, i, hn[i], n); return 1; }
+  for (k = 0; k < n; ++k)
+    if (b[k].c != h[i][k].c || b[k].fam != h[i][k].fam || b[k].pt != h[i][k].pt || b[k].sty != h[i][k].sty
+        || memcmp(&b[k].r, &h[i][k].r, sizeof(b[k].r))) { printf("seed %d: header %d letter %lu differs (%02x/%02x)\n", seed, i, k, h[i][k].c, b[k].c); return 1; }
+  free(b);
+  return 0;
+}
+static int
 roundtrip(int seed)
 {
-  unsigned long n1, n2, i; struct sg *a, *b;
+  unsigned long n1, n2, i, hn[2]; struct sg *a, *b, *h[2]; unsigned char tp; unsigned short p1;
+  if (hf_on) hf_view(0);
+  for (i = 0; i < 2; ++i) { hf_swap_in(i + 1); h[i] = signature(&hn[i]); hf_swap_out(); }
+  tp = titlepg = seed & 1; p1 = pg1 = 1 + seed % 3;
   a = signature(&n1);
   strcpy(filename, "/tmp/wptest.rtf"); rtf = 1; store();
   load(filename);
   if (!rtf) { printf("seed %d: not read as RTF\n", seed); return 1; }
   b = signature(&n2);
+  if (titlepg != tp || pg1 != p1) { printf("seed %d: title page %d/%d, first number %u/%u\n", seed, tp, titlepg, p1, pg1); return 1; }
+  for (i = 0; i < 2; ++i) if (same_hf(seed, h, hn, i)) return 1;
   if (n1 != n2) printf("seed %d: %lu letters, %lu read back\n", seed, n1, n2);
   for (i = 0; i < n1 && i < n2; ++i)
     if (a[i].c != b[i].c || a[i].fam != b[i].fam || a[i].pt != b[i].pt || a[i].sty != b[i].sty
@@ -188,7 +207,7 @@ main(int argc, char **argv)
       k = sk[rand() % 13]; if (k == 0x01 && rand() % 4) k = CH_SHIFT_RIGHT; }
     else if (r < 97) k = CH_TAB;
     else if (r < 98) { int q = rand() % 6; k = q < 2 ? 0x05 : q < 4 ? 0x10 : q == 4 ? CH_F2 : (rand() & 1 ? CH_F7 : CH_F8); }
-    else if (r < 99) k = 2000;
+    else if (r < 99) k = rand() % 8 ? 2000 : rand() & 1 ? CH_F9 : CH_F10;
     else k = rand() % 3 ? CH_HOME : CH_END;
     if (k == 2000) {                    /* a ruler: margins and tabs at random */
       struct st t; int i, n = rand() % 4, x = 0;
@@ -200,21 +219,24 @@ main(int argc, char **argv)
     }
     if (getenv("WPDBG") && i == atoi(getenv("WPDBG"))) {
       unsigned long q; unsigned char jj;
-      printf("before key %u: cur %lu len %lu curl %d\n", k, cur, len, curl);
+      printf("before key %u: cur %lu len %lu curl %d hf %d\n", k, cur, len, curl, hf_on);
+      { unsigned short yy; for (yy = 130; yy < ph; ++yy) { unsigned short x, b = 0; for (x = 0; x < wc; ++x) if (bm[yy*wc+x]) b = x + 1; printf("  row %u ink %u real %u\n", yy, ink[yy], b); } }
       printf(" top: pe %u pg %u fb %u; pages %u\n", tpe, tpg, tfb, npg);
       for (jj = 0; jj < nv + 1; ++jj) printf(" ls[%d]=%lu lx %u py %u pg %u ce %u gap %u fb %u\n", jj, ls[jj], lx[jj], lpy[jj], lpg[jj], lce[jj], lgp[jj], lfb[jj]);
       for (q = ls[0]; q < cur + 60 && q < len; ++q) { unsigned char c = char_at(q); if (q == cur) printf("|"); if (c < 32 || c > 126) printf("\\%x", c); else putchar(c); }
       printf("\n");
     }
-    key(k);
+    if (getenv("WPHF") && (k == CH_F9 || k == CH_F10)) { unsigned long q, nf = 0; for (q = 0; q < len; ++q) nf += ISFIELD(char_at(q)); printf("step %d: F%d (in %d, fields %lu, top %lu)\n", i, k == CH_F9 ? 9 : 10, hf_on, nf, ls[0]); }
+    if (!(getenv("WPNOHF") && (k == CH_F9 || k == CH_F10))) key(k);
     if (getenv("WPDBG") && i == atoi(getenv("WPDBG"))) {
       unsigned char jj;
       printf("after: top: pe %u pg %u fb %u; nv %d\n", tpe, tpg, tfb, nv);
+      { unsigned short yy; for (yy = 130; yy < ph; ++yy) { unsigned short x, b = 0; for (x = 0; x < wc; ++x) if (bm[yy*wc+x]) b = x + 1; printf("  row %u ink %u real %u\n", yy, ink[yy], b); } }
       for (jj = 0; jj < nv + 1; ++jj) printf(" ls[%d]=%lu ly %u py %u pg %u ce %u gap %u fb %u\n", jj, ls[jj], ly[jj], lpy[jj], lpg[jj], lce[jj], lgp[jj], lfb[jj]);
     }
     if (check(i)) { printf("seed %d after key %u\n", seed, k); return 1; }
   }
   if (roundtrip(seed)) return 1;
-  printf("seed %d ok, len %lu blocks %u sets %u\n", seed, len, nblk, nfs);
+  printf("seed %d ok, len %lu blocks %u sets %u, header %u footer %u\n", seed, len, nblk, nfs, hf_len(0), hf_len(1));
   return 0;
 }

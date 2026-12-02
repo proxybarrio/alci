@@ -477,6 +477,38 @@ Done in this step:
   went from 95 to 363 ms. The edge is now marked on the ruler only.
   86Box XT: a letter 62 ms, Enter 99 ms; `wp.prg` 37 KB.
 
+## 3j. Pages, second part: header, footer, page options (2026-12-02)
+
+- The header and the footer are texts of their own, as in geoWrite: on
+  every page, the header in the page's top margin and the footer in its
+  bottom one (the twelfth of the page above and below the text), so they
+  never move the text's lines. Each is edited with the same engine: F9
+  (header) or F10 (footer) puts its blocks in the engine's place while the
+  text's blocks wait aside (a copy of the block table in far memory); the
+  same key, or the other one, goes back to the text, its view, cursor and
+  pages as left. While edited the status line says "Header" or "Footer"
+  instead of the page. A header holds up to 8 blocks (16 KB).
+- Fields, a byte each, shown as what they stand for: F2 the page's number
+  (`#` while edited; the number when pages are printed), F7 today's date
+  ("2 Dec 2026"), F8 the time ("14:05"), from the PC's clock read as UTC
+  (computed here: no `mktime`). In the text F2, F7 and F8 keep their
+  meaning (page break, page before, page after).
+- F4, the page dialog: a page to go to (its number as printed), the first
+  page's number, and a title page (no header nor footer on page 1). The
+  status line shows the page's number as printed.
+- RTF: `{\header ...}` and `{\footer ...}` (also read: `\headerr`,
+  `\footerr`; `\headerl`, `\headerf` and the like skipped), fields as
+  `{\field{\*\fldinst PAGE}{\fldrslt ...}}` (DATE and TIME with a
+  format), read back as fields, `\chpgn` too; `\titlepg`; `\pgnstarts`.
+- Codes are now put in whole or not at all (`ins`): a text or header that
+  is full could leave half a code, which `tools/wptest` found once headers
+  had a limit. It also found a view left with the old lines' ink below
+  the text's end when the lines above it shrank (rows below the last line
+  now wiped there too).
+- `tools/wptest` presses F9 and F10 at random, types fields, and checks
+  the header and the footer through the RTF round trip with a title page
+  and a first number. `wp.prg` 41 KB.
+
 ## 4. Licences
 
 - PC/GEOS code (Apache 2.0): logic rewritten in C, the file keeps the

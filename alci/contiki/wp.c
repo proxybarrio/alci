@@ -41,6 +41,7 @@
 #include <malloc.h>
 #include <fcntl.h>
 #include <unistd.h>
+#include <time.h>
 
 #include "ek.h"
 #include "ctk.h"
@@ -87,6 +88,36 @@ static struct ctk_button csavebutton = {CTK_BUTTON(0, 2, 4, "Save")};
 static struct ctk_button cdropbutton = {CTK_BUTTON(7, 2, 9, "Throw out")};
 static struct ctk_button ccancelbutton = {CTK_BUTTON(19, 2, 4, "Back")};
 
+/* the page dialog (F4): a page to go to, the first page's number, a title page */
+static struct ctk_window pgdlg;
+static struct ctk_label pglab1 = {CTK_LABEL(0, 0, 13, 1, "Go to page")};
+static char pgto[6];
+static struct ctk_textentry pgtoe = {CTK_TEXTENTRY(13, 0, 5, 1, pgto, 5)};
+static struct ctk_label pglab2 = {CTK_LABEL(0, 1, 13, 1, "First number")};
+static char pgfirst[6];
+static unsigned char pg_input(ctk_arch_key_t c, struct ctk_textentry *t);
+static struct ctk_textentry pgfe = {CTK_TEXTENTRY_INPUT(13, 1, 5, 1, pgfirst, 5, pg_input)};
+static struct ctk_label pglab3 = {CTK_LABEL(0, 2, 13, 1, "Title page")};
+static struct ctk_button pgtbut = {CTK_BUTTON(13, 2, 3, "No ")};
+static struct ctk_label pglab4 = {CTK_LABEL(0, 3, 21, 1, "(page 1 without them)")};
+static struct ctk_button pgok = {CTK_BUTTON(0, 5, 2, "OK")};
+static struct ctk_button pgback = {CTK_BUTTON(6, 5, 4, "Back")};
+static unsigned char pgopen, pgtitle, pgfresh;
+/* the first number typed: it replaces the one shown */
+static unsigned char
+pg_input(ctk_arch_key_t c, struct ctk_textentry *t)
+{
+  if(c != 0) {
+    if(pgfresh && c >= '0' && c <= '9') {
+      t->text[0] = 0;
+      t->xpos = 0;
+    }
+    pgfresh = 0;
+  }
+  return 0;
+}
+static void pg_dialog(void);
+
 static char filename[FILEDLG_PATHLEN + 1];
 static unsigned char dialog;            /* 1 open, 2 save as */
 static unsigned char modified, quitting, shown_modified = 255;
@@ -113,6 +144,14 @@ static unsigned char xc_ok;             /* x_of's memory (below) still good */
 static unsigned long pdirty = 0xffffffffUL;     /* the first change the pages have not seen */
 static unsigned short cb;               /* the last block found */
 static unsigned long cbstart;           /* where it starts */
+static unsigned char hf_on;             /* the text in the engine: 0 the text, 1 the header, 2 the footer */
+#define HMB 8                           /* a header or footer: up to 8 blocks */
+struct hftext {
+  char __far *b[HMB];
+  unsigned short l[HMB];
+  unsigned char n;                      /* blocks; 0: none yet */
+};
+static struct hftext hf[2];
 
 #ifndef __ia16__                        /* the engine tested on a PC */
 #define fmove(d, s, n) memmove(d, s, n)
@@ -190,6 +229,7 @@ free_all(void)
   freelist = NULL;
   nblk = 0;
   len = 0;
+  hf[0].n = hf[1].n = 0;
   cb = 0;
   cbstart = 0;
 }
@@ -234,7 +274,7 @@ split(unsigned short b)
 {
   char __far *n;
   unsigned short h = blen[b] / 2, i;
-  if(nblk == MAXBLK || (n = new_block()) == NULL) {
+  if(nblk == MAXBLK || (hf_on && nblk >= HMB) || (n = new_block()) == NULL) {
     return 0;
   }
   for(i = nblk; i > b + 1; --i) {
@@ -275,6 +315,22 @@ insert_at(unsigned long p, unsigned char c)
   modified = 1;
   return 1;
 }
+static void delete_at(unsigned long p);
+/* n bytes put in at p, all or none (a code never left half in) */
+static unsigned char
+ins(unsigned long p, const unsigned char __far *a, unsigned char n)
+{
+  unsigned char k;
+  for(k = 0; k < n; ++k) {
+    if(!insert_at(p + k, a[k])) {
+      while(k--) {
+        delete_at(p);
+      }
+      return 0;
+    }
+  }
+  return 1;
+}
 static void
 delete_at(unsigned long p)
 {
@@ -303,6 +359,87 @@ delete_at(unsigned long p)
     cb = 0;
     cbstart = 0;
   }
+}
+
+/* The header and the footer (geoWrite's, on every page, in its top and
+   bottom margins) are texts of their own, edited with the same engine:
+   their blocks put in its place while the text's wait aside. */
+static char __far *__far *svb;          /* the text's blocks aside */
+static unsigned short __far *svl;
+static unsigned short sv_nblk, sv_cb;
+static unsigned long sv_len, sv_cbstart;
+/* header (w 1) or footer (w 2) into the engine, the text aside; 0: no memory */
+static unsigned char
+hf_swap_in(unsigned char w)
+{
+  struct hftext *h = &hf[w - 1];
+  unsigned short i;
+  if(svb == NULL) {
+    svb = fmemalloc(MAXBLK * (sizeof(char __far *) + sizeof(unsigned short)));
+    if(svb == NULL) {
+      return 0;
+    }
+    svl = (unsigned short __far *)(svb + MAXBLK);
+  }
+  if(h->n == 0) {
+    if((h->b[0] = new_block()) == NULL) {
+      return 0;
+    }
+    h->l[0] = 0;
+    h->n = 1;
+  }
+  for(i = 0; i < nblk; ++i) {
+    svb[i] = blk[i];
+    svl[i] = blen[i];
+  }
+  sv_nblk = nblk;
+  sv_len = len;
+  sv_cb = cb;
+  sv_cbstart = cbstart;
+  len = 0;
+  for(i = 0; i < h->n; ++i) {
+    blk[i] = h->b[i];
+    blen[i] = h->l[i];
+    len += h->l[i];
+  }
+  nblk = h->n;
+  cb = 0;
+  cbstart = 0;
+  xc_ok = 0;
+  hf_on = w;
+  return 1;
+}
+/* and back out: the text in the engine again */
+static void
+hf_swap_out(void)
+{
+  struct hftext *h = &hf[hf_on - 1];
+  unsigned short i;
+  for(i = 0; i < nblk; ++i) {
+    h->b[i] = blk[i];
+    h->l[i] = blen[i];
+  }
+  h->n = (unsigned char)nblk;
+  for(i = 0; i < sv_nblk; ++i) {
+    blk[i] = svb[i];
+    blen[i] = svl[i];
+  }
+  nblk = sv_nblk;
+  len = sv_len;
+  cb = sv_cb;
+  cbstart = sv_cbstart;
+  xc_ok = 0;
+  hf_on = 0;
+}
+/* the length of header or footer i */
+static unsigned short
+hf_len(unsigned char i)
+{
+  unsigned short k, n = 0;
+  for(k = 0; k < hf[i].n; ++k) {
+    n += hf[i].l[k];
+  }
+  return n;
 }
 
 /*---------------------------------------------------------------------------*/
@@ -893,6 +1030,91 @@ static unsigned short pw, ph;           /* in pixels */
 static unsigned short pgw, pbh;
 #define GAP 6
 #define PB 0x0c                         /* a page break in the text */
+/* fields, a byte each, shown as what they stand for: the page's number
+   ("#" while edited), today's date, the time */
+#define F_PAGE 0x1d
+#define F_DATE 0x1e
+#define F_TIME 0x1f
+#define ISFIELD(c) ((c) >= F_PAGE && (c) <= F_TIME)
+static unsigned short fld_page;         /* the page drawn; 0: none */
+static char fld_date[12], fld_time[6], fld_num[6];
+static unsigned char titlepg;           /* no header nor footer on the first page */
+static unsigned short pg1 = 1;          /* the first page's number */
+/* the date and the time now, for the fields (the clock as the PC keeps
+   it, read as UTC: no time zones here); 1 if they changed */
+static unsigned char
+fields_now(void)
+{
+  char od[sizeof(fld_date)], ot[sizeof(fld_time)];
+  static const char mon[] = "JanFebMarAprMayJunJulAugSepOctNovDec";
+  static const unsigned char md[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+  unsigned long t = (unsigned long)time(NULL);
+  unsigned short d = (unsigned short)(t / 86400UL), y = 1970, yl;
+  unsigned short m = (unsigned short)(t % 86400UL / 60);
+  unsigned char k = 0, ml;
+  char *q;
+  memcpy(od, fld_date, sizeof(od));
+  memcpy(ot, fld_time, sizeof(ot));
+  for(;; ++y) {
+    yl = (y & 3) == 0 && (y % 100 != 0 || y % 400 == 0) ? 366 : 365;
+    if(d < yl) {
+      break;
+    }
+    d -= yl;
+  }
+  for(;; ++k) {
+    ml = md[k] + (k == 1 && yl == 366);
+    if(d < ml || k == 11) {
+      break;
+    }
+    d -= ml;
+  }
+  q = fld_date;
+  ++d;
+  if(d >= 10) {
+    *q++ = '0' + d / 10;
+  }
+  *q++ = '0' + d % 10;
+  *q++ = ' ';
+  memcpy(q, mon + k * 3, 3);
+  q += 3;
+  *q++ = ' ';
+  q[0] = '0' + y / 1000;
+  q[1] = '0' + y / 100 % 10;
+  q[2] = '0' + y / 10 % 10;
+  q[3] = '0' + y % 10;
+  q[4] = 0;
+  fld_time[0] = '0' + m / 600;
+  fld_time[1] = '0' + m / 60 % 10;
+  fld_time[2] = ':';
+  fld_time[3] = '0' + m % 60 / 10;
+  fld_time[4] = '0' + m % 10;
+  fld_time[5] = 0;
+  return memcmp(od, fld_date, sizeof(od)) || memcmp(ot, fld_time, sizeof(ot));
+}
+/* what field c shows */
+static const char *
+fld_text(unsigned char c)
+{
+  if(c == F_DATE) {
+    return fld_date;
+  }
+  if(c == F_TIME) {
+    return fld_time;
+  }
+  if(fld_page == 0) {
+    return "#";
+  }
+  {
+    char *q = fld_num + sizeof(fld_num);
+    unsigned short n = fld_page;
+    *--q = 0;
+    do {
+      *--q = '0' + n % 10;
+    } while((n /= 10) != 0);
+    return q;
+  }
+}
 static unsigned char dx1, dy1, dx2, dy2; /* cells changed */
 static unsigned char *ink;              /* per pixel row: bytes holding ink */
 static unsigned char __far *rb;         /* the ruler bar: cell after cell */
@@ -1103,6 +1325,14 @@ wid(struct fset *f, unsigned char c, unsigned short x, const struct ruler *r)
       return r->left - x;
     }
     return TABW - (x - r->left) % TABW;
+  }
+  if(ISFIELD(c)) {
+    const char *q = fld_text(c);
+    unsigned char w = 0;
+    while(*q) {
+      w += cwidth(f, *q++);
+    }
+    return w;
   }
   return cwidth(f, c);
 }
@@ -1375,7 +1605,7 @@ static void
 pg_note(unsigned short pg, unsigned long p, const struct st *st)
 {
   pg_fix();
-  if(pgt != NULL && pg == npg + 1 && pg <= MAXPG && p > pgt[npg - 1].pos) {
+  if(!hf_on && pgt != NULL && pg == npg + 1 && pg <= MAXPG && p > pgt[npg - 1].pos) {
     pgt[npg].pos = p;
     pgt[npg].st = *st;
     ++npg;
@@ -1551,9 +1781,16 @@ draw_line(unsigned char j)
       if(c == ' ' && p < ljl[j]) {      /* justified */
         k += lq[j] + (nsp++ < lrm[j]);
       }
-      if(f != NULL && c >= 32) {
+      if(f != NULL && (c >= 32 || ISFIELD(c))) {
         unsigned short top = y0 + lb[j] - f->base + vshift(f, s.sty);
-        if(c > ' ') {
+        if(ISFIELD(c)) {
+          const char *q = fld_text(c);
+          unsigned short xx = x;
+          for(; *q; ++q) {
+            glyph(f, s.sty, xx, top, *q);
+            xx += cwidth(f, *q);
+          }
+        } else if(c > ' ') {
           glyph(f, s.sty, x, top, c);
         }
         if(s.sty & S_UNDER) {
@@ -1614,6 +1851,26 @@ back_from(unsigned char r)
    "last" changed in any case; stops at a line past "last" that ends and
    is placed as before */
 static unsigned char same_row = 255;   /* a line known not to change */
+/* the rows from top down wiped: no text there */
+static void
+clear_below(unsigned short top)
+{
+  unsigned short y;
+  unsigned char old = 0;
+  unsigned char __far *q = bm + top * wc;
+  for(y = top; y < ph; ++y, q += wc) {
+    if(ink[y]) {
+      if(ink[y] > old) {
+        old = ink[y];
+      }
+      fzero(q, ink[y]);
+      ink[y] = 0;
+    }
+  }
+  if(old) {
+    dirty_px(top, ph, 0, old);
+  }
+}
 static void
 layout_from(unsigned char r, unsigned char first, unsigned char last)
 {
@@ -1623,21 +1880,7 @@ layout_from(unsigned char r, unsigned char first, unsigned char last)
   struct st t;
   for(j = r; j < MAXL && ly[j] < ph; ++j) {
     if(ls[j] == NONE) {                 /* past the text: nothing below */
-      unsigned short y, top = ly[j];
-      unsigned char old = 0;
-      unsigned char __far *q = bm + top * wc;
-      for(y = top; y < ph; ++y, q += wc) {
-        if(ink[y]) {
-          if(ink[y] > old) {
-            old = ink[y];
-          }
-          fzero(q, ink[y]);
-          ink[y] = 0;
-        }
-      }
-      if(old) {
-        dirty_px(top, ph, 0, old);
-      }
+      clear_below(ly[j]);
       if(j == curl) {
         cur_on = 0;
       }
@@ -1687,6 +1930,9 @@ layout_from(unsigned char r, unsigned char first, unsigned char last)
         measure(j);
         ly[j + 1] = ly[j] + lh[j];
         draw_line(j);
+      }
+      if(j + 1 < MAXL && ls[j + 1] == NONE && ly[j + 1] < ph) {
+        clear_below(ly[j + 1]);         /* (what was below the text before) */
       }
       break;
     }
@@ -1960,13 +2206,16 @@ status(void)
     message = NULL;
     shown_modified = 255;               /* the name back at the next key */
   } else {
-    unsigned short pg = lpg[curl < nv ? curl : 0];
+    unsigned short pg = lpg[curl < nv ? curl : 0] + pg1 - 1;
     char num[6], *q = num + sizeof(num);
     *--q = 0;
     do {
       *--q = '0' + pg % 10;
     } while((pg /= 10) != 0);
     *--q = 'p';                         /* the page, at the right end */
+    if(hf_on) {
+      q = hf_on == 1 ? "Header" : "Footer";
+    }
     unsigned short room = w > 10 ? w - 8 : w - 2;
     k = strlen(n);
     if(k > room) {
@@ -2233,10 +2482,13 @@ format(unsigned char what)
   if(font_eq(&now, &before)) {
     return;                             /* as before: no code */
   }
-  if(!insert_at(cur, ESC) || !insert_at(cur + 1, now.fam + 32)
-     || !insert_at(cur + 2, now.pt + 32) || !insert_at(cur + 3, now.sty + 64)
-     || !insert_at(cur + 4, END)) {
-    return;
+  {
+    unsigned char cd[CODE];
+    cd[0] = ESC; cd[1] = now.fam + 32; cd[2] = now.pt + 32; cd[3] = now.sty + 64; cd[4] = END;
+    if(!ins(cur, cd, CODE)) {
+      layout_from(back_from(r), r, r);  /* (the old code may have gone) */
+      return;
+    }
   }
   shift_lines(r, CODE);
   cur += CODE;
@@ -2279,15 +2531,7 @@ put_ruler(unsigned long p, const struct ruler *r)
   struct st t;
   t.r = *r;
   ruler_put(&t.r, a);
-  for(k = 0; k < RLEN; ++k) {
-    if(!insert_at(p + k, a[k])) {
-      while(k--) {
-        delete_at(p);
-      }
-      return 0;
-    }
-  }
-  return 1;
+  return ins(p, a, RLEN);
 }
 /* the paragraphs after the one holding p keep ruler r: a copy of it opens
    the next paragraph unless that has its own; how many bytes went in */
@@ -2456,7 +2700,7 @@ cut_range(unsigned long a, unsigned long b)
   fa = state_at(q);
   if(!font_eq(&fa, &fb) && !(q < len && char_at(q) == ESC)) {
     c[0] = ESC; c[1] = fb.fam + 32; c[2] = fb.pt + 32; c[3] = fb.sty + 64; c[4] = END;
-    for(k = 0; k < CODE && insert_at(q + k, c[k]); ++k) ;
+    ins(q, c, CODE);
   }
   cur = a;
   sel = NONE;
@@ -2505,7 +2749,9 @@ copy_sel(void)
       --p;
       continue;
     }
-    pl[m++] = c;
+    if(!ISFIELD(c)) {
+      pl[m++] = c;
+    }
   }
   nrich = n;
   if(!clip_put(pl, m)) {
@@ -2550,20 +2796,33 @@ paste(void)
   p = cur;
   if(isrich && n > CODE && src[CODE] == RULER && !(p == 0 || char_at(p - 1) == '\n')) {
     i = CODE + RLEN;                    /* (not in the middle of a paragraph) */
-    if(!insert_at(p++, src[0]) || !insert_at(p++, src[1]) || !insert_at(p++, src[2])
-       || !insert_at(p++, src[3]) || !insert_at(p++, src[4])) {
+    if(!ins(p, src, CODE)) {
       goto full;
     }
+    p += CODE;
   }
   for(; i < n; ++i) {
     c = src[i];
     if(!isrich && c != '\n' && c != '\t' && c != PB && c < 32) {
       continue;                         /* plain text: no control bytes */
     }
+    if(c == PB && hf_on) {
+      continue;                         /* no pages in a header */
+    }
     if(c == RULER) {
       rulers = 1;
     }
+    if(ISCODE(c) && isrich) {            /* a code whole, or not at all */
+      unsigned char m = c == RULER ? RLEN : CODE;
+      if(i + m > n || !ins(p, src + i, m)) {
+        goto full;
+      }
+      p += m;
+      i += m - 1;
+      continue;
+    }
     if(!insert_at(p++, c)) {
+      --p;
       goto full;
     }
   }
@@ -2571,11 +2830,10 @@ paste(void)
     t = state_at(p);
     if(!font_eq(&t, &fc)) {
       cd[0] = ESC; cd[1] = fc.fam + 32; cd[2] = fc.pt + 32; cd[3] = fc.sty + 64; cd[4] = END;
-      for(k = 0; k < CODE; ++k) {
-        if(!insert_at(p++, cd[k])) {
-          goto full;
-        }
+      if(!ins(p, cd, CODE)) {
+        goto full;
       }
+      p += CODE;
     }
     if(rulers) {
       pin_next(p, &pr.r);               /* the paragraphs after keep theirs */
@@ -2644,16 +2902,18 @@ format_sel(unsigned char what)
   if((p == 0 || char_at(p - 1) == '\n') && p < len && char_at(p) == RULER) {
     p += RLEN;                          /* (after the ruler opening a paragraph) */
   }
-  for(k = 0; k < CODE; ++k) {
-    insert_at(p + k, cd[k]);
+  if(!ins(p, cd, CODE)) {
+    refresh(top > a ? a : top);
+    return;
   }
   if((a == 0 || char_at(a - 1) == '\n') && char_at(a) == RULER) {
     a += RLEN;                          /* the ruler stays first */
   }
   CHANGE(sa);
   cd[1] = sa.fam + 32; cd[2] = sa.pt + 32; cd[3] = sa.sty + 64;
-  for(k = 0; k < CODE; ++k) {
-    insert_at(a + k, cd[k]);
+  if(!ins(a, cd, CODE)) {
+    refresh(top > a ? a : top);
+    return;
   }
   if(sel > cur) {                       /* the selection over the same letters */
     sel += CODE;
@@ -2676,9 +2936,67 @@ pages_reset(void)
   pgt[0].st = plain;
   pdirty = NONE;
 }
+/* The header or the footer edited (w 1 or 2) in the window instead of
+   the text, or (w 0, or the one being edited again) the text back as it
+   was left: its view, its cursor, its pages. A header has no pages: it
+   lies in the page's top margin, the footer in its bottom one, as many
+   lines as there is room for. */
+static unsigned long hv_cur, hv_top, hv_pdirty;
+static struct st hv_topst;
+static unsigned short hv_npg, hv_pbh;
+static void
+hf_view(unsigned char w)
+{
+  unsigned char was = hf_on;
+  sel = NONE;
+  cursor_off();
+  if(was) {
+    hf_swap_out();
+    npg = hv_npg;
+    pdirty = hv_pdirty;
+    pbh = hv_pbh;
+    cur = hv_cur;
+    if(w == was) {
+      w = 0;
+    }
+    if(w == 0) {
+      view_from(hv_top, hv_topst);
+      shown_ok = 0;
+      return;
+    }
+  }
+  if(w == 0) {
+    return;
+  }
+  if(!was) {                            /* (from the other one: the text's as kept) */
+    hv_cur = cur;
+    hv_top = ls[0];
+    hv_topst = lst[0];
+    hv_npg = npg;
+    hv_pdirty = pdirty;
+    hv_pbh = pbh;
+  }
+  if(!hf_swap_in(w)) {
+    message = "No memory";
+    view_from(hv_top, hv_topst);
+    return;
+  }
+  npg = 1;                              /* one long page */
+  pdirty = NONE;
+  pbh = 0xffff;
+  if(fields_now()) {
+    hv_pdirty = 0;                      /* (fields in the text may now be wider) */
+  }
+  cur = 0;
+  view_from(0, plain);
+  shown_ok = 0;
+}
 static void
 start_over(void)
 {
+  if(hf_on) {
+    hf_view(0);
+  }
   sel = NONE;
   if(!start_text()) {
     message = "No memory";
@@ -2687,6 +3005,8 @@ start_over(void)
   want = MARGIN;
   modified = 0;
   rtf = 1;
+  titlepg = 0;
+  pg1 = 1;
   pages_reset();
   view_from(0, plain);
   curl = 0;
@@ -2790,6 +3110,7 @@ out_ruler(const struct ruler *r)
     outw("tx", px_tw(r->tab[i]));
   }
 }
+static void write_text(void);
 static void
 write_rtf(void)
 {
@@ -2801,9 +3122,7 @@ write_rtf(void)
     "\\fswiss Arial Narrow{\\*\\falt Esquire}",
     "\\fmodern Courier New{\\*\\falt Bison}"
   };
-  unsigned long p;
-  unsigned char c, f, n, start = 1;
-  struct st t = plain;
+  unsigned char f;
   outs("{\\rtf1\\ansi\\ansicpg1252\\deff1{\\fonttbl");
   for(f = 0; f < NFAM; ++f) {
     out('{');
@@ -2813,7 +3132,33 @@ write_rtf(void)
   }
   outs("}\n");
   outw("paperw", PAPERW);
-  outs("\\margl0\\margr0\n");
+  outs("\\margl0\\margr0");
+  if(titlepg) {
+    outs("\\titlepg");
+  }
+  if(pg1 != 1) {
+    outw("pgnstarts", pg1);
+    outs("\\pgnrestart");
+  }
+  out('\n');
+  for(f = 0; f < 2; ++f) {              /* the header, the footer */
+    if(hf_len(f) && hf_swap_in(f + 1)) {
+      outs(f ? "{\\footer " : "{\\header ");
+      write_text();
+      outs("\\par}\n");
+      hf_swap_out();
+    }
+  }
+  write_text();
+  outs("}\n");
+}
+/* the text in the engine, paragraph after paragraph */
+static void
+write_text(void)
+{
+  unsigned long p;
+  unsigned char c, n, start = 1;
+  struct st t = plain;
   for(p = 0; p < len; ++p) {
     c = char_at(p);
     if(start) {                         /* a paragraph's start: its ruler, the font */
@@ -2834,6 +3179,13 @@ write_rtf(void)
       start = 1;
     } else if(c == PB) {
       outs("\\page\n");
+    } else if(ISFIELD(c)) {
+      static const char *const inst[] = {"PAGE", "DATE \\\\@ \"d MMM yyyy\"", "TIME \\\\@ \"HH:mm\""};
+      outs("{\\field{\\*\\fldinst ");
+      outs(inst[c - F_PAGE]);
+      outs("}{\\fldrslt ");
+      outs(fld_text(c));
+      outs("}}");
     } else if(c == '\t') {
       outs("\\tab ");
     } else if(c == '\\' || c == '{' || c == '}') {
@@ -2848,7 +3200,6 @@ write_rtf(void)
       out(c);
     }
   }
-  outs("}\n");
 }
 static void
 write_txt(void)
@@ -2860,6 +3211,10 @@ write_txt(void)
     c = char_at(p);
     if(ISCODE(c) && (n = code_at(p, &t)) != 0) {
       p += n - 1;
+      continue;
+    }
+    if(ISFIELD(c)) {
+      outs(fld_text(c));
       continue;
     }
     out(c);
@@ -2887,10 +3242,19 @@ store(void)
   }
   ion = 0;
   iobad = 0;
-  if(rtf) {
-    write_rtf();
-  } else {
-    write_txt();
+  {
+    unsigned char w = hf_on;            /* (a header being edited: put back first) */
+    if(w) {
+      hf_swap_out();
+    }
+    if(rtf) {
+      write_rtf();
+    } else {
+      write_txt();
+    }
+    if(w) {
+      hf_swap_in(w);
+    }
   }
   if(ion && write(iofd, iob, ion) != (int)ion) {
     iobad = 1;
@@ -2936,16 +3300,25 @@ emit(unsigned char c)
 
 #define RDEPTH 24
 struct rgroup {
-  unsigned char fam, pt, sty, dest;     /* dest: 0 text, 1 skipped, 2 font table */
+  unsigned char fam, pt, sty, dest;     /* dest: 0 text, 1 skipped, 2 font table,
+                                           3 header, 4 footer, 5 a field's instruction */
+};
+#define TEXTD(d) ((d) == 0 || (d) == 3 || (d) == 4)
+struct rpara {                          /* a paragraph's look as read */
+  long li, ri, fi;
+  unsigned char align, spacing, ntab;
+  long tab[NTAB];
 };
 static struct {
   struct rgroup g[RDEPTH];
   unsigned char d;                      /* depth */
   struct st now, put;                   /* the font asked, the font last coded */
   struct ruler pr;                      /* the paragraph's ruler as read */
-  long li, ri, fi, margl, margr, paperw;
-  unsigned char align, spacing, ntab, start, deff, uc, skipn;
-  long tab[NTAB];
+  struct rpara a, ba;                   /* the paragraph's look; the text's, in a header */
+  long margl, margr, paperw;
+  unsigned char start, deff, uc, skipn;
+  struct st bput;                       /* the text's last code, in a header */
+  unsigned char bstart, hd, hw, star;   /* hd: the header's group depth, hw: which */
   unsigned char fmap[32][2];            /* font table: number, family */
   unsigned char nf, fnum, fclass;
   char fname[12];
@@ -3002,19 +3375,74 @@ para_ruler(void)
 {
   struct ruler *r = &R->pr;
   unsigned char i;
-  long right = R->margr + R->ri;
-  r->left = twips_px(R->margl + R->li);
-  r->indent = twips_px(R->margl + R->li + R->fi);
+  long right = R->margr + R->a.ri;
+  r->left = twips_px(R->margl + R->a.li);
+  r->indent = twips_px(R->margl + R->a.li + R->a.fi);
   r->right = twips_px(right);
   if(r->left + r->right + 24 > pgw) {   /* too narrow here: as it fits */
     r->left = r->indent = 8;
     r->right = 8;
   }
-  r->align = R->align;
-  r->spacing = R->spacing;
+  r->align = R->a.align;
+  r->spacing = R->a.spacing;
   for(i = 0; i < NTAB; ++i) {
-    r->tab[i] = i < R->ntab ? twips_px(R->margl + R->tab[i]) : 0;
+    r->tab[i] = i < R->a.ntab ? twips_px(R->margl + R->a.tab[i]) : 0;
   }
+}
+/* a byte of header or footer i read (more than it can hold: dropped) */
+static unsigned char
+hemit(unsigned char i, unsigned char c)
+{
+  struct hftext *h = &hf[i];
+  if(h->n == 0 || h->l[h->n - 1] == FILL) {
+    if(h->n == HMB) {
+      return 1;
+    }
+    if((h->b[h->n] = new_block()) == NULL) {
+      return 0;
+    }
+    h->l[h->n++] = 0;
+  }
+  h->b[h->n - 1][h->l[h->n - 1]++] = c;
+  return 1;
+}
+static unsigned char
+put(unsigned char c)
+{
+  unsigned char d = R->g[R->d].dest;
+  return d == 3 || d == 4 ? hemit(d - 3, c) : emit(c);
+}
+/* a header or footer group starts (i: which) */
+static void
+hf_begin(unsigned char i)
+{
+  struct rgroup *g = &R->g[R->d];
+  if(R->hd) {
+    g->dest = 1;                        /* (one inside another: skipped) */
+    return;
+  }
+  g->dest = 3 + i;
+  R->hd = R->d;
+  R->hw = i;
+  R->bput = R->put;
+  R->bstart = R->start;
+  R->ba = R->a;
+  R->put = plain;
+  R->start = 1;
+  hf[i].n = 0;                          /* (a second one: the last wins) */
+}
+/* and ends: its last new line dropped, the text's state back */
+static void
+hf_end(unsigned char i)
+{
+  struct hftext *h = &hf[i];
+  if(h->n && h->l[h->n - 1] && h->b[h->n - 1][h->l[h->n - 1] - 1] == '\n') {
+    --h->l[h->n - 1];
+  }
+  R->hd = 0;
+  R->put = R->bput;
+  R->start = R->bstart;
+  R->a = R->ba;
 }
 /* a letter of the text, with the codes it needs before it */
 static unsigned char
@@ -3025,6 +3453,9 @@ text(unsigned char c)
     --R->skipn;
     return 1;
   }
+  if(c == PB && R->hd) {
+    return 1;                           /* no pages in a header */
+  }
   if(R->start) {
     struct st t;
     para_ruler();
@@ -3032,15 +3463,15 @@ text(unsigned char c)
     if(memcmp(&R->put.r, &t.r, sizeof(t.r)) != 0) {
       ruler_put(&t.r, a);
       for(k = 0; k < RLEN; ++k) {
-        if(!emit(a[k])) return 0;
+        if(!put(a[k])) return 0;
       }
       R->put.r = t.r;
     }
     R->start = 0;
   }
   if(!font_eq(&R->now, &R->put)) {
-    if(!emit(ESC) || !emit(R->now.fam + 32) || !emit(R->now.pt + 32)
-       || !emit(R->now.sty + 64) || !emit(END)) {
+    if(!put(ESC) || !put(R->now.fam + 32) || !put(R->now.pt + 32)
+       || !put(R->now.sty + 64) || !put(END)) {
       return 0;
     }
     R->put.fam = R->now.fam;
@@ -3050,7 +3481,7 @@ text(unsigned char c)
   if(c == '\n') {
     R->start = 1;
   }
-  return emit(c);
+  return put(c);
 }
 /* a control word (letters in w, its number v, has: there was one) */
 static unsigned char
@@ -3058,12 +3489,18 @@ word(const char *w, long v, unsigned char has)
 {
   struct rgroup *g = &R->g[R->d];
   static const char *const skip[] = {
-    "colortbl", "stylesheet", "info", "pict", "header", "headerl", "headerr",
-    "headerf", "footer", "footerl", "footerr", "footerf", "footnote", "object",
-    "xe", "tc", "fldinst", "listtable", "listoverridetable", "revtbl", NULL
+    "colortbl", "stylesheet", "info", "pict", "headerl", "headerf", "footerl",
+    "footerf", "footnote", "object", "xe", "tc", "listtable", "listoverridetable",
+    "revtbl", NULL
   };
-  unsigned char i;
-  if(g->dest == 1) {
+  unsigned char i, k, star = R->star;
+  R->star = 0;
+  if(!strcmp(w, "fldinst") && (star || g->dest != 1)) {
+    g->dest = 5;                        /* a field's instruction: read for its name */
+    R->fnl = 0;
+    return 1;
+  }
+  if(g->dest == 1 || g->dest == 5) {
     return 1;
   }
   if(g->dest == 2) {                    /* in the font table */
@@ -3083,6 +3520,33 @@ word(const char *w, long v, unsigned char has)
       g->dest = 1;
       return 1;
     }
+  }
+  if(!strcmp(w, "header") || !strcmp(w, "headerr") || !strcmp(w, "footer") || !strcmp(w, "footerr")) {
+    hf_begin(w[0] == 'f');
+    return 1;
+  }
+  if(!strcmp(w, "fldrslt")) {           /* a field's shown result: the field instead */
+    static const char *const fn[] = {"page", "date", "time"};
+    R->fname[R->fnl < sizeof(R->fname) ? R->fnl : sizeof(R->fname) - 1] = 0;
+    for(i = 0; i < 3; ++i) {
+      if(!strncmp(R->fname, fn[i], 4)) {
+        R->fnl = 0;
+        k = text(F_PAGE + i);
+        g->dest = 1;                    /* (its result shown here: skipped) */
+        return k;
+      }
+    }
+    R->fnl = 0;
+    return 1;
+  }
+  if(!strcmp(w, "chpgn")) return text(F_PAGE);
+  if(!strcmp(w, "titlepg")) {
+    titlepg = 1;
+    return 1;
+  }
+  if(!strcmp(w, "pgnstarts")) {
+    pg1 = v < 1 ? 1 : v > 9999 ? 9999 : (unsigned short)v;
+    return 1;
   }
   if(!strcmp(w, "par") || !strcmp(w, "line") || !strcmp(w, "row") || !strcmp(w, "sect")) {
     return text('\n');
@@ -3123,19 +3587,19 @@ word(const char *w, long v, unsigned char has)
   else if(!strcmp(w, "sub")) R->now.sty = (R->now.sty | S_SUB) & ~S_SUPER;
   else if(!strcmp(w, "nosupersub")) R->now.sty &= ~(S_SUPER | S_SUB);
   else if(!strcmp(w, "pard")) {
-    R->li = R->ri = R->fi = 0;
-    R->align = A_LEFT;
-    R->spacing = 0;
-    R->ntab = 0;
-  } else if(!strcmp(w, "li")) R->li = v;
-  else if(!strcmp(w, "ri")) R->ri = v;
-  else if(!strcmp(w, "fi")) R->fi = v;
-  else if(!strcmp(w, "ql")) R->align = A_LEFT;
-  else if(!strcmp(w, "qc")) R->align = A_CENTER;
-  else if(!strcmp(w, "qr")) R->align = A_RIGHT;
-  else if(!strcmp(w, "qj")) R->align = A_JUST;
-  else if(!strcmp(w, "sl")) R->spacing = v >= 450 ? 2 : v >= 330 ? 1 : 0;
-  else if(!strcmp(w, "tx") && R->ntab < NTAB) R->tab[R->ntab++] = v;
+    R->a.li = R->a.ri = R->a.fi = 0;
+    R->a.align = A_LEFT;
+    R->a.spacing = 0;
+    R->a.ntab = 0;
+  } else if(!strcmp(w, "li")) R->a.li = v;
+  else if(!strcmp(w, "ri")) R->a.ri = v;
+  else if(!strcmp(w, "fi")) R->a.fi = v;
+  else if(!strcmp(w, "ql")) R->a.align = A_LEFT;
+  else if(!strcmp(w, "qc")) R->a.align = A_CENTER;
+  else if(!strcmp(w, "qr")) R->a.align = A_RIGHT;
+  else if(!strcmp(w, "qj")) R->a.align = A_JUST;
+  else if(!strcmp(w, "sl")) R->a.spacing = v >= 450 ? 2 : v >= 330 ? 1 : 0;
+  else if(!strcmp(w, "tx") && R->a.ntab < NTAB) R->a.tab[R->a.ntab++] = v;
   return 1;
 }
 static unsigned char
@@ -3178,6 +3642,9 @@ read_rtf(int c)
         R->now.fam = R->g[R->d].fam;
         R->now.pt = R->g[R->d].pt;
         R->now.sty = R->g[R->d].sty;
+        if(R->hd && R->d < R->hd) {
+          hf_end(R->hw);
+        }
       }
       c = in();
       continue;
@@ -3224,7 +3691,7 @@ read_rtf(int c)
         if(b >= 0x80 && b < 0xa0) {
           b = w1252[b - 0x80];
         }
-        if(g->dest == 0 && b >= 32 && !text(b)) {
+        if(TEXTD(g->dest) && b >= 32 && !text(b)) {
           return 0;
         }
         c = in();
@@ -3232,21 +3699,26 @@ read_rtf(int c)
       }
       if(c == '*') {
         g->dest = 1;                    /* an optional destination: skipped */
+        R->star = 1;                    /* (but a field's instruction is read) */
       } else if(c == '~') {
-        if(g->dest == 0 && !text(0xa0)) return 0;
+        if(TEXTD(g->dest) && !text(0xa0)) return 0;
       } else if(c == '_') {
-        if(g->dest == 0 && !text('-')) return 0;
-      } else if((c == '\\' || c == '{' || c == '}') && g->dest == 0) {
+        if(TEXTD(g->dest) && !text('-')) return 0;
+      } else if((c == '\\' || c == '{' || c == '}') && TEXTD(g->dest)) {
         if(!text((unsigned char)c)) return 0;
-      } else if((c == '\n' || c == '\r') && g->dest == 0) {
+      } else if((c == '\n' || c == '\r') && TEXTD(g->dest)) {
         if(!text('\n')) return 0;       /* \ and a new line: \par */
       }
       c = in();
       continue;
     }
     if(c != '\n' && c != '\r') {
-      if(g->dest == 0) {
+      if(TEXTD(g->dest)) {
         if(!text((unsigned char)c)) return 0;
+      } else if(g->dest == 5) {         /* a field's name */
+        if(R->fnl < sizeof(R->fname) - 1 && c != ' ') {
+          R->fname[R->fnl++] = c | ((c >= 'A' && c <= 'Z') ? 32 : 0);
+        }
       } else if(g->dest == 2) {         /* a font's name, up to ; */
         if(c == ';') {
           font_entry();
@@ -3269,8 +3741,13 @@ load(char *name)
     message = "Cannot open";
     return;
   }
+  if(hf_on) {
+    hf_view(0);
+  }
   start_text();
   sel = NONE;
+  titlepg = 0;
+  pg1 = 1;
   lb_ = 0;
   ion = iop = 0;
   c = in();
@@ -3476,14 +3953,32 @@ key(ctk_arch_key_t k)
   case 0x16:                            /* Ctrl-V */
     paste();
     break;
-  case CH_F2:                           /* a page break */
+  case CH_F2:                           /* a page break; in a header the page's number */
     if(sel_range(&a, &b)) {
       cut_range(a, b);
     }
-    typed(PB);
+    typed(hf_on ? F_PAGE : PB);
+    break;
+  case CH_F4:                           /* the page dialog */
+    sel_clear();
+    pg_dialog();
+    break;
+  case CH_F9:                           /* the header, the footer: edited, or left */
+  case CH_F10:
+    hf_view(k == CH_F9 ? 1 : 2);
+    message = hf_on == 1 ? "Header: F2 page, F7 date, F8 time" :
+              hf_on == 2 ? "Footer: F2 page, F7 date, F8 time" : "The text";
     break;
   case CH_F7:                           /* the page before, the page after */
-  case CH_F8: {
+  case CH_F8:
+    if(hf_on) {                         /* in a header: the date, the time */
+      if(sel_range(&a, &b)) {
+        cut_range(a, b);
+      }
+      typed(k == CH_F7 ? F_DATE : F_TIME);
+      break;
+    }
+    {
       unsigned short n = lpg[curl];
       struct st st;
       sel_clear();
@@ -3935,6 +4430,11 @@ wp_quit(void)
     fmemfree(pgt);
     pgt = NULL;
   }
+  if(svb != NULL) {
+    fmemfree(svb);
+    svb = NULL;
+  }
+  hf_on = 0;
   if(ink != NULL) {
     free(ink);
     ink = NULL;
@@ -3954,6 +4454,69 @@ ask_before_closing(void)
   CTK_WIDGET_ADD(&confirm, &ccancelbutton);
   CTK_WIDGET_FOCUS(&confirm, &csavebutton);
   ctk_dialog_open(&confirm);
+}
+static void
+pg_dialog(void)
+{
+  unsigned short n = pg1;
+  char *q = pgfirst + sizeof(pgfirst);
+  *--q = 0;
+  do {
+    *--q = '0' + n % 10;
+  } while((n /= 10) != 0);
+  memmove(pgfirst, q, strlen(q) + 1);
+  pgto[0] = 0;
+  pgtitle = titlepg;
+  pgtbut.text = pgtitle ? "Yes" : "No ";
+  pgtoe.xpos = 0;
+  pgfe.xpos = strlen(pgfirst);
+  pgtoe.state = pgfe.state = CTK_TEXTENTRY_NORMAL;
+  pgfresh = 1;
+  ctk_dialog_new(&pgdlg, 22, 6);
+  CTK_WIDGET_ADD(&pgdlg, &pglab1);
+  CTK_WIDGET_ADD(&pgdlg, &pgtoe);
+  CTK_WIDGET_ADD(&pgdlg, &pglab2);
+  CTK_WIDGET_ADD(&pgdlg, &pgfe);
+  CTK_WIDGET_ADD(&pgdlg, &pglab3);
+  CTK_WIDGET_ADD(&pgdlg, &pgtbut);
+  CTK_WIDGET_ADD(&pgdlg, &pglab4);
+  CTK_WIDGET_ADD(&pgdlg, &pgok);
+  CTK_WIDGET_ADD(&pgdlg, &pgback);
+  CTK_WIDGET_FOCUS(&pgdlg, &pgtoe);
+  ctk_dialog_open(&pgdlg);
+  pgopen = 1;
+}
+/* the dialog's answer taken (ok) or not */
+static void
+pg_done(unsigned char ok)
+{
+  ctk_dialog_close();
+  pgopen = 0;
+  if(ok) {
+    long f = atol(pgfirst), g = atol(pgto);
+    if(f < 1) {
+      f = 1;
+    }
+    if(f > 9999) {
+      f = 9999;
+    }
+    if(f != pg1 || pgtitle != titlepg) {
+      pg1 = (unsigned short)f;
+      titlepg = pgtitle;
+      modified = 1;
+    }
+    if(g > 0) {                         /* the number as printed */
+      struct st st;
+      unsigned short n = g >= pg1 ? (unsigned short)(g - pg1 + 1) : 1;
+      if(hf_on) {
+        hf_view(0);
+      }
+      sel = NONE;
+      cursor_off();
+      cur = page_start(n, &st);
+      view_from(cur, st);
+    }
+  }
 }
 static void
 redisplay(void)
@@ -3986,6 +4549,25 @@ EK_EVENTHANDLER(wp_eventhandler, ev, data)
       redisplay();
     }
     return;
+  }
+  if(pgopen) {
+    if(ev == ctk_signal_widget_activate) {
+      if(data == (ek_data_t)&pgtbut) {
+        pgtitle = !pgtitle;
+        pgtbut.text = pgtitle ? "Yes" : "No ";
+        CTK_WIDGET_REDRAW(&pgtbut);
+        return;
+      }
+      pg_done(data != (ek_data_t)&pgback);
+      redisplay();
+    } else if(ev == ctk_signal_keypress && (ctk_arch_key_t)(unsigned short)data == CH_ESC) {
+      pg_done(0);
+      redisplay();
+    }
+    if(ev == ctk_signal_keypress || ev == ctk_signal_pointer_button
+       || ev == ctk_signal_widget_activate || ev == ctk_signal_pointer_move) {
+      return;
+    }
   }
   if(quitting && ev == ctk_signal_widget_activate) {
     ctk_dialog_close();
@@ -4132,6 +4714,7 @@ LOADER_INIT_FUNC(wp_init, arg)
     for(i = 0; i < NFAM; ++i) {
       nsizes[i] = 255;
     }
+    fields_now();
     filename[0] = 0;
     if(arg != NULL) {
       strncpy(filename, arg, FILEDLG_PATHLEN);
