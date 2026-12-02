@@ -462,6 +462,66 @@ push(unsigned char c)
     khead = n;
   }
 }
+/* Letters beyond ASCII reach the programs in Latin-1 (0xa0 .. 0xff; the
+   desktop's own keys, CH_CURS_UP and the like, are 0x80 .. 0x9f). The
+   console sends code page 437 (the kernel's national keymaps): turned
+   into Latin-1 here, 0 where Latin-1 has no such letter. */
+static const unsigned char cp437[128] = {
+  0xc7,0xfc,0xe9,0xe2,0xe4,0xe0,0xe5,0xe7,0xea,0xeb,0xe8,0xef,0xee,0xec,0xc4,0xc5,
+  0xc9,0xe6,0xc6,0xf4,0xf6,0xf2,0xfb,0xf9,0xff,0xd6,0xdc,0xa2,0xa3,0xa5,0,0,
+  0xe1,0xed,0xf3,0xfa,0xf1,0xd1,0xaa,0xba,0xbf,0,0xac,0xbd,0xbc,0xa1,0xab,0xbb,
+  0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+  0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+  0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+  0,0xdf,0,0,0,0,0xb5,0,0,0,0,0,0,0,0,0,
+  0,0xb1,0,0,0,0,0xf7,0,0xb0,0xb7,0xb7,0,0,0xb2,0,0xa0
+};
+/* On any keyboard, accents as dead keys: Alt and the accent, then the
+   letter (Alt-` e: è, Alt-' e: é, Alt-^ o: ô, Alt-" u: ü, Alt-~ n: ñ,
+   Alt-, c: ç); the accent then a space gives the accent itself. The
+   kernel sends Alt and a sign as the sign with bit 7 set. */
+static const char marks[] = "`'^\"~,";
+static const char *const bases[] = {
+  "aeiouAEIOU", "aeiouyAEIOUY", "aeiouAEIOU", "aeiouyAEIOU", "aonAON", "cC"
+};
+static const unsigned char *const made[] = {
+  (const unsigned char *)"\xe0\xe8\xec\xf2\xf9\xc0\xc8\xcc\xd2\xd9",
+  (const unsigned char *)"\xe1\xe9\xed\xf3\xfa\xfd\xc1\xc9\xcd\xd3\xda\xdd",
+  (const unsigned char *)"\xe2\xea\xee\xf4\xfb\xc2\xca\xce\xd4\xdb",
+  (const unsigned char *)"\xe4\xeb\xef\xf6\xfc\xff\xc4\xcb\xcf\xd6\xdc",
+  (const unsigned char *)"\xe3\xf5\xf1\xc3\xd5\xd1",
+  (const unsigned char *)"\xe7\xc7"
+};
+static unsigned char dead;              /* 1 + the accent waiting, or 0 */
+static void
+key_in(unsigned char c)
+{
+  const char *m;
+  if(c >= 0xa0 && (m = strchr(marks, c & 0x7f)) != NULL && (c & 0x7f) != 0) {
+    dead = (unsigned char)(m - marks) + 1;
+    return;
+  }
+  if(c >= 0x80) {
+    c = cp437[c - 0x80];
+    if(c == 0) {
+      return;
+    }
+  }
+  if(dead) {
+    unsigned char d = dead - 1;
+    const char *b = strchr(bases[d], c);
+    dead = 0;
+    if(c != 0 && b != NULL) {
+      c = made[d][b - bases[d]];
+    } else {
+      push((unsigned char)marks[d]);
+      if(c == ' ') {
+        return;
+      }
+    }
+  }
+  push(c);
+}
 /* for -B: runs the desktop until nothing is left to do or to draw (CTK
    draws in its poll, after the events) */
 static void
@@ -700,9 +760,10 @@ poll_keys(int ms)
       c = '\r';
     }
     if(c == 0x7f) {                     /* the Delete key on the console */
-      c = CH_DELFWD;
+      push(CH_DELFWD);
+      continue;
     }
-    push(c);
+    key_in(c);
   }
 }
 /*---------------------------------------------------------------------------*/

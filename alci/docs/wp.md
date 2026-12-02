@@ -297,6 +297,25 @@ the next.
   the cache had given it away).
 - Checked on QEMU (VGA, EGA, CGA four colours), also without fonts.
 
+## 3e. Accented letters (2026-12-02)
+
+- Programs of the desktop get letters beyond ASCII in Latin-1 (0xa0 to
+  0xff), the code of the word processor's text and fonts; the desktop's
+  own keys stay in 0x80 to 0x9f, so the two never meet. Before, a
+  national keymap of the kernel (which sends code page 437) gave è as
+  0x8a, the code of End.
+- The desktop turns code page 437 from the console into Latin-1, and
+  gives every keyboard dead keys: Alt and an accent, then the letter.
+  Alt-` grave (à è ì ò ù), Alt-' acute (é á í ó ú ý), Alt-^ circumflex,
+  Alt-" diaeresis, Alt-~ tilde (ñ ã õ), Alt-, cedilla (ç); capitals too.
+  The accent then a space gives the accent alone; then any other key,
+  the accent and that key.
+- The GEOS fonts have all of Latin-1. The built-in font (the window
+  font, ASCII only) draws an accented letter as the letter and a small
+  accent above it when the letter leaves two rows free (all of them on
+  screens with tall cells; on 8x8 cells the lower-case ones), the cedilla
+  below.
+
 ## 4. Licences
 
 - PC/GEOS code (Apache 2.0): logic rewritten in C, the file keeps the

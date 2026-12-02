@@ -80,7 +80,8 @@ main(int argc, char **argv)
   }
   for (i = 0; i < steps; ++i) {
     int r = rand() % 100; unsigned short k;
-    if (r < 52) k = "abcdefghij klmnop qrstuvwxyz ABC.,WMi"[rand() % 37];
+    if (r < 50) k = "abcdefghij klmnop qrstuvwxyz ABC.,WMi"[rand() % 37];
+    else if (r < 52) k = (unsigned char)"\xe0\xe8\xe9\xec\xf2\xf9\xc8\xe7\xf1\xa3\xb0\xdf"[rand() % 12];
     else if (r < 59) k = ' ';
     else if (r < 62) k = CH_ENTER;
     else if (r < 69) k = CH_DEL;

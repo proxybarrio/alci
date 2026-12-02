@@ -46,7 +46,9 @@ whose inside is a canvas, a bitmap widget the program draws pixels into
 words, laid out again only where a change reaches; bold, italic,
 underline, four GEOS bitmap fonts in several sizes (`fonts/`, read from
 `/lib/ctk/`; without them a built-in font made from the window font's
-letters, `ctk_gfx_glyph`); plain text files.
+letters, `ctk_gfx_glyph`); plain text files. Keys beyond ASCII reach
+the programs in Latin-1, with dead keys for accents on any keyboard
+(Alt-` then e gives è, Alt-' then e gives é; `alci/docs/wp.md` 3e).
 `ctk -W` opens it, `ctk -Bw` times it, `tools/wptest` tests its engine on
 the PC. Design and results in `alci/docs/wp.md`.
 

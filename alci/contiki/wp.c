@@ -498,9 +498,80 @@ drop_strip(struct fset *keep)
 /* The built-in font, for a desktop without font files (GEOS has BSW 9 in
    its kernal for the same reason): the window font's letters made
    proportional, each as wide as its ink and a pixel more */
+/* Latin-1 letters from 0xc0 on: the letter and its accent (` ' ^ ~ " o ,) */
+static const char sys_base[] =
+  "AAAAAA\0CEEEEIIII\0NOOOOO\0\0UUUUY\0\0aaaaaa\0ceeeeiiii\0nooooo\0\0uuuuy\0y";
+static const char sys_mark[] =
+  "`'^~\"o\0,`'^\"`'^\"\0~`'^~\"\0\0`'^\"'\0\0`'^~\"o\0,`'^\"`'^\"\0~`'^~\"\0\0`'^\"'\0\"";
+/* three pixels wide, two rows: the accents drawn over a letter */
+static unsigned char
+sys_accent(char m, unsigned char r)
+{
+  switch(m) {
+  case '`': return r ? 0x40 : 0x80;
+  case '\'': return r ? 0x40 : 0x20;
+  case '^': return r ? 0xa0 : 0x40;
+  case '~': return r ? 0xc0 : 0x60;
+  case '"': return r ? 0 : 0xa0;
+  case 'o': return r ? 0x40 : 0xa0;
+  }
+  return 0;
+}
+/* the rows of c in the built-in font: the window font's letters, its
+   ASCII only, so the accented ones made of a letter and an accent above
+   it (when the letter leaves two rows free) or a cedilla below */
+static const unsigned char *
+sys_rows(unsigned char c)
+{
+  static unsigned char g[16];
+  const unsigned char *b;
+  unsigned char r, t, e, m, lo, hi, sh;
+  char k;
+  if(c < 0xc0 || sys_base[c - 0xc0] == 0) {
+    return ctk_gfx_glyph(c < 128 ? c : '?');
+  }
+  b = ctk_gfx_glyph((unsigned char)sys_base[c - 0xc0]);
+  k = sys_mark[c - 0xc0];
+  for(r = 0, m = 0, t = 255, e = 0; r < ch && r < sizeof(g); ++r) {
+    g[r] = b[r];
+    m |= b[r];
+    if(b[r]) {
+      if(t == 255) {
+        t = r;
+      }
+      e = r;
+    }
+  }
+  if(m == 0) {
+    return g;
+  }
+  if(sys_base[c - 0xc0] == 'i') {       /* the dot gives way to the accent */
+    for(r = t; r < ch && g[r]; ++r) {
+      g[r] = 0;
+    }
+    for(; r < ch && !g[r]; ++r) ;
+    t = r;
+  }
+  for(lo = 0; !(m & (0x80 >> lo)); ++lo) ;
+  for(hi = 7; !(m & (0x80 >> hi)); --hi) ;
+  sh = (lo + hi) / 2;                   /* the accent's middle over the letter's */
+  sh = sh ? sh - 1 : 0;
+  if(k == ',') {
+    if(e + 2 < ch) {
+      g[e + 1] |= 0x40 >> sh;
+      g[e + 2] |= 0xc0 >> sh;
+    } else if(e + 1 < ch) {             /* one row left: a short hook */
+      g[e + 1] |= 0x60 >> sh;
+    }
+  } else if(t >= 2) {
+    g[t - 2] |= sys_accent(k, 0) >> sh;
+    g[t - 1] |= sys_accent(k, 1) >> sh;
+  }
+  return g;
+}
 static unsigned char sys_lead(unsigned char c, unsigned char *w)
 {
-  const unsigned char *g = ctk_gfx_glyph((unsigned char)c);
+  const unsigned char *g = sys_rows(c);
   unsigned char r, m = 0, lead = 0;
   for(r = 0; r < ch; ++r) {
     m |= g[r];
@@ -553,8 +624,9 @@ sys_strip(struct fset *f)
     f->strip[i] = 0;
   }
   for(c = 33; c < 256; ++c) {
-    const unsigned char *g = ctk_gfx_glyph((unsigned char)c);
+    const unsigned char *g;
     lead = sys_lead((unsigned char)c, &w);
+    g = sys_rows((unsigned char)c);       /* again: sys_lead used the buffer */
     if(w == 0) {
       continue;
     }
@@ -1803,7 +1875,7 @@ key(ctk_arch_key_t k)
     filename[0] = 0;
     break;
   default:
-    if(k >= 32 && k < 127) {
+    if((k >= 32 && k < 127) || (k >= 0xa0 && k <= 0xff)) {   /* Latin-1 */
       typed((unsigned char)k);
     }
     break;
