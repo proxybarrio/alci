@@ -788,6 +788,11 @@ poll_keys(int ms)
         i += 1;
         continue;
       }
+      if(d >= 'g' && d <= 'j') {        /* F7 .. F10 */
+        push(CH_F7 + (d - 'g'));
+        i += 1;
+        continue;
+      }
     }
     if(kmode && c == 0x1b) {            /* Esc alone leaves */
       kmode = 0;

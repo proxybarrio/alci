@@ -403,9 +403,11 @@ paste and the missing styles; (2) pages, page breaks, previous/next/go
 to page, first page number, narrow or wide page, header and footer with
 date, time and page number, title page, preview; (3) search and replace
 (whole or partial word, this page or all); (4) print to PDF, then to
-printers; (5) undo, revert to the saved file, rename; (6) pictures in the
+printers; (5) undo and redo (Ctrl-Z, Ctrl-Y, many levels), revert to the
+saved file, rename; (6) pictures in the
 text, with hide pictures; (7) Liberation fonts, `.docx` import, decimal
-tabs.
+tabs. Later, when it is all there: make it much faster (opening above
+all).
 
 Done in this step:
 
@@ -440,6 +442,40 @@ Done in this step:
   a superscript computed below zero (a glyph drawn into the next line).
 - `wp.prg` 34 KB (code 36 KB, data and bss 9.5 KB). 86Box XT: a letter
   62 ms, Enter 95 ms, opening 4.1 s.
+
+## 3i. Pages, first part (2026-12-02)
+
+- The page: as geoWrite's narrow page, 496 pixels wide (a pixel a point:
+  about A4's text width) where the window is wider, else the window's
+  width; its text as high as A4's proportions leave after a margin of a
+  twelfth above and below (584 pixels at 496). The ruler's scale stops at
+  the page's right edge, marked; RTF maps the page to A4 (11906 twips).
+- Lines go on a page while they fit; the first line that does not fit,
+  or the line after a page break, starts the next page, shown with a gap
+  and a dashed line above it. A page break is a byte in the text (0x0C,
+  form feed: `\page` in RTF, a form feed in plain text) that ends its
+  line; F2 puts one in.
+- The page table, kept lazily as geoWrite does: the start of every page
+  known so far (from the first page on) with the formatting there, in far
+  memory (400 pages). A change drops the pages from its paragraph on;
+  they are found again by laying out lines when needed: going to a page,
+  scrolling up past a page's top. Each screen line knows its page and its
+  place on it; the view's top line knows where the line above it ended.
+- F7 the page before, F8 the page after (F1, F3 and F5 belong to the
+  desktop; the desktop now passes F7 to F10 on, F6 stays its keyboard
+  pointer); the status line shows the cursor's page.
+- `tools/wptest` puts in page breaks and moves by pages; with `WPPG` set
+  it also checks every line's page and place against a pagination from
+  the first page. That found: the line above the view taken as ending at
+  the top of its page; a page start kept after a change to its own first
+  line; codes rewritten in place (a selection's font, a ruler) not
+  dropping the pages after them; a line whose height changed while the
+  lines after it stayed in place; and a word moving up into the line
+  above the view because the view's second line was typed into.
+- A dotted right edge of the page drawn in every line made every line
+  "inked" across the page, so the screen was sent 62 cells a row: Enter
+  went from 95 to 363 ms. The edge is now marked on the ruler only.
+  86Box XT: a letter 62 ms, Enter 99 ms; `wp.prg` 37 KB.
 
 ## 4. Licences
 

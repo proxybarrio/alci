@@ -31,6 +31,10 @@ ctk_arch_key_t ctk_arch_getkey(void);
 #define CH_SHIFT_RIGHT 0x97
 #define CH_SHIFT_HOME  0x98
 #define CH_SHIFT_END   0x99
+#define CH_F7          0x9a     /* F6 is the keyboard pointer (main.c) */
+#define CH_F8          0x9b
+#define CH_F9          0x9c
+#define CH_F10         0x9d
 #define CH_ENTER      '\r'
 #define CH_TAB        '\t'
 #define CH_DEL        0x08

@@ -36,6 +36,9 @@ struct ctk_button { int x; }; struct ctk_label { int w; char *t; }; struct ctk_b
 #define CH_SHIFT_RIGHT 1014
 #define CH_SHIFT_HOME 1015
 #define CH_SHIFT_END 1016
+#define CH_F2 1021
+#define CH_F7 1022
+#define CH_F8 1023
 #define ctk_arch_isprint(c) ((c) >= 32 && (c) < 127)
 #define CTK_WIDGET_REDRAW(w)
 #define CTK_WIDGET_ADD(a,b)

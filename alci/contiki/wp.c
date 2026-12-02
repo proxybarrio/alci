@@ -90,6 +90,7 @@ static struct ctk_button ccancelbutton = {CTK_BUTTON(19, 2, 4, "Back")};
 static char filename[FILEDLG_PATHLEN + 1];
 static unsigned char dialog;            /* 1 open, 2 save as */
 static unsigned char modified, quitting, shown_modified = 255;
+static unsigned short shown_page;
 static const char *message;
 
 /*---------------------------------------------------------------------------*/
@@ -109,6 +110,7 @@ static unsigned short blen[MAXBLK];
 static unsigned short nblk;
 static unsigned long len;               /* the whole text */
 static unsigned char xc_ok;             /* x_of's memory (below) still good */
+static unsigned long pdirty = 0xffffffffUL;     /* the first change the pages have not seen */
 static unsigned short cb;               /* the last block found */
 static unsigned long cbstart;           /* where it starts */
 
@@ -254,6 +256,9 @@ insert_at(unsigned long p, unsigned char c)
   unsigned short o, b;
   char __far *q;
   xc_ok = 0;
+  if(p < pdirty) {
+    pdirty = p;                         /* the pages from here on: again */
+  }
   b = find(p, &o);
   if(blen[b] == BLK) {
     if(!split(b)) {
@@ -276,6 +281,9 @@ delete_at(unsigned long p)
   unsigned short o, b, i, n;
   char __far *q;
   xc_ok = 0;
+  if(p < pdirty) {
+    pdirty = p;
+  }
   if(p >= len) {
     return;
   }
@@ -878,6 +886,13 @@ cwidth(struct fset *f, unsigned char c)
 
 static unsigned char __far *bm;
 static unsigned short pw, ph;           /* in pixels */
+/* The page, as geoWrite's narrow page: 496 pixels wide (a pixel a point,
+   about A4's text width) where the window has room, else the window; its
+   text as high as A4's proportions leave after a margin above and below.
+   On the screen a gap with a dashed line between pages. */
+static unsigned short pgw, pbh;
+#define GAP 6
+#define PB 0x0c                         /* a page break in the text */
 static unsigned char dx1, dy1, dx2, dy2; /* cells changed */
 static unsigned char *ink;              /* per pixel row: bytes holding ink */
 static unsigned char __far *rb;         /* the ruler bar: cell after cell */
@@ -1056,6 +1071,14 @@ static unsigned short lx[MAXL + 1];     /* where its first letter goes */
 static unsigned short lq[MAXL + 1];     /* justified: pixels added to each space */
 static unsigned char lrm[MAXL + 1];     /* and one more to the first lrm spaces */
 static unsigned long ljl[MAXL + 1];     /* the spaces before this one */
+static unsigned short lpy[MAXL + 1];    /* its place on its page */
+static unsigned short lpg[MAXL + 1];    /* its page, from 1 */
+static unsigned char lce[MAXL + 1];     /* its height without the gap */
+static unsigned char lgp[MAXL + 1];     /* the gap above it (a new page) */
+static unsigned char lfb[MAXL + 1];     /* it ends with a page break */
+static unsigned short tpe, tpg;         /* the line above the view: where it ends on its page, */
+static unsigned char tfb;               /* its page, whether it ends with a page break */
+static void pg_note(unsigned short pg, unsigned long p, const struct st *st);
 static unsigned char nv;                /* lines in the view, the last cut */
 static unsigned long cur;               /* the cursor */
 static unsigned long sel = NONE;        /* the selection's other end; NONE: none */
@@ -1131,7 +1154,7 @@ line_end(unsigned long s, struct st *s0)
   unsigned char spf, spp, sps;          /* the font after the last space */
   struct fset *f;
   x = para_start(s, &st) ? st.r.indent : st.r.left;
-  right = pw - st.r.right;
+  right = pgw - st.r.right;
   if(right < x + 16) {
     right = x + 16;
   }
@@ -1146,7 +1169,7 @@ line_end(unsigned long s, struct st *s0)
       o = 0;
     }
     c = blk[b][o];
-    if(c == '\n') {
+    if(c == '\n' || c == PB) {
       *s0 = st;
       return p + 1;
     }
@@ -1192,80 +1215,170 @@ next_start(unsigned long s, struct st *s0)
     return NONE;
   }
   e = line_end(s, s0);
-  if(e == len && char_at(len - 1) != '\n') {
+  if(e == len && char_at(len - 1) != '\n' && char_at(len - 1) != PB) {
     return NONE;
   }
   return e;
 }
-/* height and baseline of line j (ls[j] .. ls[j + 1], formatting lst[j]),
-   and where its letters go: the ruler's alignment, the spaces widened
-   when justified (not in the last line of a paragraph) */
-static void
-measure(unsigned char j)
+/* the height of the line from s to e with formatting *t (moved on to
+   its end), its ascent in *up; *pb: the line ends with a page break */
+static unsigned char
+line_h(unsigned long s, unsigned long e, struct st *t, unsigned char *upp, unsigned char *pb)
 {
-  unsigned long p = ls[j], e = ls[j + 1] == NONE ? len : ls[j + 1], last = 0;
-  struct st t = lst[j];
-  unsigned char first = p != NONE && para_start(p, &t);
-  struct fset *f = get_set(&t);
-  short v0 = f ? f->h - f->base + vshift(f, t.sty) : 2;
-  unsigned char up = f ? f->base - vshift(f, t.sty) : 8;
-  unsigned char down = v0 > 0 ? v0 : 0, c, tabs = 0;
-  unsigned short b, o, x, x0, xv, sp = 0, spv = 0, right;
-  x0 = first ? t.r.indent : t.r.left;
-  x = xv = x0;
-  if(p != NONE && p < e) {
-    b = find(p, &o);
-    for(; p < e; ++p, ++o) {
+  struct fset *f = get_set(t);
+  short v0 = f ? f->h - f->base + vshift(f, t->sty) : 2;
+  unsigned char up = f ? f->base - vshift(f, t->sty) : 8, h;
+  unsigned char down = v0 > 0 ? v0 : 0, c;
+  unsigned short b, o;
+  *pb = 0;
+  if(s != NONE && s < e) {
+    b = find(s, &o);
+    for(; s < e; ++s, ++o) {
       while(o >= blen[b]) {
         ++b;
         o = 0;
       }
       c = blk[b][o];
       if(ISCODE(c)) {
-        p += read_code(&b, &o, &t) - 1;
-        if((f = get_set(&t)) != NULL) {
-          short v = vshift(f, t.sty);
+        s += read_code(&b, &o, t) - 1;
+        if((f = get_set(t)) != NULL) {
+          short v = vshift(f, t->sty);
           if(f->base - v > up) up = f->base - v;
           if(f->h - f->base + v > down) down = f->h - f->base + v;
         }
-        continue;
-      }
-      if(c == '\n' || t.r.align == A_LEFT) {
-        continue;                       /* (left: no widths needed) */
-      }
-      x += wid(f, c, x, &t.r);
-      if(c == ' ') {
-        ++sp;
-      } else if(c == '\t') {
-        tabs = 1;
-      } else {
-        xv = x;                         /* the last letter's end */
-        spv = sp;
-        last = p;
+      } else if(c == PB) {
+        *pb = 1;
       }
     }
   }
-  lh[j] = up + down;
-  if(t.r.spacing) {
-    lh[j] += (unsigned char)((up + down) * t.r.spacing / 2);
+  h = up + down;
+  if(t->r.spacing) {
+    h += (unsigned char)((up + down) * t->r.spacing / 2);
   }
-  lb[j] = up;
+  *upp = up;
+  return h;
+}
+/* height and baseline of line j (ls[j] .. ls[j + 1], formatting lst[j]),
+   its place on its page (a line that does not fit starts the next one,
+   a gap above it showing the page's edge), and where its letters go:
+   the ruler's alignment, the spaces widened when justified (not in the
+   last line of a paragraph) */
+static void
+measure(unsigned char j)
+{
+  unsigned long p = ls[j], e = ls[j + 1] == NONE ? len : ls[j + 1], last = 0;
+  struct st t = lst[j];
+  unsigned char first = p != NONE && para_start(p, &t);
+  struct fset *f;
+  unsigned char up, h, c, tabs = 0, gap = 0;
+  unsigned short b, o, x, x0, xv, sp = 0, spv = 0, right;
+  struct st t0 = t;
+  h = line_h(p, e, &t, &up, &lfb[j]);
+  {                                     /* its page: after the line above, or the next */
+    unsigned short pe = j ? lpy[j - 1] + lce[j - 1] : tpe, pg = j ? lpg[j - 1] : tpg;
+    if((j ? lfb[j - 1] : tfb) || (pe > 0 && pe + h > pbh)) {
+      lpy[j] = 0;
+      lpg[j] = pg + 1;
+    } else {
+      lpy[j] = pe;
+      lpg[j] = pg;
+    }
+  }
+  if(lpy[j] == 0 && lpg[j] > 1) {
+    gap = GAP;
+    pg_note(lpg[j], p, &lst[j]);
+  }
+  lce[j] = h;
+  lgp[j] = gap;
+  lh[j] = h + gap;
+  lb[j] = up + gap;
+  t = t0;
+  x0 = first ? t.r.indent : t.r.left;
+  x = xv = x0;
   lx[j] = x0;
   lq[j] = 0;
   lrm[j] = 0;
   ljl[j] = 0;
-  right = pw - t.r.right;
-  if(t.r.align != A_LEFT && !tabs && xv < right) {
+  if(t.r.align == A_LEFT || p == NONE || p >= e) {
+    return;                             /* left: no widths needed */
+  }
+  f = get_set(&t);
+  b = find(p, &o);
+  for(; p < e; ++p, ++o) {
+    while(o >= blen[b]) {
+      ++b;
+      o = 0;
+    }
+    c = blk[b][o];
+    if(ISCODE(c)) {
+      p += read_code(&b, &o, &t) - 1;
+      f = get_set(&t);
+      continue;
+    }
+    if(c == '\n' || c == PB) {
+      continue;
+    }
+    x += wid(f, c, x, &t.r);
+    if(c == ' ') {
+      ++sp;
+    } else if(c == '\t') {
+      tabs = 1;
+    } else {
+      xv = x;                           /* the last letter's end */
+      spv = sp;
+      last = p;
+    }
+  }
+  right = pgw - t.r.right;
+  if(!tabs && xv < right) {
     unsigned short room = right - xv;
     if(t.r.align == A_CENTER) {
       lx[j] = x0 + room / 2;
     } else if(t.r.align == A_RIGHT) {
       lx[j] = x0 + room;
-    } else if(spv && e < len && char_at(e - 1) != '\n') {
+    } else if(spv && e < len && char_at(e - 1) != '\n' && char_at(e - 1) != PB) {
       lq[j] = room / spv;               /* justified: a line broken by wrapping */
       lrm[j] = (unsigned char)(room % spv);
       ljl[j] = last;
     }
+  }
+}
+/* The pages (geoWrite's page table, kept lazily as on the C64): where
+   each page starts, with the formatting there, known from the first page
+   on as far as the text has been laid out; a change drops the pages from
+   its paragraph on, to be found again when needed. */
+struct pgent {
+  unsigned long pos;
+  struct st st;
+};
+#define MAXPG 400
+static struct pgent __far *pgt;         /* page n + 1 in pgt[n] */
+static unsigned short npg;              /* pages known */
+static void
+pg_fix(void)
+{
+  unsigned long q;
+  if(pdirty == NONE) {
+    return;
+  }
+  q = pdirty > 0 ? pdirty - 1 : 0;
+  while(q > 0 && char_at(q - 1) != '\n') {
+    --q;                                /* its paragraph's start */
+  }
+  while(npg > 1 && pgt[npg - 1].pos >= q) {  /* (a page may start at its first line) */
+    --npg;
+  }
+  pdirty = NONE;
+}
+/* page pg starts at p with formatting *st (found while laying out) */
+static void
+pg_note(unsigned short pg, unsigned long p, const struct st *st)
+{
+  pg_fix();
+  if(pgt != NULL && pg == npg + 1 && pg <= MAXPG && p > pgt[npg - 1].pos) {
+    pgt[npg].pos = p;
+    pgt[npg].st = *st;
+    ++npg;
   }
 }
 /* the start of the line holding position p (p < len) */
@@ -1287,6 +1400,72 @@ line_start(unsigned long p, struct st *s0)
     }
     s = t;
   }
+}
+/* Pages found by laying out lines from the last page known on, until
+   the line starting at s (or, with want, until page want starts): its
+   page and its place on it */
+static void
+pg_walk(unsigned long s, unsigned short want, unsigned short *pg, unsigned short *py)
+{
+  unsigned char top = 0;
+  unsigned short i, n, y = 0;
+  unsigned long p, e;
+  struct st t, t2, t3;
+  unsigned char h, up, pb, pbprev = 0;
+  pg_fix();
+  for(i = npg; i > 1 && pgt[i - 1].pos >= s; --i) ;  /* (from the page before: the line above) */
+  n = i;
+  p = pgt[i - 1].pos;
+  t = pgt[i - 1].st;
+  for(;;) {
+    t2 = t;
+    e = next_start(p, &t2);
+    t3 = t;
+    para_start(p, &t3);
+    h = line_h(p, e == NONE ? len : e, &t3, &up, &pb);
+    if(p >= s && !want) {
+      tpe = y;                          /* the line above it, for the view's top */
+      tpg = n;
+      tfb = pbprev;
+      top = 1;
+    }
+    if(y > 0 && (pbprev || y + h > pbh)) {
+      ++n;                              /* this line starts a page */
+      y = 0;
+      pg_note(n, p, &t);
+      if(want && n >= want) {
+        break;
+      }
+    }
+    if(p >= s || e == NONE) {
+      break;
+    }
+    y += h;
+    pbprev = pb;
+    p = e;
+    t = t2;
+  }
+  *pg = n;
+  *py = y;
+  (void)top;
+}
+/* where page n starts (the last page if there are fewer) */
+static unsigned long
+page_start(unsigned short n, struct st *st)
+{
+  unsigned short pg, py;
+  pg_fix();
+  if(n > npg) {
+    pg_walk(len, n, &pg, &py);
+  }
+  if(n > npg) {
+    n = npg;
+  }
+  if(n < 1) {
+    n = 1;
+  }
+  *st = pgt[n - 1].st;
+  return pgt[n - 1].pos;
 }
 /* rows y0 .. y1 - 1, pixels xa .. xb - 1 inverted (the selection) */
 static unsigned short x_of(unsigned char j, unsigned long p, struct st *s);
@@ -1386,6 +1565,16 @@ draw_line(unsigned char j)
       ++o;
     }
   }
+  if(lgp[j] && y0 + lgp[j] / 2 < y1) {  /* a new page: a dashed line in the gap */
+    unsigned char __far *q = bm + (y0 + lgp[j] / 2) * wc;
+    unsigned char i, n = (unsigned char)((pgw + 7) >> 3);
+    for(i = 0; i < n; ++i) {
+      q[i] |= 0xcc;
+    }
+    if(ink[y0 + lgp[j] / 2] < n) {
+      ink[y0 + lgp[j] / 2] = n;
+    }
+  }
   if(sel != NONE && sel != cur) {        /* the selected part shown inverted */
     unsigned long a = sel < cur ? sel : cur, b = sel < cur ? cur : sel;
     e = ls[j + 1] == NONE ? len : ls[j + 1];
@@ -1428,8 +1617,8 @@ static unsigned char same_row = 255;   /* a line known not to change */
 static void
 layout_from(unsigned char r, unsigned char first, unsigned char last)
 {
-  unsigned char j, moved = 0, ended, oh, ob, orm;
-  unsigned short oy, ox, oq, ojl;
+  unsigned char j, moved = 0, ended, oh, ob, orm, ofb, oce;
+  unsigned short oy, ox, oq, ojl, opy, opg;
   unsigned long e;
   struct st t;
   for(j = r; j < MAXL && ly[j] < ph; ++j) {
@@ -1467,10 +1656,17 @@ layout_from(unsigned char r, unsigned char first, unsigned char last)
     oq = lq[j];
     orm = lrm[j];
     ojl = ljl[j] ? ljl[j] - ls[j] : 0xffff;
+    opy = lpy[j];
+    opg = lpg[j];
+    ofb = lfb[j];
+    oce = lce[j];
     measure(j);
     if(oh != lh[j] || ob != lb[j] || ox != lx[j] || oq != lq[j] || orm != lrm[j]
        || ojl != (ljl[j] ? ljl[j] - ls[j] : 0xffff)) {
       moved = 1;                        /* drawn again */
+    }
+    if(opy != lpy[j] || opg != lpg[j] || ofb != lfb[j] || oce != lce[j]) {
+      ended = 1;                        /* the pages after move */
     }
     oy = ly[j + 1];
     ly[j + 1] = ly[j] + lh[j];
@@ -1516,6 +1712,7 @@ view_from(unsigned long s, struct st s0)
 {
   ls[0] = s;
   lst[0] = s0;
+  pg_walk(s, 0, &lpg[0], &lpy[0]);
   draw_all();
 }
 /* the line of position p in the view, or 255 */
@@ -1627,6 +1824,9 @@ scroll(signed char n)
     memmove(ink, ink + d, ph - d);
     memset(ink + ph - d, 0, d);
     fzero(bm + (ph - d) * wc, d * wc);
+    tpe = lpy[0] + lce[0];              /* the old top line is now the one above */
+    tpg = lpg[0];
+    tfb = lfb[0];
     for(j = 0; j < MAXL; ++j) {
       ls[j] = ls[j + 1];
       lst[j] = lst[j + 1];
@@ -1636,6 +1836,11 @@ scroll(signed char n)
       lq[j] = lq[j + 1];
       lrm[j] = lrm[j + 1];
       ljl[j] = ljl[j + 1];
+      lpy[j] = lpy[j + 1];
+      lpg[j] = lpg[j + 1];
+      lce[j] = lce[j + 1];
+      lgp[j] = lgp[j + 1];
+      lfb[j] = lfb[j + 1];
     }
     for(j = 0, ly[0] = 0; j < MAXL; ++j) {
       ly[j + 1] = ly[j] + lh[j];
@@ -1672,9 +1877,29 @@ scroll(signed char n)
       lq[j] = lq[j - 1];
       lrm[j] = lrm[j - 1];
       ljl[j] = ljl[j - 1];
+      lpy[j] = lpy[j - 1];
+      lpg[j] = lpg[j - 1];
+      lce[j] = lce[j - 1];
+      lgp[j] = lgp[j - 1];
+      lfb[j] = lfb[j - 1];
     }
     ls[0] = line_start(ls[1] - 1, &s0);
     lst[0] = s0;
+    {                                   /* its page: just above the old top, */
+      struct st t = s0;                 /* or found from the page table */
+      unsigned char up, pb, h;
+      para_start(ls[0], &t);
+      h = line_h(ls[0], ls[1], &t, &up, &pb);
+      if(lpy[1] > h) {                  /* on the old top's page, the line above it too */
+        lpy[0] = lpy[1] - h;
+        lpg[0] = lpg[1];
+        tpe = lpy[0];
+        tpg = lpg[0];
+        tfb = 0;
+      } else {
+        pg_walk(ls[0], 0, &lpg[0], &lpy[0]);
+      }
+    }
     measure(0);
     d = lh[0];
     ly[0] = 0;
@@ -1735,16 +1960,28 @@ status(void)
     message = NULL;
     shown_modified = 255;               /* the name back at the next key */
   } else {
+    unsigned short pg = lpg[curl < nv ? curl : 0];
+    char num[6], *q = num + sizeof(num);
+    *--q = 0;
+    do {
+      *--q = '0' + pg % 10;
+    } while((pg /= 10) != 0);
+    *--q = 'p';                         /* the page, at the right end */
+    unsigned short room = w > 10 ? w - 8 : w - 2;
     k = strlen(n);
-    if(k > w - 2) {
-      n += k - (w - 2);
-      k = w - 2;
+    if(k > room) {
+      n += k - room;
+      k = room;
     }
     memcpy(statustext, n, k);
     if(modified) {
       statustext[k + 1] = '*';
     }
+    if(w > 10) {
+      memcpy(statustext + w - strlen(q), q, strlen(q));
+    }
     shown_modified = modified;
+    shown_page = lpg[curl < nv ? curl : 0];
   }
   CTK_WIDGET_REDRAW(&statuslabel);
 }
@@ -1821,6 +2058,23 @@ shift_lines(unsigned char r, unsigned char n)
 }
 /* after a change in the top line: if the line above it (off the screen)
    now takes some of its words, the view starts with that line; 1 if so */
+/* a line starting at p starts inside a word (cut: too long for a line) */
+static unsigned char
+midword(unsigned long p)
+{
+  unsigned char c;
+  if(p == 0 || p == NONE || p > len) {
+    return 0;
+  }
+  c = char_at(p - 1);
+  return c != ' ' && c != '\n' && c != '\t' && c != PB;
+}
+/* the view's top line was cut inside a word too long for the line above */
+static unsigned char
+cut_top(void)
+{
+  return ls[0] < len && midword(ls[0]);
+}
 static unsigned char
 top_moved(void)
 {
@@ -1858,7 +2112,7 @@ typed(unsigned char c)
   /* the fast way: a letter added at the end of a line, room left in it,
      the font no taller than the line */
   atend = e == NONE ? cur == len : (cur + 1 == e && char_at(cur) == '\n');
-  fast = atend && c >= ' ' && f != NULL && x + cwidth(f, c) <= pw - s.r.right
+  fast = atend && c >= ' ' && f != NULL && x + cwidth(f, c) <= pgw - s.r.right
          && (s.r.align == A_LEFT || s.r.align == A_JUST)
          && f->base - vshift(f, s.sty) <= lb[r]
          && f->h - f->base + vshift(f, s.sty) <= lh[r] - lb[r]
@@ -1868,7 +2122,7 @@ typed(unsigned char c)
   }
   shift_lines(r, 1);
   ++cur;
-  if(r == 0 && top_moved()) {
+  if((r == 0 || (back_from(r) == 0 && (cut_top() || midword(ls[1])))) && top_moved()) {
     return;
   }
   if(fast) {
@@ -1929,7 +2183,7 @@ erased(unsigned long p, unsigned char n)
   if(ls[r] != NONE && ls[r] > len) {
     ls[r] = len;
   }
-  if(r == 0 && top_moved()) {
+  if((r == 0 || (back_from(r) == 0 && (cut_top() || midword(ls[1])))) && top_moved()) {
     return;
   }
   /* a new line gone: the line after it is no longer a paragraph's first */
@@ -1986,7 +2240,7 @@ format(unsigned char what)
   }
   shift_lines(r, CODE);
   cur += CODE;
-  if(r == 0 && top_moved()) {
+  if((r == 0 || (back_from(r) == 0 && (cut_top() || midword(ls[1])))) && top_moved()) {
     return;
   }
   layout_from(back_from(r), r, r);
@@ -2093,6 +2347,9 @@ set_ruler(const struct ruler *r)
       blk[b][o] = a[k];
     }
     xc_ok = 0;
+    if(q < pdirty) {
+      pdirty = q;                       /* the pages from here on: again */
+    }
   } else {
     if(!put_ruler(q, r)) {
       message = "No memory";
@@ -2300,7 +2557,7 @@ paste(void)
   }
   for(; i < n; ++i) {
     c = src[i];
-    if(!isrich && c != '\n' && c != '\t' && c < 32) {
+    if(!isrich && c != '\n' && c != '\t' && c != PB && c < 32) {
       continue;                         /* plain text: no control bytes */
     }
     if(c == RULER) {
@@ -2369,6 +2626,9 @@ format_sel(unsigned char what)
     if(char_at(p) == ESC && (n = code_at(p, &t)) == CODE) {
       unsigned short o, bl;
       CHANGE(t);
+      if(p < pdirty) {
+        pdirty = p;                     /* the pages from here on: again */
+      }
       bl = find(p + 1, &o); blk[bl][o] = t.fam + 32;
       bl = find(p + 2, &o); blk[bl][o] = t.pt + 32;
       bl = find(p + 3, &o); blk[bl][o] = t.sty + 64;
@@ -2407,6 +2667,15 @@ format_sel(unsigned char what)
 static struct ruler shown;             /* the ruler bar shows this one */
 static unsigned char shown_ok, grab;    /* grab: 1 left, 2 first line, 3 right, 4 + tab */
 static unsigned char rtf = 1;           /* the file is RTF */
+/* a new text: only its first page known */
+static void
+pages_reset(void)
+{
+  npg = 1;
+  pgt[0].pos = 0;
+  pgt[0].st = plain;
+  pdirty = NONE;
+}
 static void
 start_over(void)
 {
@@ -2418,6 +2687,7 @@ start_over(void)
   want = MARGIN;
   modified = 0;
   rtf = 1;
+  pages_reset();
   view_from(0, plain);
   curl = 0;
 }
@@ -2500,7 +2770,7 @@ out_font(const struct st *t)
 static long
 px_tw(long px)
 {
-  return (px * PAPERW + pw / 2) / pw;
+  return (px * PAPERW + pgw / 2) / pgw;
 }
 static void
 out_ruler(const struct ruler *r)
@@ -2562,6 +2832,8 @@ write_rtf(void)
     if(c == '\n') {
       outs("\\par\n");
       start = 1;
+    } else if(c == PB) {
+      outs("\\page\n");
     } else if(c == '\t') {
       outs("\\tab ");
     } else if(c == '\\' || c == '{' || c == '}') {
@@ -2684,7 +2956,7 @@ static unsigned short
 twips_px(long v)
 {
   long w = R->paperw > 0 ? R->paperw : 12240;
-  v = (v * (long)pw + w / 2) / w;
+  v = (v * (long)pgw + w / 2) / w;
   return v < 0 ? 0 : v > 4000 ? 4000 : (unsigned short)v;
 }
 static unsigned char
@@ -2734,7 +3006,7 @@ para_ruler(void)
   r->left = twips_px(R->margl + R->li);
   r->indent = twips_px(R->margl + R->li + R->fi);
   r->right = twips_px(right);
-  if(r->left + r->right + 24 > pw) {    /* too narrow here: as it fits */
+  if(r->left + r->right + 24 > pgw) {   /* too narrow here: as it fits */
     r->left = r->indent = 8;
     r->right = 8;
   }
@@ -2812,9 +3084,11 @@ word(const char *w, long v, unsigned char has)
       return 1;
     }
   }
-  if(!strcmp(w, "par") || !strcmp(w, "line") || !strcmp(w, "page") || !strcmp(w, "row")
-     || !strcmp(w, "sect")) {
+  if(!strcmp(w, "par") || !strcmp(w, "line") || !strcmp(w, "row") || !strcmp(w, "sect")) {
     return text('\n');
+  }
+  if(!strcmp(w, "page")) {
+    return text(PB);
   }
   if(!strcmp(w, "tab") || !strcmp(w, "cell")) return text('\t');
   if(!strcmp(w, "lquote") || !strcmp(w, "rquote")) return text('\'');
@@ -3027,7 +3301,7 @@ load(char *name)
   }
   if(!rtf) {
     for(; c >= 0 && ok; c = in()) {     /* plain text: no control bytes but */
-      if(c == '\n' || c == '\t' || c >= 32) {   /* new lines and tabs */
+      if(c == '\n' || c == '\t' || c == PB || c >= 32) {       /* lines, tabs, pages */
         ok = emit((unsigned char)c);
       }
     }
@@ -3040,6 +3314,7 @@ load(char *name)
   cur = 0;
   want = MARGIN;
   modified = 0;
+  pages_reset();
   view_from(0, plain);
   curl = 0;
   shown_ok = 0;
@@ -3201,6 +3476,22 @@ key(ctk_arch_key_t k)
   case 0x16:                            /* Ctrl-V */
     paste();
     break;
+  case CH_F2:                           /* a page break */
+    if(sel_range(&a, &b)) {
+      cut_range(a, b);
+    }
+    typed(PB);
+    break;
+  case CH_F7:                           /* the page before, the page after */
+  case CH_F8: {
+      unsigned short n = lpg[curl];
+      struct st st;
+      sel_clear();
+      n = k == CH_F7 ? (n > 1 ? n - 1 : 1) : n + 1;
+      cur = page_start(n, &st);
+      view_from(cur, st);
+    }
+    break;
   case CH_ENTER:
     if(sel_range(&a, &b)) {
       cut_range(a, b);                  /* what is typed takes the selection's place */
@@ -3343,7 +3634,7 @@ shown:
     *q = 0;
     message = fontmsg;
   }
-  if(message || modified != shown_modified) {
+  if(message || modified != shown_modified || lpg[curl] != shown_page) {
     status();
   }
 }
@@ -3370,7 +3661,7 @@ rvline(unsigned short x, unsigned char y1, unsigned char y2)
 static void
 ruler_draw(const struct ruler *r)
 {
-  unsigned short x, right = pw - r->right, i;
+  unsigned short x, right = pgw - r->right, i;
   unsigned char b = ch - 1, k;          /* the bottom row */
   for(i = 0; i < (unsigned short)wc * ch; ++i) {
     rb[i] = 0;
@@ -3383,8 +3674,11 @@ ruler_draw(const struct ruler *r)
       rpix(x, b);
     }
   }
-  for(x = 0; x < pw; x += 8) {          /* the scale: every 8 pixels, longer every 32 */
-    rvline(x, b - ((x & 31) ? 1 : 3), b);
+  for(x = 0; x <= pgw && x < pw; x += 8) {     /* the scale, as wide as the page: */
+    rvline(x, b - ((x & 31) ? 1 : 3), b);       /* every 8 pixels, longer every 32 */
+  }
+  if(pgw < pw) {
+    rvline(pgw, 0, b);                  /* the page's right edge */
   }
   for(k = 0; k < 4; ++k) {              /* left margin: a wedge pointing right */
     rvline(r->left + k, b - 6 + k, b - k);
@@ -3470,7 +3764,7 @@ ruler_click(unsigned short x, unsigned char y)
   unsigned short right;
   unsigned char i;
   cur_ruler(&r);
-  right = pw - r.right;
+  right = pgw - r.right;
   x &= ~1;
   if(grab) {                            /* the mark taken: put here */
     switch(grab) {
@@ -3481,7 +3775,7 @@ ruler_click(unsigned short x, unsigned char y)
       if(x + 16 < right) r.indent = x;
       break;
     case 3:
-      if(x > r.left + 16 && x > r.indent + 16) r.right = pw - x;
+      if(x > r.left + 16 && x > r.indent + 16 && x <= pgw) r.right = pgw - x;
       break;
     default:
       if(x > 0 && x < pw) r.tab[grab - 4] = x;
@@ -3636,6 +3930,10 @@ wp_quit(void)
   if(rb != NULL) {
     fmemfree(rb);
     rb = NULL;
+  }
+  if(pgt != NULL) {
+    fmemfree(pgt);
+    pgt = NULL;
   }
   if(ink != NULL) {
     free(ink);
@@ -3803,11 +4101,18 @@ LOADER_INIT_FUNC(wp_init, arg)
     crows = hc - 2;                     /* the buttons, the ruler, the text */
     pw = (unsigned short)wc * 8;
     ph = (unsigned short)crows * ch;
+    pgw = pw >= 512 ? 496 : pw;
+    pbh = (unsigned short)((unsigned long)pgw * 297 / 210 * 5 / 6);
     statuslabel.w = wc > STATUS_X + 4 ? (wc - STATUS_X < 20 ? wc - STATUS_X : 20) : 0;
     bm = fmemalloc((unsigned long)wc * ph);
     ink = malloc(ph);
     rb = fmemalloc((unsigned short)wc * ch);
-    if(bm == NULL || ink == NULL || rb == NULL) {
+    pgt = fmemalloc(MAXPG * sizeof(struct pgent));
+    if(bm == NULL || ink == NULL || rb == NULL || pgt == NULL) {
+      if(pgt != NULL) {
+        fmemfree(pgt);
+        pgt = NULL;
+      }
       if(rb != NULL) {
         fmemfree(rb);
         rb = NULL;

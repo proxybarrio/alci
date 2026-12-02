@@ -13,7 +13,7 @@ static int
 check(int step)
 {
   static unsigned long sls[MAXL + 1]; static struct st slst[MAXL + 1];
-  static unsigned short sly[MAXL + 1]; static unsigned char slh[MAXL + 1], slb[MAXL + 1];
+  static unsigned short sly[MAXL + 1], spy[MAXL + 1], spg[MAXL + 1]; static unsigned char slh[MAXL + 1], slb[MAXL + 1];
   static unsigned char mine[90 * 480], fresh[90 * 480], sink[480];
   unsigned char snv = nv, scur_on = cur_on, scurl = curl, j, *keepink = ink;
   unsigned char a1 = dx1, a2 = dx2, a3 = dy1, a4 = dy2;
@@ -21,6 +21,7 @@ check(int step)
   unsigned short n = wc * ph, y;
   memcpy(sls, ls, sizeof(ls)); memcpy(slst, lst, sizeof(lst)); memcpy(sly, ly, sizeof(ly));
   memcpy(slh, lh, sizeof(lh)); memcpy(slb, lb, sizeof(lb));
+  memcpy(spy, lpy, sizeof(lpy)); memcpy(spg, lpg, sizeof(lpg));
   memcpy(mine, bm, n);
   if (cur_on) {
     unsigned short y1 = ly[curl] + lh[curl] > ph ? ph : ly[curl] + lh[curl];
@@ -36,10 +37,26 @@ check(int step)
       }
     }
   }
+  if (getenv("WPPG")) {                 /* the pages from scratch */
+    static struct pgent save[MAXPG]; unsigned short pg, py, keepn = npg, a1 = tpe, a2 = tpg; unsigned char a3 = tfb, jj;
+    unsigned long kd = pdirty;
+    memcpy(save, pgt, sizeof(save));
+    npg = 1; pdirty = NONE;
+    for (jj = 0; jj < nv; ++jj) {
+      pg_walk(ls[jj], 0, &pg, &py);
+      if (pg != lpg[jj] || py != lpy[jj]) { printf("step %d: line %d (%lu): page %u at %u, from scratch %u at %u\n", step, jj, ls[jj], lpg[jj], lpy[jj], pg, py); return 1; }
+    }
+    memcpy(pgt, save, sizeof(save)); npg = keepn; pdirty = kd;
+    tpe = a1; tpg = a2; tfb = a3;
+  }
   if (out_of_code(cur) != cur) { printf("step %d: cursor %lu inside a code\n", step, cur); return 1; }
   bm = fresh; ink = sink;
   view_from(sls[0], slst[0]);
   for (j = 0; j < snv; ++j) {
+    if (lpy[j] != spy[j] || lpg[j] != spg[j]) {
+      printf("step %d: line %d (start %lu): page %u/%u at %u/%u (len %lu cur %lu)\n", step, j, ls[j], spg[j], lpg[j], spy[j], lpy[j], len, cur);
+      return 1;
+    }
     if (ls[j] != sls[j] || !st_eq(&lst[j], &slst[j]) || ly[j] != sly[j] || lh[j] != slh[j] || lb[j] != slb[j]) {
       printf("step %d: line %d: start %lu/%lu y %u/%u h %u/%u (len %lu cur %lu nv %d/%d)\n", step, j,
              sls[j], ls[j], sly[j], ly[j], slh[j], lh[j], len, cur, snv, nv);
@@ -170,7 +187,7 @@ main(int argc, char **argv)
     else if (r < 96) { static const unsigned short sk[] = {CH_SHIFT_UP, CH_SHIFT_DOWN, CH_SHIFT_LEFT, CH_SHIFT_RIGHT, CH_SHIFT_HOME, CH_SHIFT_END, CH_SHIFT_LEFT, CH_SHIFT_RIGHT, 0x03, 0x18, 0x16, 0x16, 0x01};
       k = sk[rand() % 13]; if (k == 0x01 && rand() % 4) k = CH_SHIFT_RIGHT; }
     else if (r < 97) k = CH_TAB;
-    else if (r < 98) k = rand() & 1 ? 0x05 : 0x10;
+    else if (r < 98) { int q = rand() % 6; k = q < 2 ? 0x05 : q < 4 ? 0x10 : q == 4 ? CH_F2 : (rand() & 1 ? CH_F7 : CH_F8); }
     else if (r < 99) k = 2000;
     else k = rand() % 3 ? CH_HOME : CH_END;
     if (k == 2000) {                    /* a ruler: margins and tabs at random */
@@ -184,11 +201,17 @@ main(int argc, char **argv)
     if (getenv("WPDBG") && i == atoi(getenv("WPDBG"))) {
       unsigned long q; unsigned char jj;
       printf("before key %u: cur %lu len %lu curl %d\n", k, cur, len, curl);
-      for (jj = 0; jj < nv + 1; ++jj) printf(" ls[%d]=%lu lx %u lq %u\n", jj, ls[jj], lx[jj], lq[jj]);
+      printf(" top: pe %u pg %u fb %u; pages %u\n", tpe, tpg, tfb, npg);
+      for (jj = 0; jj < nv + 1; ++jj) printf(" ls[%d]=%lu lx %u py %u pg %u ce %u gap %u fb %u\n", jj, ls[jj], lx[jj], lpy[jj], lpg[jj], lce[jj], lgp[jj], lfb[jj]);
       for (q = ls[0]; q < cur + 60 && q < len; ++q) { unsigned char c = char_at(q); if (q == cur) printf("|"); if (c < 32 || c > 126) printf("\\%x", c); else putchar(c); }
       printf("\n");
     }
     key(k);
+    if (getenv("WPDBG") && i == atoi(getenv("WPDBG"))) {
+      unsigned char jj;
+      printf("after: top: pe %u pg %u fb %u; nv %d\n", tpe, tpg, tfb, nv);
+      for (jj = 0; jj < nv + 1; ++jj) printf(" ls[%d]=%lu ly %u py %u pg %u ce %u gap %u fb %u\n", jj, ls[jj], ly[jj], lpy[jj], lpg[jj], lce[jj], lgp[jj], lfb[jj]);
+    }
     if (check(i)) { printf("seed %d after key %u\n", seed, k); return 1; }
   }
   if (roundtrip(seed)) return 1;
