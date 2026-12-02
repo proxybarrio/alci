@@ -2637,7 +2637,18 @@ format(unsigned char what)
   case 'r': now.sty = (now.sty ^ S_SUPER) & ~S_SUB; break;
   case 'd': now.sty = (now.sty ^ S_SUB) & ~S_SUPER; break;
   case 't': now.sty = 0; break;
-  case 'f': now.fam = (now.fam + 1) % NFAM; break;
+  case 'f':
+    /* the next family whose file is there (on a floppy, only some are) */
+    for(k = 0; k < NFAM; ++k) {
+      now.fam = (now.fam + 1) % NFAM;
+      if(nsizes[now.fam] == 255) {
+        read_sizes(now.fam);
+      }
+      if(nsizes[now.fam] != 0) {
+        break;
+      }
+    }
+    break;
   case 's': {
       static const unsigned char pts[] = {9, 10, 12, 14, 18, 24};
       for(k = 0; k < sizeof(pts) && pts[k] <= now.pt; ++k) ;

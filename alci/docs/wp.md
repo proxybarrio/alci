@@ -518,7 +518,9 @@ Done in this step:
   A short selection is taken as the word to find. Letters match whatever
   their fonts (codes between them are skipped), upper and lower case
   alike (Latin-1 too). In a header or footer the search covers it.
-  The next font moved from Ctrl-F to Ctrl-Q (the Font button as before).
+  The next font moved from Ctrl-F to Ctrl-Q (the Font button as before;
+  Ctrl-Q turned out to be the desktop's own quit key, so the Font button
+  is the way).
 - CTK draws nothing of a window under a dialog; a patch
   (`patches/ctk-dialog-canvas.patch`) lets the canvas of the window just
   under it be drawn, then the dialog again over it, so the match found is
@@ -645,7 +647,8 @@ Done in this step:
   changing its format is a Modified Version, which may not carry those
   names: hence Alci Sans and the others (`fonts/README.md`,
   `fonts/LICENSE-OFL-1.1.txt`, copied to `/lib/ctk/ofl.txt` with them).
-  Ctrl-Q now goes through seven families.
+  The Font button goes through seven families, skipping those whose
+  file is not on the disk (a floppy has only some).
 - RTF: the font table says `Arial`, `Times New Roman` or `Courier New`
   with the font's own name as `\falt`; the importer reads `\falt` first,
   so University stays University and Alci Sans Alci Sans, and maps other
