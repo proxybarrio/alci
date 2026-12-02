@@ -242,7 +242,7 @@ main(int argc, char **argv)
       x_of(curl, cur, &t);
       t.r.left = 4 + rand() % 60; t.r.indent = 4 + rand() % 80; t.r.right = 4 + rand() % 60;
       for (i = 0; i < NTAB; ++i) t.r.tab[i] = 0;
-      for (i = 0; i < n; ++i) { x += 10 + rand() % 60; t.r.tab[i] = x; }
+      for (i = 0; i < n; ++i) { x += 10 + rand() % 60; t.r.tab[i] = x | (rand() % 3 ? 0 : TAB_DEC); }
       cursor_off(); set_ruler(&t.r); k = 0;
     }
     if (k == 2001) {                    /* search, replace, replace all */
@@ -263,6 +263,7 @@ main(int argc, char **argv)
       cursor_show(); cursor_off(); k = 0;
       if (cur > len) { printf("step %d: cursor %lu past %lu\n", i, cur, len); return 1; }
     }
+    if (getenv("WPK") && i >= atoi(getenv("WPK"))) printf("step %d: key %u cur %lu len %lu hf %d\n", i, k, cur, len, hf_on);
     if (k == 2004) {                    /* a picture, made up */
       unsigned short w = 1 + rand() % 120, h = 1 + rand() % 60, bw = (w + 7) / 8, j;
       unsigned char *b = malloc(bw * h);

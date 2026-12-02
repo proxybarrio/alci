@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """pdfwidths.py <dir of the Adobe Core 14 .afm files>: the width table of
-Helvetica and Helvetica-Bold that wp.c keeps for its PDF (letters 32 to
+Helvetica and Times-Roman that wp.c keeps for its PDF (letters 32 to
 255 in WinAnsi, quarters of a thousandth). The AFM files come with many
 programs (matplotlib's mpl-data/fonts/pdfcorefonts, TeX Live)."""
 import sys
@@ -21,7 +21,7 @@ def widths(fn):
                 w[d['n']] = d['w']
     return w
 rows = []
-for name in ['Helvetica', 'Helvetica-Bold']:
+for name in ['Helvetica', 'Times-Roman']:
     w = widths(sys.argv[1] + '/' + name + '.afm')
     row = []
     for c in range(32, 256):

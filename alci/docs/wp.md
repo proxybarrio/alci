@@ -630,6 +630,40 @@ Done in this step:
   it links `wpin.c` and starts it as the loader would. With `WPIMG` it
   reads a picture file and writes what came out.
 
+## 3o. Alci Sans, Serif and Mono; decimal tabs (2026-12-02)
+
+- Three more font families, drawn as bitmaps from the Liberation fonts
+  2.1.5 (`tools/ttf2wpf.py`: FreeType's hinting at one bit, a pixel a
+  point, each letter cut to its advance as in the GEOS fonts): Alci Sans,
+  Alci Serif, Alci Mono, sizes 9 to 24 (Mono to 18), bold drawn for 10,
+  12, 14. Their widths are those of Arial, Times New Roman and Courier
+  New (and of the PDF's Helvetica, Times and Courier), so a document from
+  Word or LibreOffice breaks its lines nearly as there, and the PDF's
+  letters fit the screen's without stretching. Licence: the Liberation
+  fonts are under the SIL Open Font License 1.1 with the Reserved Font
+  Names Liberation, Arimo, Tinos and Cousine; a font made from them by
+  changing its format is a Modified Version, which may not carry those
+  names: hence Alci Sans and the others (`fonts/README.md`,
+  `fonts/LICENSE-OFL-1.1.txt`, copied to `/lib/ctk/ofl.txt` with them).
+  Ctrl-Q now goes through seven families.
+- RTF: the font table says `Arial`, `Times New Roman` or `Courier New`
+  with the font's own name as `\falt`; the importer reads `\falt` first,
+  so University stays University and Alci Sans Alci Sans, and maps other
+  programs' fonts to the nearest: Arial, Helvetica, Arimo to Alci Sans;
+  Times, Tinos, Georgia to Alci Serif; Courier, Consolas to Alci Mono;
+  Verdana, Tahoma to Berkeley; narrow ones to Esquire; the rest by their
+  kind (`\froman` serif, `\fmodern` mono, else sans).
+- PDF: Alci Serif prints in Times, Alci Mono and Bison in Courier.
+- Decimal tabs: a click on a tab stop takes it, a second click on the
+  same spot makes it a decimal stop (a dot in its mark), or a left one
+  again. A decimal stop puts the decimal point (the last `.` or `,` of
+  the word after the tab; none: the word's end) on the stop. In the
+  ruler code the stop's position keeps it in its top bit; RTF `\tqdec`.
+  Typing in a paragraph with a decimal stop takes the slower way (the
+  word before the point moves as letters come).
+- Putting a picture at the start of a paragraph put it before the
+  ruler code (found by `tools/wptest`): it now goes after it.
+
 ## 4. Licences
 
 - PC/GEOS code (Apache 2.0): logic rewritten in C, the file keeps the
@@ -637,6 +671,9 @@ Done in this step:
   `LICENSE` and `NOTICE`.
 - GEOS fonts (Apache 2.0): `alci/contiki/fonts/`, with the licence and a
   README saying where they come from and how they were converted.
+- Alci Sans, Serif, Mono (SIL OFL 1.1, from the Liberation fonts): with
+  the licence and their copyright lines; names of their own, as the
+  licence asks of a Modified Version.
 - geoWrite for the C64: study only, nothing copied.
 - The word processor is a program of its own; it must not link the GPL
   files of the ELKS libc (`time/mktime.c`, `termcap/termcap.c`,

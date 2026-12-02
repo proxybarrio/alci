@@ -734,9 +734,9 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   selection, clipboard and the rest of geoWrite's styles, the C64 version
   as the model; pages with page breaks, header, footer, fields and the
   page dialog, search and replace, preview and print to PDF, undo and
-  redo, the file menu, pictures (`alci/docs/wp.md` 3i to 3n); next, the
-  rest of geoWrite 2.1's functions and the ones added: more fonts,
-  `.docx`, decimal tabs, printers) Office programs: a word
+  redo, the file menu, pictures, the Alci Sans, Serif and Mono fonts,
+  decimal tabs (`alci/docs/wp.md` 3i to 3o); next, `.docx`, then speed,
+  printers later) Office programs: a word
   processor and a spreadsheet that run on an 8088, at first for
   hard-disk systems. Look for existing free programs that ran on
   8088/8086/80186 and port them before writing new ones. Candidates found

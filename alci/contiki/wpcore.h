@@ -55,6 +55,8 @@ struct pic {
    no byte inside below 64). A ruler code only ever opens a paragraph and
    holds for the paragraphs after it up to the next one. */
 #define NTAB 8
+#define TAB_DEC 0x800                   /* a decimal tab stop (in the position's top bit) */
+#define TABPOS(t) ((t) & 0x7ff)
 #define RLEN 25
 #define A_LEFT 0
 #define A_CENTER 1
@@ -101,5 +103,6 @@ ruler_put(const struct ruler *r, unsigned char *a)
 #define F_DATE 0x1e
 #define F_TIME 0x1f
 #define ISFIELD(c) ((c) >= F_PAGE && (c) <= F_TIME)
+#define ISCODE(c) ((c) == ESC || (c) == RULER || (c) == PIC)
 
 #endif

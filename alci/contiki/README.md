@@ -68,7 +68,8 @@ F10, with fields for the page, the date and the time, and a page dialog
 printed, Ctrl-P there prints it to PDF (3l). Ctrl-Z undoes, Ctrl-Y
 redoes; the File button opens the file menu (3m), with Picture... to put
 in a PNG, BMP or PBM picture; files and pictures are read by the importer,
-`wpin.prg`, loaded when needed (3n).
+`wpin.prg`, loaded when needed (3n). Seven font families, with Alci Sans,
+Serif and Mono drawn from the Liberation fonts; decimal tabs (3o).
 `ctk -W` opens it, `ctk -Bw` times it, `tools/wptest` tests its engine on
 the PC. Design and results in `alci/docs/wp.md`.
 

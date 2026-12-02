@@ -46,7 +46,15 @@ names of their owners; Alci is not connected with them.
 Fonts of Alci Write: Berkeley, University, Esquire and Bison, the bitmap
 fonts of PC/GEOS, from FreeGEOS (https://github.com/bluewaysw/pcgeos),
 under the Apache License, version 2.0 (/lib/ctk/apache.txt),
-converted into Alci's format with their pixels unchanged.
+converted into Alci's format with their pixels unchanged. Alci Sans,
+Alci Serif and Alci Mono, bitmaps drawn from the Liberation fonts 2.1.5
+(Digitized data copyright (c) 2010 Google Corporation with Reserved Font
+Arimo, Tinos and Cousine; Copyright (c) 2012 Red Hat, Inc. with Reserved
+Font Name Liberation), a Modified Version under the SIL Open Font
+License, version 1.1 (/lib/ctk/ofl.txt).
+
+Alci Write's importer (wpin.prg) inflates PNG pictures following RFC
+1951 the way Mark Adler's puff does (written for Alci, nothing copied).
 
 Desktop fonts: Schumacher Clean and Clean Bold, Copyright 1989 Dale
 Schumacher, free to use, copy, modify and distribute with this notice;

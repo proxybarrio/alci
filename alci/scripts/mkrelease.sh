@@ -119,27 +119,31 @@ desktop() {   # desktop <image> <must|fit> <own|all> <KB kept free> <program>...
   done
 }
 fonts() {     # fonts <image> <KB kept free> <font>...: the word processor's
-  # fonts (alci/contiki/fonts, from FreeGEOS) next to any.lib while they fit
-  # with that room kept; without them it draws with its built-in font
-  local img=$1 keep=$2 f free
+  # fonts (alci/contiki/fonts: from FreeGEOS, and drawn from the Liberation
+  # fonts) next to any.lib while they fit with that room kept; without
+  # them it draws with its built-in font
+  local img=$1 keep=$2 f free lic to need
   shift 2
   has $img /lib/ctk || return 0
-  local lic=alci/contiki/fonts/LICENSE-Apache-2.0.txt need
   for f in "$@"; do
+    # each font brings the licence it comes under, once
+    case $f in
+    alci*) lic=alci/contiki/fonts/LICENSE-OFL-1.1.txt; to=/lib/ctk/ofl.txt ;;
+    *) lic=alci/contiki/fonts/LICENSE-Apache-2.0.txt; to=/lib/ctk/apache.txt ;;
+    esac
     free=$($MFS $img stat | sed -n 's/.*blocks inuse [0-9]*, free \([0-9]*\).*/\1/p')
     need=$(kbytes alci/contiki/fonts/$f)
-    # the first font brings the licence they come under
-    has $img /lib/ctk/apache.txt || need=$(( need + $(kbytes $lic) ))
+    has $img $to || need=$(( need + $(kbytes $lic) ))
     if [ $(( free - need )) -lt $keep ]; then
       echo "  $(basename $img): no room for $f"
       continue
     fi
-    has $img /lib/ctk/apache.txt || $MFS $img cp $lic /lib/ctk/apache.txt > /dev/null
+    has $img $to || $MFS $img cp $lic $to > /dev/null
     $MFS $img cp alci/contiki/fonts/$f /lib/ctk/$f > /dev/null
     echo "  $(basename $img): $f"
   done
 }
-FONTS="universi.wpf berkeley.wpf esquire.wpf bison.wpf"
+FONTS="universi.wpf berkeley.wpf esquire.wpf bison.wpf alcisans.wpf alciserf.wpf alcimono.wpf"
 DISK2="ctk-t1200 ctk-cga4 ctk-ega ctk-vga ctk-herc ctk-mcga ctk-tandy ctk-tandy4 ctk-att ctk-ega2 ctk-vga2"
 alci/scripts/mkextra.sh $OUT/$N-fd720-disk1.img $OUT/$N-fd1440.img \
   $OUT/$N-fd720-disk2.img $OUT/$N-fd720-disk3.img \

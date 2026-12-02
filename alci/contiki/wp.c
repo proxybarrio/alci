@@ -662,13 +662,15 @@ state_at(unsigned long p)
 
 static unsigned char wc, hc, ch, crows; /* in cells; cell height; its rows */
 
-#define NFAM 4
+#define NFAM 7
 #define SYSFAM NFAM                     /* no font file at all: the built-in one */
 static const char *const famfile[NFAM] = {
-  "berkeley.wpf", "universi.wpf", "esquire.wpf", "bison.wpf"
+  "berkeley.wpf", "universi.wpf", "esquire.wpf", "bison.wpf",
+  "alcisans.wpf", "alciserf.wpf", "alcimono.wpf"
 };
 static const char *const famname[NFAM + 1] = {
-  "Berkeley", "University", "Esquire", "Bison", "System"
+  "Berkeley", "University", "Esquire", "Bison", "Alci Sans", "Alci Serif", "Alci Mono",
+  "System"
 };
 #define MAXSZ 12
 struct fsize {                          /* a size in a font file */
@@ -1352,16 +1354,48 @@ static unsigned short curx;
 static unsigned char curl;              /* its line */
 static unsigned char cur_on;
 
-/* the width of c at x in set f, ruler r (a tab: to the next stop, the
-   ruler's, then every TABW from the left margin) */
-static unsigned char
-wid(struct fset *f, unsigned char c, unsigned short x, const struct ruler *r)
+/* how wide the word after the tab at p is up to its decimal point (its
+   last '.' or ','; none: the whole word), in the formatting t */
+static unsigned short
+dec_w(unsigned long p, struct st t)
 {
+  unsigned short w = 0, sep = 0xffff;
+  unsigned char c, n, k;
+  struct fset *f = get_set(&t);
+  for(++p, k = 0; p < len && k < 40; ++p, ++k) {
+    c = char_at(p);
+    if(ISCODE(c) && (n = code_at(p, &t)) != 0) {
+      f = get_set(&t);
+      p += n - 1;
+      continue;
+    }
+    if(c == ' ' || c == '\t' || c == '\n' || c == PB) {
+      break;
+    }
+    if(c == '.' || c == ',') {
+      sep = w;
+    }
+    w += cwidth(f, c);
+  }
+  return sep != 0xffff ? sep : w;
+}
+/* the width of c at p, x in set f, formatting t (a tab: to the next stop,
+   the ruler's, then every TABW from the left margin; a decimal stop puts
+   the decimal point of the word after it there) */
+static unsigned char
+wid(struct fset *f, unsigned char c, unsigned short x, const struct st *t, unsigned long p)
+{
+  const struct ruler *r = &t->r;
   if(c == '\t') {
     unsigned char i;
     for(i = 0; i < NTAB && r->tab[i]; ++i) {
-      if(r->tab[i] > x) {
-        return r->tab[i] - x < 255 ? r->tab[i] - x : 255;
+      unsigned short s = TABPOS(r->tab[i]);
+      if(s > x) {
+        if(r->tab[i] & TAB_DEC) {
+          unsigned short d = dec_w(p, *t);
+          s = s > x + d ? s - d : x + 1;
+        }
+        return s - x < 255 ? s - x : 255;
       }
     }
     if(x < r->left) {
@@ -1416,7 +1450,6 @@ read_code(unsigned short *b, unsigned short *o, struct st *s)
   }
   return n;
 }
-#define ISCODE(c) ((c) == ESC || (c) == RULER || (c) == PIC)
 /* the line starting at s with formatting *s0 (s < len): where the next one
    would start; *s0 becomes the formatting there */
 static unsigned long
@@ -1466,7 +1499,7 @@ line_end(unsigned long s, struct st *s0)
       }
       continue;
     }
-    x += wid(f, c, x, &st.r);
+    x += wid(f, c, x, &st, p);
     if(x > right && p > s) {
       if(c == ' ') {
         *s0 = st;
@@ -1619,7 +1652,7 @@ measure(unsigned char j)
     if(c == '\n' || c == PB) {
       continue;
     }
-    x += wid(f, c, x, &t.r);
+    x += wid(f, c, x, &t, p);
     if(c == ' ') {
       ++sp;
     } else if(c == '\t') {
@@ -1887,7 +1920,7 @@ draw_line(unsigned char j)
         }
         continue;
       }
-      k = wid(f, c, x, &s.r);
+      k = wid(f, c, x, &s, p);
       if(c == ' ' && p < ljl[j]) {      /* justified */
         k += lq[j] + (nsp++ < lrm[j]);
       }
@@ -2116,7 +2149,7 @@ x_of(unsigned char j, unsigned long p, struct st *s)
       }
       continue;
     }
-    x += wid(f, c, x, &t.r);
+    x += wid(f, c, x, &t, q);
     if(c == ' ' && q < ljl[j]) {
       x += lq[j] + (k++ < lrm[j]);
     }
@@ -2154,7 +2187,7 @@ at_x(unsigned char j, unsigned short want_)
       q += n - 1;
       continue;
     }
-    w = wid(f, c, x, &t.r);
+    w = wid(f, c, x, &t, q);
     if(c == ' ' && q < ljl[j]) {
       w += lq[j] + (k++ < lrm[j]);
     }
@@ -2458,6 +2491,17 @@ top_moved(void)
   view_from(t, s0);
   return 1;
 }
+static unsigned char
+has_dec(const struct ruler *r)
+{
+  unsigned char i;
+  for(i = 0; i < NTAB; ++i) {
+    if(r->tab[i] & TAB_DEC) {
+      return 1;
+    }
+  }
+  return 0;
+}
 static void
 typed(unsigned char c)
 {
@@ -2481,6 +2525,7 @@ typed(unsigned char c)
      the font no taller than the line */
   atend = e == NONE ? cur == len : (cur + 1 == e && char_at(cur) == '\n');
   fast = atend && c >= ' ' && f != NULL && x + cwidth(f, c) <= pgw - s.r.right
+         && !has_dec(&s.r)                /* (a decimal tab: the word before moves) */
          && (s.r.align == A_LEFT || s.r.align == A_JUST)
          && f->base - vshift(f, s.sty) <= lb[r]
          && f->h - f->base + vshift(f, s.sty) <= lh[r] - lb[r]
@@ -3366,6 +3411,9 @@ pic_put(unsigned char __far *bits, unsigned short w, unsigned char h)
     cut_range(a, b);
     top = ls[0];
   }
+  if((cur == 0 || char_at(cur - 1) == '\n') && cur < len && char_at(cur) == RULER) {
+    cur += RLEN;                        /* (the ruler stays first in its paragraph) */
+  }
   pics[npic].bits = bits;
   pics[npic].w = w;
   pics[npic].h = h;
@@ -3573,7 +3621,10 @@ out_ruler(const struct ruler *r)
     outs("\\slmult1");
   }
   for(i = 0; i < NTAB && r->tab[i]; ++i) {
-    outw("tx", px_tw(r->tab[i]));
+    if(r->tab[i] & TAB_DEC) {
+      outs("\\tqdec");
+    }
+    outw("tx", px_tw(TABPOS(r->tab[i])));
   }
 }
 /* picture pic_n as RTF: a PNG (the deflate blocks stored, not packed:
@@ -3680,7 +3731,10 @@ write_rtf(void)
     "\\fswiss Verdana{\\*\\falt Berkeley}",
     "\\fswiss Arial{\\*\\falt University}",
     "\\fswiss Arial Narrow{\\*\\falt Esquire}",
-    "\\fmodern Courier New{\\*\\falt Bison}"
+    "\\fmodern Courier New{\\*\\falt Bison}",
+    "\\fswiss Arial{\\*\\falt Alci Sans}",
+    "\\froman Times New Roman{\\*\\falt Alci Serif}",
+    "\\fmodern Courier New{\\*\\falt Alci Mono}"
   };
   unsigned char f;
   outs("{\\rtf1\\ansi\\ansicpg1252\\deff1{\\fonttbl");
@@ -4212,10 +4266,14 @@ pv_leave(void)
   shown_ok = 0;
 }
 
-/* Widths of the PDF standard fonts Helvetica and Helvetica-Bold (the
-   oblique ones are as wide), letters 32 to 255 in WinAnsi (Latin-1), in
-   quarters of a thousandth of the size, from the Adobe Core 14 font
-   metrics (tools/pdfwidths.py); Courier's are 600 each */
+/* Widths of the PDF standard fonts Helvetica and Times-Roman (their
+   other styles are a little wider or narrower: the stretch takes it),
+   letters 32 to 255 in WinAnsi (Latin-1), in quarters of a thousandth of
+   the size, from the Adobe Core 14 font metrics (tools/pdfwidths.py);
+   Courier's are 600 each */
+/* the PDF font of family fam: 0 Helvetica, 1 Times, 2 Courier */
+#define PDFKIND(fam) ((fam) == 3 || (fam) == 6 ? 2 : (fam) == 5 ? 1 : 0)
+#define PDFW(fam, c) (PDFKIND(fam) == 2 ? 150 : pdfw[PDFKIND(fam)][(c) - 32])
 static const unsigned char pdfw[2][224] = {
   {
     70, 70, 89, 139, 139, 222, 167, 48, 83, 83, 97, 146, 70, 83, 70, 70,
@@ -4234,20 +4292,20 @@ static const unsigned char pdfw[2][224] = {
     139, 139, 139, 139, 139, 139, 139, 146, 153, 139, 139, 139, 139, 125, 139, 125
   },
   {
-    70, 83, 119, 139, 139, 222, 181, 60, 83, 83, 97, 146, 70, 83, 70, 70,
-    139, 139, 139, 139, 139, 139, 139, 139, 139, 139, 83, 83, 146, 146, 146, 153,
-    244, 181, 181, 181, 181, 167, 153, 195, 181, 70, 139, 181, 153, 208, 181, 195,
-    167, 195, 181, 167, 153, 181, 167, 236, 167, 167, 153, 83, 70, 83, 146, 139,
-    83, 139, 153, 139, 153, 139, 83, 153, 153, 70, 70, 139, 70, 222, 153, 153,
-    153, 153, 97, 139, 83, 153, 139, 195, 139, 139, 125, 97, 70, 97, 146, 0,
+    63, 83, 102, 125, 125, 208, 195, 45, 83, 83, 125, 141, 63, 83, 63, 70,
+    125, 125, 125, 125, 125, 125, 125, 125, 125, 125, 70, 70, 141, 141, 141, 111,
+    230, 181, 167, 167, 181, 153, 139, 181, 181, 83, 97, 181, 153, 222, 181, 181,
+    139, 181, 167, 139, 153, 181, 181, 236, 181, 181, 153, 83, 70, 83, 117, 125,
+    83, 111, 125, 111, 125, 111, 83, 125, 125, 70, 70, 125, 70, 195, 125, 125,
+    125, 125, 83, 97, 70, 125, 125, 181, 125, 125, 111, 120, 50, 120, 135, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    70, 83, 139, 139, 139, 139, 70, 139, 83, 184, 93, 139, 146, 83, 184, 83,
-    100, 146, 83, 83, 83, 153, 139, 70, 83, 83, 91, 139, 209, 209, 209, 153,
-    181, 181, 181, 181, 181, 181, 250, 181, 167, 167, 167, 167, 70, 70, 70, 70,
-    181, 181, 195, 195, 195, 195, 195, 146, 195, 181, 181, 181, 181, 167, 167, 153,
-    139, 139, 139, 139, 139, 139, 222, 139, 139, 139, 139, 139, 70, 70, 70, 70,
-    153, 153, 153, 153, 153, 153, 153, 146, 153, 153, 153, 153, 153, 139, 153, 139
+    63, 83, 125, 125, 125, 125, 50, 125, 83, 190, 69, 125, 141, 83, 190, 83,
+    100, 141, 75, 75, 83, 125, 113, 63, 83, 75, 78, 125, 188, 188, 188, 111,
+    181, 181, 181, 181, 181, 181, 222, 167, 153, 153, 153, 153, 83, 83, 83, 83,
+    181, 181, 181, 181, 181, 181, 181, 141, 181, 181, 181, 181, 181, 181, 139, 125,
+    111, 111, 111, 111, 111, 111, 167, 111, 111, 111, 111, 111, 70, 70, 70, 70,
+    125, 125, 125, 125, 125, 125, 125, 141, 125, 125, 125, 125, 125, 125, 125, 125
   }
 };
 /* PDF: the file written through out(), every object's place kept */
@@ -4303,7 +4361,7 @@ pdf_size(struct fset *f)
     for(c = 'A'; c <= 'z'; ++c) {
       if(c <= 'Z' || c >= 'a') {
         bw += cwidth(f, c);
-        hw += f->fam == 3 ? 150 : pdfw[(f->sty & S_BOLD) != 0][c - 32];
+        hw += PDFW(f->fam, c);
       }
     }
     f->pdfsz = hw ? (unsigned short)(bw * 25000UL / hw) : 1200;
@@ -4319,10 +4377,10 @@ pdf_run(void)
   if(pr_n == 0) {
     return;
   }
-  fi = (pr_st.fam == 3 ? 5 : 1) + (pr_st.sty & S_BOLD ? 1 : 0) + (pr_st.sty & S_ITALIC ? 2 : 0);
+  fi = PDFKIND(pr_st.fam) * 4 + 1 + (pr_st.sty & S_BOLD ? 1 : 0) + (pr_st.sty & S_ITALIC ? 2 : 0);
   for(k = 0; k < pr_n; ++k) {
     c = pr_run[k];
-    nat += pr_st.fam == 3 ? 150 : pdfw[(pr_st.sty & S_BOLD) != 0][c - 32];
+    nat += PDFW(pr_st.fam, c);
   }
   size = pdf_pt(pdf_size(pr_f)) / 100;         /* hundredths of a point */
   nat = nat * 4 * size / 1000;                  /* the natural width, hundredths */
@@ -4333,8 +4391,7 @@ pdf_run(void)
     outs("0.3 w ");
   }
   outs("BT /F");
-  out('0' + fi);
-  out(' ');
+  pdf_num(fi * 100L);
   pdf_num(size);
   outs("Tf ");
   pdf_num(z * 100);
@@ -4416,7 +4473,7 @@ pdf_line(unsigned short y)
       }
       continue;
     }
-    k = wid(f, c, x, &s.r);
+    k = wid(f, c, x, &s, p);
     if(c == ' ' && p < ljl[0]) {
       k += lq[0] + (nsp++ < lrm[0]);
     }
@@ -4458,14 +4515,15 @@ pdf_line(unsigned short y)
 static unsigned char
 write_pdf(const char *name)
 {
-  static const char *const fonts[8] = {
+  static const char *const fonts[12] = {
     "Helvetica", "Helvetica-Bold", "Helvetica-Oblique", "Helvetica-BoldOblique",
+    "Times-Roman", "Times-Bold", "Times-Italic", "Times-BoldItalic",
     "Courier", "Courier-Bold", "Courier-Oblique", "Courier-BoldOblique"
   };
   unsigned short n, np, k, nobj;
   unsigned long start;
   np = pr_count();
-  nobj = 11 + 3 * np;
+  nobj = 15 + 3 * np;
   pdfoff = fmemalloc((unsigned long)(nobj + 1) * sizeof(unsigned long));
   if(pdfoff == NULL) {
     message = "No memory";
@@ -4483,7 +4541,7 @@ write_pdf(const char *name)
   outs("%PDF-1.4\n%\xe2\xe3\xcf\xd3\n");
   pdf_obj(1);
   outs("<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
-  for(k = 0; k < 8; ++k) {
+  for(k = 0; k < 12; ++k) {
     pdf_obj(3 + k);
     outs("<< /Type /Font /Subtype /Type1 /BaseFont /");
     outs(fonts[k]);
@@ -4491,7 +4549,7 @@ write_pdf(const char *name)
   }
   pr_pdf = 1;
   for(n = 1; n <= np; ++n) {
-    k = 11 + 3 * (n - 1);
+    k = 15 + 3 * (n - 1);
     pdf_obj(k);
     outs("<< /Type /Page /Parent 2 0 R /Contents ");
     pdf_num((k + 1) * 100L);
@@ -4512,16 +4570,16 @@ write_pdf(const char *name)
   outs("<< /Type /Pages /Count ");
   pdf_num(np * 100L);
   outs("/MediaBox [0 0 595.28 841.89] /Resources << /Font <<");
-  for(k = 0; k < 8; ++k) {
+  for(k = 0; k < 12; ++k) {
     outs(" /F");
-    out('1' + k);
+    pdf_num((k + 1) * 100L);
     out(' ');
     pdf_num((3 + k) * 100L);
     outs("0 R");
   }
   outs(" >> >>\n/Kids [");
   for(n = 1; n <= np; ++n) {
-    pdf_num((11 + 3 * (n - 1)) * 100L);
+    pdf_num((15 + 3 * (n - 1)) * 100L);
     outs("0 R ");
   }
   outs("] >>\nendobj\n");
@@ -5030,10 +5088,14 @@ ruler_draw(const struct ruler *r)
     rpix(r->indent + k, b - 7 + k > b ? 0 : b - 7 + k);
   }
   rvline(r->indent, b > 7 ? b - 7 : 0, b > 5 ? b - 5 : 0);
-  for(i = 0; i < NTAB && r->tab[i]; ++i) {      /* tabs: an L */
-    rvline(r->tab[i], b - 5, b - 1);
-    rpix(r->tab[i] + 1, b - 1);
-    rpix(r->tab[i] + 2, b - 1);
+  for(i = 0; i < NTAB && r->tab[i]; ++i) {      /* tabs: an L, decimal with a dot */
+    x = TABPOS(r->tab[i]);
+    rvline(x, b - 5, b - 1);
+    rpix(x + 1, b - 1);
+    rpix(x + 2, b - 1);
+    if(r->tab[i] & TAB_DEC) {
+      rpix(x + 2, b - 4);
+    }
   }
   shown = *r;
   shown_ok = 1;
@@ -5069,7 +5131,7 @@ ruler_set(struct ruler *r)
   unsigned short t;
   for(i = 0; i < NTAB; ++i) {           /* the tabs in order, the 0s last */
     for(j = i + 1; j < NTAB; ++j) {
-      if(r->tab[j] && (!r->tab[i] || r->tab[j] < r->tab[i])) {
+      if(r->tab[j] && (!r->tab[i] || TABPOS(r->tab[j]) < TABPOS(r->tab[i]))) {
         t = r->tab[i];
         r->tab[i] = r->tab[j];
         r->tab[j] = t;
@@ -5099,6 +5161,7 @@ ruler_drop(void)
 static void
 ruler_click(unsigned short x, unsigned char y)
 {
+  const char *said = " ";
   struct ruler r;
   unsigned short right;
   unsigned char i;
@@ -5116,12 +5179,19 @@ ruler_click(unsigned short x, unsigned char y)
     case 3:
       if(x > r.left + 16 && x > r.indent + 16 && x <= pgw) r.right = pgw - x;
       break;
-    default:
-      if(x > 0 && x < pw) r.tab[grab - 4] = x;
+    default: {
+        unsigned short *tp = &r.tab[grab - 4];
+        if(near(x, TABPOS(*tp))) {      /* clicked on it again: left or decimal */
+          *tp ^= TAB_DEC;
+          said = *tp & TAB_DEC ? "Decimal tab" : "Left tab";
+        } else if(x > 0 && x < pw) {
+          *tp = x | (*tp & TAB_DEC);
+        }
+      }
       break;
     }
     grab = 0;
-    message = " ";
+    message = said;
     ruler_set(&r);
     status();
     return;
@@ -5136,14 +5206,14 @@ ruler_click(unsigned short x, unsigned char y)
     grab = 3;
   } else {
     for(i = 0; i < NTAB && r.tab[i]; ++i) {
-      if(near(x, r.tab[i])) {
+      if(near(x, TABPOS(r.tab[i]))) {
         grab = 4 + i;
         break;
       }
     }
   }
   if(grab) {
-    message = grab >= 4 ? "Click where it goes, off the ruler: none" : "Click where it goes";
+    message = grab >= 4 ? "Click where it goes (again: decimal), off: none" : "Click where it goes";
     status();
     return;
   }

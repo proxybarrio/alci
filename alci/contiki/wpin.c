@@ -719,6 +719,7 @@ struct rpara {                          /* a paragraph's look as read */
   long li, ri, fi;
   unsigned char align, spacing, ntab;
   long tab[NTAB];
+  unsigned char tdec, tq;               /* decimal stops (a bit each); \tqdec read */
 };
 static struct {
   struct rgroup g[RDEPTH];
@@ -735,8 +736,8 @@ static struct {
   unsigned char png;
   unsigned char fmap[32][2];            /* font table: number, family */
   unsigned char nf, fnum, fclass;
-  char fname[12];
-  unsigned char fnl;
+  char fname[16], falt[16];             /* a font's name, its alternative (\falt) */
+  unsigned char fnl, fal;
 } *R;                                   /* while reading only (malloc) */
 
 static unsigned short
@@ -761,20 +762,30 @@ fam_of(unsigned char n)
 static void
 font_entry(void)
 {
+  /* the GEOS fonts and Alci's own by their names (the alternative name
+     first: Alci Write writes "Arial" with "University" as the
+     alternative); the others by what they look like most */
   static const char *const known[] = {
-    "berkel", "univer", "esquir", "bison", "verdan", "tahoma", "geneva", "narrow",
-    "condens", "courier", "mono", "consol", NULL
+    "berkel", "univer", "esquir", "bison", "alcisans", "alciserif", "alcimono",
+    "verdan", "tahoma", "geneva", "narrow", "condens", "courier", "mono", "consol",
+    "cousine", "arial", "helvet", "arimo", "liberationsans", "times", "tinos",
+    "liberationserif", "georgia", "garamond", NULL
   };
-  static const unsigned char fam[] = {0, 1, 2, 3, 0, 0, 0, 2, 2, 3, 3, 3};
-  unsigned char i, k = 255;
+  static const unsigned char fam[] = {
+    0, 1, 2, 3, 4, 5, 6, 0, 0, 0, 2, 2, 6, 6, 6, 6, 4, 4, 4, 4, 5, 5, 5, 5, 5
+  };
+  unsigned char i, k = 255, t;
   R->fname[R->fnl] = 0;
-  for(i = 0; known[i] && k == 255; ++i) {
-    if(strstr(R->fname, known[i]) != NULL) {
-      k = fam[i];
+  R->falt[R->fal] = 0;
+  for(t = 0; t < 2 && k == 255; ++t) {
+    for(i = 0; known[i] && k == 255; ++i) {
+      if(strstr(t ? R->fname : R->falt, known[i]) != NULL) {
+        k = fam[i];
+      }
     }
   }
-  if(k == 255) {
-    k = R->fclass == 'm' ? 3 : 1;      /* the rest (Arial, Times...): University */
+  if(k == 255) {                        /* the rest by their kind */
+    k = R->fclass == 'm' ? 6 : R->fclass == 'r' ? 5 : 4;
   }
   if(R->nf < 32) {
     R->fmap[R->nf][0] = R->fnum;
@@ -782,6 +793,7 @@ font_entry(void)
     ++R->nf;
   }
   R->fnl = 0;
+  R->fal = 0;
   R->fclass = 0;
 }
 static void
@@ -800,7 +812,8 @@ para_ruler(void)
   r->align = R->a.align;
   r->spacing = R->a.spacing;
   for(i = 0; i < NTAB; ++i) {
-    r->tab[i] = i < R->a.ntab ? twips_px(R->margl + R->a.tab[i]) : 0;
+    unsigned short x = i < R->a.ntab ? twips_px(R->margl + R->a.tab[i]) : 0;
+    r->tab[i] = (x > 2047 ? 2047 : x) | (x && (R->a.tdec >> i & 1) ? TAB_DEC : 0);
   }
 }
 /* a byte of header or footer i read (more than it can hold: dropped) */
@@ -938,7 +951,12 @@ word(const char *w, long v, unsigned char has)
     R->fnl = 0;
     return 1;
   }
-  if(g->dest == 1 || g->dest == 5) {
+  if(star && !strcmp(w, "falt") && R->d > 0 && R->g[R->d - 1].dest == 2) {
+    g->dest = 7;                        /* a font's alternative name: read */
+    R->fal = 0;
+    return 1;
+  }
+  if(g->dest == 1 || g->dest == 5 || g->dest == 7) {
     return 1;
   }
   if(g->dest == 2) {                    /* in the font table */
@@ -946,6 +964,8 @@ word(const char *w, long v, unsigned char has)
       R->fnum = (unsigned char)v;
     } else if(!strcmp(w, "fmodern")) {
       R->fclass = 'm';
+    } else if(!strcmp(w, "froman")) {
+      R->fclass = 'r';
     }
     return 1;
   }
@@ -1029,6 +1049,7 @@ word(const char *w, long v, unsigned char has)
     R->a.align = A_LEFT;
     R->a.spacing = 0;
     R->a.ntab = 0;
+    R->a.tdec = R->a.tq = 0;
   } else if(!strcmp(w, "li")) R->a.li = v;
   else if(!strcmp(w, "ri")) R->a.ri = v;
   else if(!strcmp(w, "fi")) R->a.fi = v;
@@ -1037,7 +1058,14 @@ word(const char *w, long v, unsigned char has)
   else if(!strcmp(w, "qr")) R->a.align = A_RIGHT;
   else if(!strcmp(w, "qj")) R->a.align = A_JUST;
   else if(!strcmp(w, "sl")) R->a.spacing = v >= 450 ? 2 : v >= 330 ? 1 : 0;
-  else if(!strcmp(w, "tx") && R->a.ntab < NTAB) R->a.tab[R->a.ntab++] = v;
+  else if(!strcmp(w, "tqdec")) R->a.tq = 1;
+  else if(!strcmp(w, "tx") && R->a.ntab < NTAB) {
+    if(R->a.tq) {
+      R->a.tdec |= 1 << R->a.ntab;
+    }
+    R->a.tq = 0;
+    R->a.tab[R->a.ntab++] = v;
+  }
   return 1;
 }
 static unsigned char
@@ -1246,6 +1274,10 @@ read_rtf(int c)
       } else if(g->dest == 5) {         /* a field's name */
         if(R->fnl < sizeof(R->fname) - 1 && c != ' ') {
           R->fname[R->fnl++] = c | ((c >= 'A' && c <= 'Z') ? 32 : 0);
+        }
+      } else if(g->dest == 7) {         /* a font's alternative name */
+        if(R->fal < sizeof(R->falt) - 1 && c != ' ') {
+          R->falt[R->fal++] = c | ((c >= 'A' && c <= 'Z') ? 32 : 0);
         }
       } else if(g->dest == 2) {         /* a font's name, up to ; */
         if(c == ';') {

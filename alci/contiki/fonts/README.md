@@ -21,6 +21,24 @@ width. The pixels are unchanged.
 | esquire.wpf | 9, 10, 12, 14, 18, plain and bold |
 | bison.wpf | 9, 12, 14 |
 
+`alcisans.wpf`, `alciserf.wpf` and `alcimono.wpf` are the fonts Alci
+Sans, Alci Serif and Alci Mono: bitmaps drawn with
+`tools/ttf2wpf.py` (FreeType's hinting, one bit, each letter cut to its
+advance) from the Liberation fonts 2.1.5 (Liberation Sans, Serif and
+Mono), whose widths are those of Arial, Times New Roman and Courier New,
+so documents from other programs keep their line breaks and the PDF's
+standard fonts fit them. A font drawn from them is a Modified Version
+under the SIL Open Font License 1.1 (`LICENSE-OFL-1.1.txt`, which keeps
+their copyright lines) and may not use the Reserved Font Names
+(Liberation, Arimo, Tinos, Cousine): hence names of their own.
+
+| File | Sizes (points) |
+|---|---|
+| alcisans.wpf | 9, 10, 12, 14, 18, 24; bold 10, 12, 14 |
+| alciserf.wpf | 9, 10, 12, 14, 18, 24; bold 10, 12, 14 |
+| alcimono.wpf | 9, 10, 12, 14, 18; bold 10, 12, 14 |
+
 The release puts them in `/lib/ctk/`, next to `any.lib`, on the images
-with room for them (the hard disk image has all four). Without them the
+with room for them (the hard disk image has them all), with the licence they come under
+(`apache.txt`, `ofl.txt`). Without them the
 word processor draws with its built-in font, made from the desktop's own.
