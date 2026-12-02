@@ -16,7 +16,8 @@
 #define W 36                            /* the dialog's width on 80 columns */
 
 static const char *const lines[] = {
-  "Alci: a small Unix for the IBM PC",
+  "Alci: a small Unix for the",
+  "PC XT (8088) and up",
   "",
   "Kernel and C library: ELKS, the",
   "  ELKS developers (GNU GPL)",
