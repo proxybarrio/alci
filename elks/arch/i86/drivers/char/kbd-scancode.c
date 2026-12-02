@@ -239,8 +239,10 @@ static void keyboard_irq(int irq, struct pt_regs *regs)
     /* Alci: the shifts a keyboard adds around the arrows and the keys
      * above them (E0 2A, E0 36) are not the user's: ignored, so that a
      * real Shift held with an arrow can be told (below) */
+#ifndef CONFIG_EXEC_LOWMEM
     if (E0key && (code == 0x2A || code == 0x36))
 	return;
+#endif
 
     /* --------------Process status keys-------------- */
     if (!(mode & 0xC0)) {  		/* Not a simple scancode or fnkey*/
@@ -340,7 +342,7 @@ static void keyboard_irq(int irq, struct pt_regs *regs)
 #endif
 	    }
 	    /* Up=0x37 -> ESC [ A, Down=0x38 -> ESC [ B, etc*/
-#ifdef CONFIG_EMUL_ANSI
+#if defined(CONFIG_EMUL_ANSI) && !defined(CONFIG_EXEC_LOWMEM)
 	    /* Alci: with Shift, the arrows, Home and End as xterm sends
 	     * them (ESC [ 1 ; 2 A): a program can select with them */
 	    key = mode + 10;
@@ -358,7 +360,8 @@ static void keyboard_irq(int irq, struct pt_regs *regs)
 
     default:
     /* --------------Handle simple scan codes-------------- */
-#ifdef CONFIG_EMUL_ANSI
+#if defined(CONFIG_EMUL_ANSI) && !defined(CONFIG_EXEC_LOWMEM)
+	/* (not in the 256 KB kernel, whose size is frozen: no desktop there) */
 	/* Alci: Shift and the keypad's arrows, Home and End (NumLock off,
 	 * the only arrows of an XT keyboard) as Shift and the arrows above */
 	if (!(ModeState & NUM) && (ModeState & (LSHIFT|RSHIFT))) {
