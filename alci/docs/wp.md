@@ -394,6 +394,53 @@ the next.
   faster too (1.16 s to 0.97 s on the 86Box XT); the word processor opens
   in 3.9 s (3.2 s before RTF).
 
+## 3h. Selection, clipboard, more styles (2026-12-02)
+
+The plan from here (decided 2026-12-02): Alci Write gets every function
+of geoWrite 2.1 (its menus: File, Edit, Font, Style, Options, Page) and
+the ones added here, before other desktop work: (1) selection, cut, copy,
+paste and the missing styles; (2) pages, page breaks, previous/next/go
+to page, first page number, narrow or wide page, header and footer with
+date, time and page number, title page, preview; (3) search and replace
+(whole or partial word, this page or all); (4) print to PDF, then to
+printers; (5) undo, revert to the saved file, rename; (6) pictures in the
+text, with hide pictures; (7) Liberation fonts, `.docx` import, decimal
+tabs.
+
+Done in this step:
+
+- Selection: Shift and the arrows, Home and End; the pointer held down
+  and moved; Ctrl-A selects everything. Shown inverted. Typing, Enter,
+  Tab, Backspace and Delete replace or take out the selection; a style,
+  font or size key applies to the whole selection (the codes inside it
+  changed in place, one at its start, one at its end that puts back what
+  followed).
+- Ctrl-X, Ctrl-C, Ctrl-V. The desktop has one clipboard for all its
+  programs (`desk.h`: `clip_put`, `clip_get`, `clip_version`) holding
+  plain text in far memory; Alci Write also keeps its own copy with the
+  codes and pastes that while the clipboard still holds what it put
+  there, so fonts and rulers come with the text. Taking text out keeps
+  the font of what follows and the rulers of the paragraphs after; a
+  pasted ruler never lands inside a paragraph.
+- Styles as in geoWrite's Style menu: outline (Ctrl-L: the letter drawn
+  hollow, one pixel around), superscript (Ctrl-R) and subscript (Ctrl-D)
+  (two thirds of the size, raised by half the ascent or lowered by a
+  third), plain text (Ctrl-T); in RTF `\outl`, `\super`, `\sub`.
+- The kernel sends Shift with the arrows, Home and End as xterm does
+  (`ESC [ 1 ; 2 A`), from the grey keys and from the keypad's (NumLock
+  off, the only arrows of an XT keyboard), and ignores the shifts a
+  keyboard adds by itself around the grey keys; the desktop turns them
+  into `CH_SHIFT_UP` and the like.
+- `tools/wptest` also types Shift and the arrows, cut, copy, paste,
+  select all and the new styles; at the end it pastes the whole text
+  after itself and checks the letters and fonts. It found: an empty
+  selection that came back to life when the cursor moved, rulers and
+  font codes put before the ruler opening a paragraph, positions left
+  stale after a ruler was set, and the height of a line that starts in
+  a superscript computed below zero (a glyph drawn into the next line).
+- `wp.prg` 34 KB (code 36 KB, data and bss 9.5 KB). 86Box XT: a letter
+  62 ms, Enter 95 ms, opening 4.1 s.
+
 ## 4. Licences
 
 - PC/GEOS code (Apache 2.0): logic rewritten in C, the file keeps the

@@ -310,6 +310,9 @@ delete_at(unsigned long p)
 #define S_BOLD 1
 #define S_ITALIC 2
 #define S_UNDER 4
+#define S_OUTLINE 8
+#define S_SUPER 16                      /* raised, a smaller size */
+#define S_SUB 32                        /* lowered, a smaller size */
 
 /* The ruler of a paragraph (geoWrite's ruler escape): in pixels, left
    margin and first line from the page's left edge, the right margin from
@@ -490,6 +493,7 @@ struct fset {
   unsigned char fam, pt, sty;           /* what was asked */
   unsigned char h, base, under;
   unsigned char synth;                  /* bold drawn from the plain letters */
+  unsigned char outl;                   /* outlined: drawn hollow, 2 pixels wider */
   unsigned short stride;
   unsigned long pos;
   unsigned short __far *offs;           /* 225 words */
@@ -752,9 +756,16 @@ get_set(const struct st *s)
   struct fsize *z;
   int fd;
   long base;
+  struct st q;
+  if(s->sty & (S_SUPER | S_SUB)) {      /* raised or lowered: two thirds the size */
+    q = *s;
+    q.pt = s->pt * 2 / 3 < 6 ? 6 : s->pt * 2 / 3;
+    q.sty &= ~(S_SUPER | S_SUB);
+    s = &q;
+  }
   for(i = 0; i < nfs; ++i) {
     f = &fs[i];
-    if(f->fam == s->fam && f->pt == s->pt && f->sty == (s->sty & S_BOLD)) {
+    if(f->fam == s->fam && f->pt == s->pt && f->sty == (s->sty & (S_BOLD | S_OUTLINE))) {
       f->used = ++clock_use;
       return f;
     }
@@ -789,7 +800,8 @@ get_set(const struct st *s)
   memset(f, 0, sizeof(*f));
   f->fam = s->fam;
   f->pt = s->pt;
-  f->sty = s->sty & S_BOLD;
+  f->sty = s->sty & (S_BOLD | S_OUTLINE);
+  f->outl = (s->sty & S_OUTLINE) != 0;
   if(z == NULL) {
     return sys_set(f, s);
   }
@@ -858,7 +870,7 @@ cwidth(struct fset *f, unsigned char c)
     return 0;
   }
   k = c - 32;
-  return (unsigned char)(f->offs[k + 1] - f->offs[k]) + f->synth;
+  return (unsigned char)(f->offs[k + 1] - f->offs[k]) + f->synth + 2 * f->outl;
 }
 
 /*---------------------------------------------------------------------------*/
@@ -930,22 +942,26 @@ put8(short x, unsigned short y, unsigned char b)
    the row's address worked out once (no multiply per byte, which on the
    8088 costs more than the drawing) */
 static void
-glyph(struct fset *f, unsigned char sty, unsigned short x, unsigned short y,
-      unsigned char c)
+glyph1(struct fset *f, unsigned char sty, short x, short y, unsigned char c,
+       unsigned char clear, unsigned short ylo, unsigned short yhi)
 {
   unsigned short o, w, i, v;
   unsigned char r, n, s, xb, last, bold;
   short px;
   unsigned char __far *row;
   unsigned char __far *q;
-  if(c <= 32 || f == NULL || !get_strip(f) || y >= ph) {
-    return;
-  }
   o = f->offs[c - 32];
   w = f->offs[c - 31] - o;
   bold = f->synth;
-  q = bm + y * wc;
-  for(r = 0, row = f->strip; r < f->h && y + r < ph; ++r, row += f->stride, q += wc) {
+  if(yhi > ph) {
+    yhi = ph;
+  }
+  q = NULL;
+  for(r = 0, row = f->strip; r < f->h; ++r, row += f->stride) {
+    if(y + r < (short)ylo || y + r >= (short)yhi) {
+      continue;
+    }
+    q = q == NULL ? bm + (unsigned short)(y + r) * wc : q + wc;   /* (rows in a row) */
     px = x;
     if(sty & S_ITALIC) {
       px += ((int)f->base - r) / 3;
@@ -969,6 +985,13 @@ glyph(struct fset *f, unsigned char sty, unsigned short x, unsigned short y,
       if(bold) {
         v |= v >> 1;
       }
+      if(clear) {
+        q[xb] &= ~(v >> 8);
+        if(xb + 1 < wc) {
+          q[xb + 1] &= ~(unsigned char)v;
+        }
+        continue;
+      }
       q[xb] |= v >> 8;
       if((v & 0xff) && xb + 1 < wc) {
         q[xb + 1] |= (unsigned char)v;
@@ -984,6 +1007,29 @@ glyph(struct fset *f, unsigned char sty, unsigned short x, unsigned short y,
       }
     }
   }
+}
+static void
+glyph(struct fset *f, unsigned char sty, unsigned short x, unsigned short y,
+      unsigned char c)
+{
+  if(c <= 32 || f == NULL || !get_strip(f) || y >= ph) {
+    return;
+  }
+  if(f->outl) {                         /* outlined: around, then hollowed */
+    glyph1(f, sty, x, y, c, 0, y, y + f->h);
+    glyph1(f, sty, x + 2, y, c, 0, y, y + f->h);
+    glyph1(f, sty, x + 1, y - 1, c, 0, y, y + f->h);
+    glyph1(f, sty, x + 1, y + 1, c, 0, y, y + f->h);
+    glyph1(f, sty, x + 1, y, c, 1, y, y + f->h);
+    return;
+  }
+  glyph1(f, sty, x, y, c, 0, 0, ph);
+}
+/* raised (superscript, negative) or lowered (subscript) */
+static short
+vshift(const struct fset *f, unsigned char sty)
+{
+  return sty & S_SUPER ? -(short)(f->base / 2) : sty & S_SUB ? (short)(f->base / 3) : 0;
 }
 /* a line of w pixels at x, y: underline */
 static void
@@ -1012,6 +1058,7 @@ static unsigned char lrm[MAXL + 1];     /* and one more to the first lrm spaces 
 static unsigned long ljl[MAXL + 1];     /* the spaces before this one */
 static unsigned char nv;                /* lines in the view, the last cut */
 static unsigned long cur;               /* the cursor */
+static unsigned long sel = NONE;        /* the selection's other end; NONE: none */
 static unsigned short want;             /* its x, kept going up and down */
 static unsigned short curx;
 static unsigned char curl;              /* its line */
@@ -1160,7 +1207,9 @@ measure(unsigned char j)
   struct st t = lst[j];
   unsigned char first = p != NONE && para_start(p, &t);
   struct fset *f = get_set(&t);
-  unsigned char up = f ? f->base : 8, down = f ? f->h - f->base : 2, c, tabs = 0;
+  short v0 = f ? f->h - f->base + vshift(f, t.sty) : 2;
+  unsigned char up = f ? f->base - vshift(f, t.sty) : 8;
+  unsigned char down = v0 > 0 ? v0 : 0, c, tabs = 0;
   unsigned short b, o, x, x0, xv, sp = 0, spv = 0, right;
   x0 = first ? t.r.indent : t.r.left;
   x = xv = x0;
@@ -1175,8 +1224,9 @@ measure(unsigned char j)
       if(ISCODE(c)) {
         p += read_code(&b, &o, &t) - 1;
         if((f = get_set(&t)) != NULL) {
-          if(f->base > up) up = f->base;
-          if(f->h - f->base > down) down = f->h - f->base;
+          short v = vshift(f, t.sty);
+          if(f->base - v > up) up = f->base - v;
+          if(f->h - f->base + v > down) down = f->h - f->base + v;
         }
         continue;
       }
@@ -1238,6 +1288,38 @@ line_start(unsigned long p, struct st *s0)
     s = t;
   }
 }
+/* rows y0 .. y1 - 1, pixels xa .. xb - 1 inverted (the selection) */
+static unsigned short x_of(unsigned char j, unsigned long p, struct st *s);
+static void
+invert(unsigned short y0, unsigned short y1, unsigned short xa, unsigned short xb)
+{
+  unsigned char ba, bb, ma, mb, i;
+  unsigned char __far *q;
+  if(xb > pw) {
+    xb = pw;
+  }
+  if(xa >= xb) {
+    return;
+  }
+  ba = xa >> 3;
+  bb = (xb - 1) >> 3;
+  ma = 0xff >> (xa & 7);
+  mb = 0xff << (7 - ((xb - 1) & 7));
+  for(q = bm + y0 * wc; y0 < y1; ++y0, q += wc) {
+    if(ba == bb) {
+      q[ba] ^= ma & mb;
+    } else {
+      q[ba] ^= ma;
+      for(i = ba + 1; i < bb; ++i) {
+        q[i] ^= 0xff;
+      }
+      q[bb] ^= mb;
+    }
+    if(ink[y0] < bb + 1) {
+      ink[y0] = bb + 1;
+    }
+  }
+}
 /* line j drawn again: its rows cleared, its letters and underlines put */
 static void
 draw_line(unsigned char j)
@@ -1291,7 +1373,7 @@ draw_line(unsigned char j)
         k += lq[j] + (nsp++ < lrm[j]);
       }
       if(f != NULL && c >= 32) {
-        unsigned short top = y0 + lb[j] - f->base;
+        unsigned short top = y0 + lb[j] - f->base + vshift(f, s.sty);
         if(c > ' ') {
           glyph(f, s.sty, x, top, c);
         }
@@ -1302,6 +1384,18 @@ draw_line(unsigned char j)
       x += k;
       ++p;
       ++o;
+    }
+  }
+  if(sel != NONE && sel != cur) {        /* the selected part shown inverted */
+    unsigned long a = sel < cur ? sel : cur, b = sel < cur ? cur : sel;
+    e = ls[j + 1] == NONE ? len : ls[j + 1];
+    if(a < e && b > ls[j]) {
+      unsigned short xa = a <= ls[j] ? lx[j] : x_of(j, a, NULL);
+      unsigned short xb = x_of(j, b < e ? b : e, NULL);
+      if(b >= e && ls[j + 1] != NONE) {
+        xb += 4;                        /* on into the next line */
+      }
+      invert(y0, y1, xa, xb);
     }
   }
   for(y = y0; y < y1; ++y) {
@@ -1766,7 +1860,8 @@ typed(unsigned char c)
   atend = e == NONE ? cur == len : (cur + 1 == e && char_at(cur) == '\n');
   fast = atend && c >= ' ' && f != NULL && x + cwidth(f, c) <= pw - s.r.right
          && (s.r.align == A_LEFT || s.r.align == A_JUST)
-         && f->base <= lb[r] && f->h - f->base <= lh[r] - lb[r]
+         && f->base - vshift(f, s.sty) <= lb[r]
+         && f->h - f->base + vshift(f, s.sty) <= lh[r] - lb[r]
          && ly[r] + lh[r] <= ph;
   if(!insert_at(cur, c)) {
     return;
@@ -1780,7 +1875,7 @@ typed(unsigned char c)
     unsigned short top;
     unsigned char w;
     f = get_set(&s);                    /* the cache may have changed since */
-    top = ly[r] + lb[r] - f->base;
+    top = ly[r] + lb[r] - f->base + vshift(f, s.sty);
     w = cwidth(f, c);
     glyph(f, s.sty, x, top, c);
     if(s.sty & S_UNDER) {
@@ -1869,6 +1964,10 @@ format(unsigned char what)
   case 'b': now.sty ^= S_BOLD; break;
   case 'i': now.sty ^= S_ITALIC; break;
   case 'u': now.sty ^= S_UNDER; break;
+  case 'o': now.sty ^= S_OUTLINE; break;
+  case 'r': now.sty = (now.sty ^ S_SUPER) & ~S_SUB; break;
+  case 'd': now.sty = (now.sty ^ S_SUB) & ~S_SUPER; break;
+  case 't': now.sty = 0; break;
   case 'f': now.fam = (now.fam + 1) % NFAM; break;
   case 's': {
       static const unsigned char pts[] = {9, 10, 12, 14, 18, 24};
@@ -1955,6 +2054,7 @@ join(unsigned long nl)
   struct st t;
   unsigned long top = ls[0];
   unsigned char k;
+  sel = NONE;
   code_at(nl + 1, &t);
   pin_next(nl + 1 + RLEN, &t.r);
   for(k = 0; k <= RLEN; ++k) {
@@ -1973,6 +2073,7 @@ set_ruler(const struct ruler *r)
   while(q > 0 && char_at(q - 1) != '\n') {
     --q;
   }
+  sel = NONE;                           /* (positions move) */
   t = state_at(q);
   para_start(q, &t);
   if(memcmp(&t.r, r, sizeof(*r)) == 0) {
@@ -2007,12 +2108,309 @@ set_ruler(const struct ruler *r)
   modified = 1;
   refresh(top);
 }
+/*---------------------------------------------------------------------------*/
+/* The selection (from sel to the cursor), cut, copy and paste. The
+   desktop's clipboard gets the plain letters, for any program; the word
+   processor keeps the same text with its codes, and pastes that while
+   the clipboard still holds what it put there. */
+
+static unsigned char __far *rich;       /* the copy with its codes */
+static unsigned short nrich, rich_ver;
+
+static unsigned char
+sel_range(unsigned long *a, unsigned long *b)
+{
+  if(sel == NONE || sel == cur) {
+    return 0;
+  }
+  *a = sel < cur ? sel : cur;
+  *b = sel < cur ? cur : sel;
+  return 1;
+}
+/* the lines from position p0 to p1 drawn again (the selection changed) */
+static void
+sel_redraw(unsigned long p0, unsigned long p1)
+{
+  unsigned char ra, rb, j;
+  unsigned long t;
+  if(p0 > p1) {
+    t = p0; p0 = p1; p1 = t;
+  }
+  ra = p0 < ls[0] ? 0 : row_of(p0);
+  rb = row_of(p1);
+  if(ra == 255) {
+    return;                             /* below the view */
+  }
+  if(rb == 255) {
+    rb = p1 < ls[0] ? 255 : nv > 0 ? nv - 1 : 0;
+    if(rb == 255) {
+      return;
+    }
+  }
+  for(j = ra; j <= rb && j < nv; ++j) {
+    draw_line(j);
+  }
+}
+static void
+sel_clear(void)
+{
+  unsigned long a, b;
+  if(sel_range(&a, &b)) {
+    sel = NONE;
+    sel_redraw(a, b);
+  }
+  sel = NONE;
+}
+/* the font in force at p (the code at p not counted) */
+static struct st
+font_at(unsigned long p)
+{
+  return state_at(p);
+}
+/* bytes a .. b - 1 taken out; the text after them keeps its font, the
+   paragraphs after keep their rulers, a ruler left inside a paragraph
+   goes */
+static void
+cut_range(unsigned long a, unsigned long b)
+{
+  struct st fb, fa, t;
+  unsigned long q, top = ls[0], k;
+  unsigned char c[CODE];
+  if(a >= b) {
+    return;
+  }
+  fb = state_at(b);                     /* the font after the part */
+  for(q = b; q > 0 && char_at(q - 1) != '\n'; --q) ;
+  t = state_at(q);
+  para_start(q, &t);                    /* the ruler of b's paragraph */
+  pin_next(b, &t.r);                    /* the paragraphs after keep it */
+  for(k = b - a; k; --k) {
+    delete_at(a);
+  }
+  if(a < len && char_at(a) == RULER && a > 0 && char_at(a - 1) != '\n') {
+    for(k = 0; k < RLEN; ++k) {         /* a ruler inside a paragraph: gone */
+      delete_at(a);
+    }
+  }
+  q = a;
+  if((q == 0 || char_at(q - 1) == '\n') && q < len && char_at(q) == RULER) {
+    q += RLEN;                          /* (after the ruler opening a paragraph) */
+  }
+  fa = state_at(q);
+  if(!font_eq(&fa, &fb) && !(q < len && char_at(q) == ESC)) {
+    c[0] = ESC; c[1] = fb.fam + 32; c[2] = fb.pt + 32; c[3] = fb.sty + 64; c[4] = END;
+    for(k = 0; k < CODE && insert_at(q + k, c[k]); ++k) ;
+  }
+  cur = a;
+  sel = NONE;
+  modified = 1;
+  refresh(top > a ? a : top);
+  cursor_show();                        /* the cursor's line and x known again */
+  cursor_off();
+}
+/* the selection to the clipboards; 0: none, or no memory */
+static unsigned char
+copy_sel(void)
+{
+  unsigned long a, b, p;
+  unsigned short n = 0, m = 0;
+  unsigned char __far *pl;
+  struct st t;
+  unsigned char k;
+  if(!sel_range(&a, &b)) {
+    return 0;
+  }
+  if(b - a > 60000UL) {
+    message = "Too much to copy";
+    return 0;
+  }
+  if(rich != NULL) {
+    fmemfree(rich);
+    rich = NULL;
+  }
+  rich = fmemalloc((unsigned short)(b - a) + CODE);
+  pl = fmemalloc((unsigned short)(b - a) + 1);
+  if(rich == NULL || pl == NULL) {
+    if(pl != NULL) fmemfree(pl);
+    message = "No memory";
+    return 0;
+  }
+  t = font_at(a);                       /* the font it starts with */
+  rich[0] = ESC; rich[1] = t.fam + 32; rich[2] = t.pt + 32; rich[3] = t.sty + 64; rich[4] = END;
+  n = CODE;
+  for(p = a; p < b; ++p) {
+    unsigned char c = char_at(p);
+    rich[n++] = c;
+    if(ISCODE(c) && (k = code_at(p, &t)) != 0) {
+      for(++p, --k; k && p < b; --k, ++p) {
+        rich[n++] = char_at(p);
+      }
+      --p;
+      continue;
+    }
+    pl[m++] = c;
+  }
+  nrich = n;
+  if(!clip_put(pl, m)) {
+    message = "No memory";
+    fmemfree(pl);
+    return 0;
+  }
+  fmemfree(pl);
+  rich_ver = clip_version();
+  return 1;
+}
+/* the clipboard put in at the cursor (the selection first taken out) */
+static void
+paste(void)
+{
+  const unsigned char __far *src;
+  unsigned short n, i = 0;
+  unsigned char isrich, c, rulers = 0, k, cd[CODE];
+  unsigned long p, top = ls[0];
+  struct st fc, t, pr;
+  unsigned long a, b;
+  if(sel_range(&a, &b)) {
+    cut_range(a, b);
+  }
+  isrich = rich != NULL && clip_version() == rich_ver;
+  if(isrich) {
+    src = rich;
+    n = nrich;
+  } else {
+    n = clip_get(&src);
+  }
+  if(n == 0) {
+    return;
+  }
+  if((cur == 0 || char_at(cur - 1) == '\n') && cur < len && char_at(cur) == RULER) {
+    cur += RLEN;                        /* the paragraph's ruler stays first */
+  }
+  x_of(curl, cur, &fc);                 /* the font at the cursor */
+  for(p = cur; p > 0 && char_at(p - 1) != '\n'; --p) ;
+  pr = state_at(p);
+  para_start(p, &pr);                   /* its paragraph's ruler */
+  p = cur;
+  if(isrich && n > CODE && src[CODE] == RULER && !(p == 0 || char_at(p - 1) == '\n')) {
+    i = CODE + RLEN;                    /* (not in the middle of a paragraph) */
+    if(!insert_at(p++, src[0]) || !insert_at(p++, src[1]) || !insert_at(p++, src[2])
+       || !insert_at(p++, src[3]) || !insert_at(p++, src[4])) {
+      goto full;
+    }
+  }
+  for(; i < n; ++i) {
+    c = src[i];
+    if(!isrich && c != '\n' && c != '\t' && c < 32) {
+      continue;                         /* plain text: no control bytes */
+    }
+    if(c == RULER) {
+      rulers = 1;
+    }
+    if(!insert_at(p++, c)) {
+      goto full;
+    }
+  }
+  if(isrich) {                          /* the font after it as before */
+    t = state_at(p);
+    if(!font_eq(&t, &fc)) {
+      cd[0] = ESC; cd[1] = fc.fam + 32; cd[2] = fc.pt + 32; cd[3] = fc.sty + 64; cd[4] = END;
+      for(k = 0; k < CODE; ++k) {
+        if(!insert_at(p++, cd[k])) {
+          goto full;
+        }
+      }
+    }
+    if(rulers) {
+      pin_next(p, &pr.r);               /* the paragraphs after keep theirs */
+    }
+  }
+  cur = p;
+  sel = NONE;
+  modified = 1;
+  refresh(top);
+  return;
+full:
+  message = "Memory full";
+  cur = p;
+  refresh(top);
+}
+/* a style, font or size given to the whole selection: the codes inside
+   changed in place, one at its start, one at its end for what follows */
+static void
+format_sel(unsigned char what)
+{
+  static const unsigned char pts[] = {9, 10, 12, 14, 18, 24};
+  unsigned long a, b, p, top = ls[0];
+  struct st sa, sb, t;
+  unsigned char k, n, v, cd[CODE];
+  if(!sel_range(&a, &b)) {
+    return;
+  }
+  sa = state_at(a);
+  sb = state_at(b);
+  for(k = 0; k < sizeof(pts) && pts[k] <= sa.pt; ++k) ;
+  v = what == 'b' ? !(sa.sty & S_BOLD) : what == 'i' ? !(sa.sty & S_ITALIC) :
+      what == 'u' ? !(sa.sty & S_UNDER) : what == 'o' ? !(sa.sty & S_OUTLINE) :
+      what == 'r' ? !(sa.sty & S_SUPER) : what == 'd' ? !(sa.sty & S_SUB) :
+      what == 'f' ? (sa.fam + 1) % NFAM : what == 's' ? (k < sizeof(pts) ? pts[k] : pts[0]) : 0;
+#define CHANGE(x) do { \
+    switch(what) { \
+    case 'b': x.sty = v ? x.sty | S_BOLD : x.sty & ~S_BOLD; break; \
+    case 'i': x.sty = v ? x.sty | S_ITALIC : x.sty & ~S_ITALIC; break; \
+    case 'u': x.sty = v ? x.sty | S_UNDER : x.sty & ~S_UNDER; break; \
+    case 'o': x.sty = v ? x.sty | S_OUTLINE : x.sty & ~S_OUTLINE; break; \
+    case 'r': x.sty = v ? (x.sty | S_SUPER) & ~S_SUB : x.sty & ~S_SUPER; break; \
+    case 'd': x.sty = v ? (x.sty | S_SUB) & ~S_SUPER : x.sty & ~S_SUB; break; \
+    case 't': x.sty = 0; break; \
+    case 'f': x.fam = v; break; \
+    case 's': x.pt = v; break; \
+    } } while(0)
+  for(p = a; p < b; ++p) {              /* the codes inside: changed in place */
+    if(char_at(p) == ESC && (n = code_at(p, &t)) == CODE) {
+      unsigned short o, bl;
+      CHANGE(t);
+      bl = find(p + 1, &o); blk[bl][o] = t.fam + 32;
+      bl = find(p + 2, &o); blk[bl][o] = t.pt + 32;
+      bl = find(p + 3, &o); blk[bl][o] = t.sty + 64;
+      p += CODE - 1;
+    } else if(char_at(p) == RULER && code_at(p, &t)) {
+      p += RLEN - 1;
+    }
+  }
+  xc_ok = 0;
+  cd[0] = ESC; cd[4] = END;
+  cd[1] = sb.fam + 32; cd[2] = sb.pt + 32; cd[3] = sb.sty + 64;     /* after: as before */
+  p = b;
+  if((p == 0 || char_at(p - 1) == '\n') && p < len && char_at(p) == RULER) {
+    p += RLEN;                          /* (after the ruler opening a paragraph) */
+  }
+  for(k = 0; k < CODE; ++k) {
+    insert_at(p + k, cd[k]);
+  }
+  if((a == 0 || char_at(a - 1) == '\n') && char_at(a) == RULER) {
+    a += RLEN;                          /* the ruler stays first */
+  }
+  CHANGE(sa);
+  cd[1] = sa.fam + 32; cd[2] = sa.pt + 32; cd[3] = sa.sty + 64;
+  for(k = 0; k < CODE; ++k) {
+    insert_at(a + k, cd[k]);
+  }
+  if(sel > cur) {                       /* the selection over the same letters */
+    sel += CODE;
+  } else {
+    cur += CODE;
+  }
+  modified = 1;
+  refresh(top > a ? a : top);
+#undef CHANGE
+}
 static struct ruler shown;             /* the ruler bar shows this one */
 static unsigned char shown_ok, grab;    /* grab: 1 left, 2 first line, 3 right, 4 + tab */
 static unsigned char rtf = 1;           /* the file is RTF */
 static void
 start_over(void)
 {
+  sel = NONE;
   if(!start_text()) {
     message = "No memory";
   }
@@ -2091,6 +2489,9 @@ out_font(const struct st *t)
   if(t->sty & S_BOLD) outs("\\b");
   if(t->sty & S_ITALIC) outs("\\i");
   if(t->sty & S_UNDER) outs("\\ul");
+  if(t->sty & S_OUTLINE) outs("\\outl");
+  if(t->sty & S_SUPER) outs("\\super");
+  if(t->sty & S_SUB) outs("\\sub");
   out(' ');
 }
 /* the text area stands for an A4 page, 11906 twips wide (no page margins
@@ -2443,6 +2844,10 @@ word(const char *w, long v, unsigned char has)
   else if(!strcmp(w, "i")) R->now.sty = has && v == 0 ? R->now.sty & ~S_ITALIC : R->now.sty | S_ITALIC;
   else if(!strcmp(w, "ul")) R->now.sty = has && v == 0 ? R->now.sty & ~S_UNDER : R->now.sty | S_UNDER;
   else if(!strcmp(w, "ulnone")) R->now.sty &= ~S_UNDER;
+  else if(!strcmp(w, "outl")) R->now.sty = has && v == 0 ? R->now.sty & ~S_OUTLINE : R->now.sty | S_OUTLINE;
+  else if(!strcmp(w, "super")) R->now.sty = (R->now.sty | S_SUPER) & ~S_SUB;
+  else if(!strcmp(w, "sub")) R->now.sty = (R->now.sty | S_SUB) & ~S_SUPER;
+  else if(!strcmp(w, "nosupersub")) R->now.sty &= ~(S_SUPER | S_SUB);
   else if(!strcmp(w, "pard")) {
     R->li = R->ri = R->fi = 0;
     R->align = A_LEFT;
@@ -2591,6 +2996,7 @@ load(char *name)
     return;
   }
   start_text();
+  sel = NONE;
   lb_ = 0;
   ion = iop = 0;
   c = in();
@@ -2679,12 +3085,12 @@ line_down(void)
 }
 static void ruler_show(void);
 static char fontmsg[24];
-static void
-key(ctk_arch_key_t k)
+/* the cursor moved by key k; 1: keep the x wanted (up and down) */
+static unsigned char
+move_key(ctk_arch_key_t k)
 {
   unsigned char r, keep = 0;
   struct st s;
-  cursor_off();
   switch(k) {
   case CH_CURS_LEFT:
     for(;;) {                           /* codes stepped over */
@@ -2734,13 +3140,81 @@ key(ctk_arch_key_t k)
   case CH_END:
     cur = ls[curl + 1] == NONE ? len : ls[curl + 1] - 1;
     break;
+  }
+  return keep;
+}
+static void
+key(ctk_arch_key_t k)
+{
+  unsigned char r, keep = 0;
+  unsigned long a, b;
+  struct st s;
+  cursor_off();
+  if(k >= CH_SHIFT_UP && k <= CH_SHIFT_END) {
+    static const ctk_arch_key_t to[] = {
+      CH_CURS_UP, CH_CURS_DOWN, CH_CURS_LEFT, CH_CURS_RIGHT, CH_HOME, CH_END
+    };
+    unsigned long old = cur;
+    if(sel == NONE) {
+      sel = cur;                        /* the selection starts here */
+    }
+    keep = move_key(to[k - CH_SHIFT_UP]);
+    cur = out_of_code(cur);
+    cursor_show();                      /* (the view may move) */
+    cursor_off();
+    sel_redraw(old, cur);
+    goto shown;
+  }
+  if(sel == cur) {
+    sel = NONE;                         /* nothing selected */
+  }
+  switch(k) {
+  case CH_CURS_LEFT:
+  case CH_CURS_RIGHT:
+  case CH_CURS_UP:
+  case CH_CURS_DOWN:
+  case CH_PGUP:
+  case CH_PGDN:
+  case CH_HOME:
+  case CH_END:
+    sel_clear();
+    keep = move_key(k);
+    break;
+  case 0x01:                            /* Ctrl-A: everything selected */
+    sel = 0;
+    cur = len;
+    cursor_show();
+    cursor_off();
+    sel_redraw(ls[0], len);
+    break;
+  case 0x03:                            /* Ctrl-C */
+    if(copy_sel()) {
+      message = "Copied";
+    }
+    break;
+  case 0x18:                            /* Ctrl-X */
+    if(copy_sel() && sel_range(&a, &b)) {
+      cut_range(a, b);
+      message = "Cut";
+    }
+    break;
+  case 0x16:                            /* Ctrl-V */
+    paste();
+    break;
   case CH_ENTER:
+    if(sel_range(&a, &b)) {
+      cut_range(a, b);                  /* what is typed takes the selection's place */
+    }
     typed('\n');
     break;
   case CH_TAB:
+    if(sel_range(&a, &b)) {
+      cut_range(a, b);
+    }
     typed('\t');
     break;
   case CH_ESC:
+    sel_clear();
     if(grab) {
       grab = 0;                         /* the mark taken stays */
       message = " ";
@@ -2765,6 +3239,10 @@ key(ctk_arch_key_t k)
     }
     break;
   case CH_DEL:
+    if(sel_range(&a, &b)) {
+      cut_range(a, b);
+      break;
+    }
     if(code_before(cur, &s)) {
       cur -= CODE;                      /* a font code before: it goes */
       erased(cur, CODE);
@@ -2781,6 +3259,10 @@ key(ctk_arch_key_t k)
     }
     break;
   case CH_DELFWD:
+    if(sel_range(&a, &b)) {
+      cut_range(a, b);
+      break;
+    }
     while(char_at(cur) == RULER && cur + RLEN < len && code_at(cur, &s)) {
       cur += RLEN;                      /* the letter after the ruler */
     }
@@ -2792,22 +3274,27 @@ key(ctk_arch_key_t k)
       erased(cur, 1);
     }
     break;
-  case 0x02:                            /* Ctrl-B */
-    format('b');
-    break;
-  case 0x0b:                            /* Ctrl-K */
-    format('i');
-    break;
-  case 0x15:                            /* Ctrl-U */
-    format('u');
-    break;
-  case 0x06:                            /* Ctrl-F */
-    format('f');
-    break;
-  case 0x07:                            /* Ctrl-G */
-    format('s');
+  case 0x02:                            /* Ctrl-B bold */
+  case 0x0b:                            /* Ctrl-K italic */
+  case 0x15:                            /* Ctrl-U underline */
+  case 0x0c:                            /* Ctrl-L outline */
+  case 0x12:                            /* Ctrl-R superscript */
+  case 0x04:                            /* Ctrl-D subscript */
+  case 0x14:                            /* Ctrl-T plain */
+  case 0x06:                            /* Ctrl-F the next font */
+  case 0x07: {                          /* Ctrl-G the next size */
+      static const unsigned char kk[] = {0x02, 0x0b, 0x15, 0x0c, 0x12, 0x04, 0x14, 0x06, 0x07};
+      static const char wh[] = "biuordtfs";
+      for(r = 0; kk[r] != k; ++r) ;
+      if(sel_range(&a, &b)) {
+        format_sel(wh[r]);              /* the whole selection */
+      } else {
+        format(wh[r]);                  /* from the cursor on */
+      }
+    }
     break;
   case 0x0f:                            /* Ctrl-O */
+    sel = NONE;
     dialog = 1;
     filedlg_open("Open a file", "Open", filename);
     break;
@@ -2815,15 +3302,20 @@ key(ctk_arch_key_t k)
     save();
     break;
   case 0x0e:                            /* Ctrl-N */
+    sel = NONE;
     start_over();
     filename[0] = 0;
     break;
   default:
     if((k >= 32 && k < 127) || (k >= 0xa0 && k <= 0xff)) {   /* Latin-1 */
+      if(sel_range(&a, &b)) {
+        cut_range(a, b);
+      }
       typed((unsigned char)k);
     }
     break;
   }
+shown:
   if(cur > len) {
     cur = len;
   }
@@ -2834,7 +3326,7 @@ key(ctk_arch_key_t k)
     want = curx;
   }
   update();
-  if(k == 0x06 || k == 0x07) {          /* the font and size now */
+  if((k == 0x06 || k == 0x07) && sel == NONE) {      /* the font and size now */
     const char *n;
     char *q = fontmsg;
     struct fset *f;
@@ -3032,13 +3524,38 @@ ruler_click(unsigned short x, unsigned char y)
   }
   status();
 }
-/* a click in the text: the cursor there */
-static void
-click(void)
+/* the pointer: a click in the text puts the cursor there, held down and
+   moved it selects; on the ruler it takes and puts marks */
+static unsigned char dragging;
+static unsigned char
+at_pointer(int *py, unsigned long *p)
 {
   int y = (int)ctk_mouse_y() - (int)(window.y + 4) * ch;
   int x = (int)ctk_mouse_x() - (window.x + 1) * 8;
   unsigned char j;
+  *py = y;
+  if(x < 0 || x >= (int)pw || y < 0) {
+    return 0;
+  }
+  for(j = 0; j < nv && ls[j] != NONE; ++j) {
+    if((unsigned short)y >= ly[j] && (unsigned short)y < ly[j] + lh[j]) {
+      *p = at_x(j, (unsigned short)x);
+      return 1;
+    }
+  }
+  if(j > 0 && (unsigned short)y >= ly[j - 1]) {
+    *p = ls[j] == NONE ? len : ls[j];   /* below the last line */
+    return 1;
+  }
+  return 0;
+}
+static void
+click(void)
+{
+  int y;
+  unsigned long p;
+  int x = (int)ctk_mouse_x() - (window.x + 1) * 8;
+  unsigned char in = at_pointer(&y, &p);
   if(x < 0 || x >= (int)pw) {
     return;
   }
@@ -3049,19 +3566,46 @@ click(void)
   if(grab) {                            /* a tab taken off the ruler: gone */
     ruler_drop();
   }
-  if(y < 0) {
+  if(!in) {
     return;
   }
-  for(j = 0; j < nv && ls[j] != NONE; ++j) {
-    if((unsigned short)y >= ly[j] && (unsigned short)y < ly[j] + lh[j]) {
-      cursor_off();
-      cur = at_x(j, (unsigned short)x);
-      cursor_show();
-      ruler_show();
-      want = curx;
-      update();
-      return;
-    }
+  cursor_off();
+  sel_clear();
+  cur = out_of_code(p);
+  sel = cur;                            /* held down and moved: selecting */
+  dragging = 1;
+  cursor_show();
+  ruler_show();
+  want = curx;
+  update();
+}
+static void
+drag(void)
+{
+  int y;
+  unsigned long p, old = cur;
+  if(!dragging || !at_pointer(&y, &p)) {
+    return;
+  }
+  p = out_of_code(p);
+  if(p == cur) {
+    return;
+  }
+  cursor_off();
+  cur = p;
+  cursor_show();
+  cursor_off();
+  sel_redraw(old, cur);
+  cursor_show();
+  want = curx;
+  update();
+}
+static void
+release(void)
+{
+  dragging = 0;
+  if(sel == cur) {
+    sel = NONE;
   }
 }
 
@@ -3209,7 +3753,11 @@ EK_EVENTHANDLER(wp_eventhandler, ev, data)
   } else if(ev == ctk_signal_pointer_button) {
     if(data != 0) {
       click();
+    } else {
+      release();
     }
+  } else if(ev == ctk_signal_pointer_move) {
+    drag();
   } else if(ev == ctk_signal_widget_activate) {
     CTK_WIDGET_FOCUS(&window, NULL);    /* Enter goes back to the text */
     if(data == (ek_data_t)&openbutton) {
@@ -3228,6 +3776,8 @@ EK_EVENTHANDLER(wp_eventhandler, ev, data)
       key(0x06);
     } else if(data == (ek_data_t)&sizebutton) {
       key(0x07);
+    } else if(data == (ek_data_t)&canvas || data == (ek_data_t)&rulerbar) {
+      key(CH_ENTER);                    /* the pointer over the text took the focus */
     }
   } else if(ev == ctk_signal_window_close && data == (ek_data_t)&window) {
     if(modified) {

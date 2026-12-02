@@ -236,6 +236,12 @@ static void keyboard_irq(int irq, struct pt_regs *regs)
     else
         mode = SSC;
 
+    /* Alci: the shifts a keyboard adds around the arrows and the keys
+     * above them (E0 2A, E0 36) are not the user's: ignored, so that a
+     * real Shift held with an arrow can be told (below) */
+    if (E0key && (code == 0x2A || code == 0x36))
+	return;
+
     /* --------------Process status keys-------------- */
     if (!(mode & 0xC0)) {  		/* Not a simple scancode or fnkey*/
 #if defined(CONFIG_KEYMAP_DE) || defined(CONFIG_KEYMAP_SE) || defined(CONFIG_KEYMAP_FR) || defined(CONFIG_KEYMAP_ES)
@@ -334,6 +340,17 @@ static void keyboard_irq(int irq, struct pt_regs *regs)
 #endif
 	    }
 	    /* Up=0x37 -> ESC [ A, Down=0x38 -> ESC [ B, etc*/
+#ifdef CONFIG_EMUL_ANSI
+	    /* Alci: with Shift, the arrows, Home and End as xterm sends
+	     * them (ESC [ 1 ; 2 A): a program can select with them */
+	    key = mode + 10;
+	    if (mode && (ModeState & (LSHIFT|RSHIFT)) &&
+		((key >= 'A' && key <= 'D') || key == 'H' || key == 'F')) {
+		Console_conin('1');
+		Console_conin(';');
+		Console_conin('2');
+	    }
+#endif
 	    Console_conin(mode + 10);
 	    return;
 	}
@@ -341,6 +358,23 @@ static void keyboard_irq(int irq, struct pt_regs *regs)
 
     default:
     /* --------------Handle simple scan codes-------------- */
+#ifdef CONFIG_EMUL_ANSI
+	/* Alci: Shift and the keypad's arrows, Home and End (NumLock off,
+	 * the only arrows of an XT keyboard) as Shift and the arrows above */
+	if (!(ModeState & NUM) && (ModeState & (LSHIFT|RSHIFT))) {
+	    key = code == 0x48 ? 'A' : code == 0x50 ? 'B' : code == 0x4D ? 'C' :
+		  code == 0x4B ? 'D' : code == 0x47 ? 'H' : code == 0x4F ? 'F' : 0;
+	    if (key) {
+		Console_conin(ESC);
+		Console_conin('[');
+		Console_conin('1');
+		Console_conin(';');
+		Console_conin('2');
+		Console_conin(key);
+		return;
+	    }
+	}
+#endif
 	if (code == SCAN_DEL && ((ModeState & (CTRL|ALT)) == (CTRL|ALT)))
 	    ctrl_alt_del();
 

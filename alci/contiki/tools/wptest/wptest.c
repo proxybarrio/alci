@@ -27,7 +27,7 @@ check(int step)
     unsigned short cx = curx ? curx - 1 : 0;
     for (y = ly[curl]; y < y1; ++y) mine[y * wc + (cx >> 3)] ^= 0x80 >> (cx & 7);
   }
-  if (step % 97 == 0) {                /* rulers only open paragraphs */
+  if (step % 97 == 0 || getenv("WPRUL")) {                /* rulers only open paragraphs */
     unsigned long q; struct st t;
     for (q = 0; q < len; ++q) {
       if (char_at(q) == RULER) {
@@ -54,7 +54,7 @@ check(int step)
     printf("step %d: canvas differs from row %u (line?) cur %lu len %lu\n", step, y, cur, len);
     for (j = 0; j < nv; ++j) printf("  line %d y %u h %u start %lu\n", j, ly[j], lh[j], ls[j]);
     { unsigned long q; printf("  text: "); for (q = 0; q < len; ++q) { unsigned char c = char_at(q); if (c == ESC) printf("<"); else if (c == END) printf(">"); else if (c < 32) printf("\\%d", c); else putchar(c);} printf("\n"); }
-    { unsigned short x; printf("  mine : "); for (x = 0; x < wc; ++x) printf("%02x", mine[y*wc+x]); printf("\n  fresh: "); for (x = 0; x < wc; ++x) printf("%02x", fresh[y*wc+x]); printf("\n"); }
+    { unsigned short x, yy; for (yy = y; yy < y + 12 && yy < ph; ++yy) { printf("  %3u mine : ", yy); for (x = 0; x < wc; ++x) printf("%02x", mine[yy*wc+x]); printf("\n      fresh: "); for (x = 0; x < wc; ++x) printf("%02x", fresh[yy*wc+x]); printf("\n"); } }
     return 1;
   }
   bm = keep; ink = keepink;
@@ -99,7 +99,21 @@ roundtrip(int seed)
       return 1;
     }
   free(a); free(b);
-  return n1 != n2;
+  if (n1 != n2) return 1;
+  /* everything copied and pasted at the end: the same letters twice, in the same fonts */
+  a = signature(&n1);
+  key(0x01); key(0x03); sel = NONE; cur = len; key(0x16);
+  b = signature(&n2);
+  if (n2 != 2 * n1) { printf("seed %d: pasted %lu letters to %lu\n", seed, n1, n2); return 1; }
+  for (i = 0; i < n2; ++i) {
+    struct sg *x = &a[i % n1], *y = &b[i];
+    if (x->c != y->c || x->fam != y->fam || x->pt != y->pt || x->sty != y->sty) {
+      printf("seed %d: pasted letter %lu differs: %02x %d %d %d / %02x %d %d %d\n", seed, i, x->c, x->fam, x->pt, x->sty, y->c, y->fam, y->pt, y->sty);
+      return 1;
+    }
+  }
+  free(a); free(b);
+  return check(99999);
 }
 
 int
@@ -152,7 +166,9 @@ main(int argc, char **argv)
     else if (r < 90) k = CH_PGDN;
     else if (r < 91) k = CH_HOME;
     else if (r < 92) k = CH_END;
-    else if (r < 96) k = "\x02\x0b\x15\x06\x07\x07\x02\x06"[rand() % 8];
+    else if (r < 94) k = "\x02\x0b\x15\x06\x07\x07\x02\x06\x0c\x12\x04\x14"[rand() % 12];
+    else if (r < 96) { static const unsigned short sk[] = {CH_SHIFT_UP, CH_SHIFT_DOWN, CH_SHIFT_LEFT, CH_SHIFT_RIGHT, CH_SHIFT_HOME, CH_SHIFT_END, CH_SHIFT_LEFT, CH_SHIFT_RIGHT, 0x03, 0x18, 0x16, 0x16, 0x01};
+      k = sk[rand() % 13]; if (k == 0x01 && rand() % 4) k = CH_SHIFT_RIGHT; }
     else if (r < 97) k = CH_TAB;
     else if (r < 98) k = rand() & 1 ? 0x05 : 0x10;
     else if (r < 99) k = 2000;
@@ -169,7 +185,7 @@ main(int argc, char **argv)
       unsigned long q; unsigned char jj;
       printf("before key %u: cur %lu len %lu curl %d\n", k, cur, len, curl);
       for (jj = 0; jj < nv + 1; ++jj) printf(" ls[%d]=%lu lx %u lq %u\n", jj, ls[jj], lx[jj], lq[jj]);
-      for (q = cur > 60 ? cur - 60 : 0; q < cur + 60 && q < len; ++q) { unsigned char c = char_at(q); if (q == cur) printf("|"); if (c < 32 || c > 126) printf("\\%x", c); else putchar(c); }
+      for (q = ls[0]; q < cur + 60 && q < len; ++q) { unsigned char c = char_at(q); if (q == cur) printf("|"); if (c < 32 || c > 126) printf("\\%x", c); else putchar(c); }
       printf("\n");
     }
     key(k);

@@ -522,6 +522,38 @@ key_in(unsigned char c)
   }
   push(c);
 }
+/* The clipboard (desk.h): far memory of its own, in paragraphs */
+static unsigned short clip_seg, clip_n, clip_ver;
+unsigned char
+clip_put(const unsigned char __far *p, unsigned short n)
+{
+  unsigned short seg;
+  unsigned char __far *q;
+  if(_fmemalloc(((unsigned long)n + 16) >> 4, &seg) != 0) {
+    return 0;
+  }
+  if(clip_seg) {
+    _fmemfree(clip_seg);
+  }
+  clip_seg = seg;
+  clip_n = n;
+  ++clip_ver;
+  for(q = (unsigned char __far *)((unsigned long)seg << 16); n; --n) {
+    *q++ = *p++;
+  }
+  return 1;
+}
+unsigned short
+clip_get(const unsigned char __far **p)
+{
+  *p = (const unsigned char __far *)((unsigned long)clip_seg << 16);
+  return clip_seg ? clip_n : 0;
+}
+unsigned short
+clip_version(void)
+{
+  return clip_ver;
+}
 /* for -B: runs the desktop until nothing is left to do or to draw (CTK
    draws in its poll, after the events) */
 static void
@@ -695,6 +727,18 @@ poll_keys(int ms)
       if(d == 'f' || d == 'M') {        /* F6, Alt-M: the pointer from the keys */
         kmode_toggle();
         i += 1;
+        continue;
+      }
+      if(d == '[' && i + 5 < n && b[i + 2] == '1' && b[i + 3] == ';' && b[i + 4] == '2') {
+        switch(b[i + 5]) {              /* Shift and a key: ESC [ 1 ; 2 A */
+        case 'A': push(CH_SHIFT_UP); break;
+        case 'B': push(CH_SHIFT_DOWN); break;
+        case 'C': push(CH_SHIFT_RIGHT); break;
+        case 'D': push(CH_SHIFT_LEFT); break;
+        case 'H': push(CH_SHIFT_HOME); break;
+        case 'F': push(CH_SHIFT_END); break;
+        }
+        i += 5;
         continue;
       }
       if(d == '[' && i + 2 < n) {

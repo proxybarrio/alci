@@ -30,6 +30,12 @@ struct ctk_button { int x; }; struct ctk_label { int w; char *t; }; struct ctk_b
 #define CH_DELFWD 0x8d
 #define CH_ESC 27
 #define CH_TAB 9
+#define CH_SHIFT_UP 1011
+#define CH_SHIFT_DOWN 1012
+#define CH_SHIFT_LEFT 1013
+#define CH_SHIFT_RIGHT 1014
+#define CH_SHIFT_HOME 1015
+#define CH_SHIFT_END 1016
 #define ctk_arch_isprint(c) ((c) >= 32 && (c) < 127)
 #define CTK_WIDGET_REDRAW(w)
 #define CTK_WIDGET_ADD(a,b)
@@ -41,7 +47,7 @@ struct ctk_button { int x; }; struct ctk_label { int w; char *t; }; struct ctk_b
 #define fmemfree(p) free(p)
 #define fmemset memset
 static inline void arg_free(char *a) {}
-static int ctk_signal_keypress = 1, ctk_signal_pointer_button = 2, ctk_signal_widget_activate = 3, ctk_signal_window_close = 4;
+static int ctk_signal_pointer_move = 7, ctk_signal_keypress = 1, ctk_signal_pointer_button = 2, ctk_signal_widget_activate = 3, ctk_signal_window_close = 4;
 #define EK_EVENT_INIT 5
 #define EK_EVENT_REQUEST_EXIT 6
 static void ctk_gfx_bitmap_part(struct ctk_widget *w, unsigned char a, unsigned char b, unsigned char c, unsigned char d) {}
@@ -49,6 +55,11 @@ static int envn(const char *n, int d) { const char *v = getenv(n); return v ? at
 static unsigned char ctk_draw_cellh(void) { return envn("WPC", 8); }
 static void ctk_gfx_bitmap_rows(struct ctk_widget *w) {}
 struct ctk_window *ctk_tabkey_window;
+/* the desktop's clipboard */
+static unsigned char *clipb; static unsigned short clipn, clipv;
+static unsigned char clip_put(const unsigned char *p, unsigned short n) { free(clipb); clipb = malloc(n + 1); memcpy(clipb, p, n); clipn = n; ++clipv; return 1; }
+static unsigned short clip_get(const unsigned char **p) { *p = clipb; return clipb ? clipn : 0; }
+static unsigned short clip_version(void) { return clipv; }
 static void ctk_gfx_scroll_px(unsigned char a, unsigned char b, unsigned char c, unsigned char d, short n) {}
 #include <fcntl.h>
 #include <unistd.h>

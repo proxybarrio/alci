@@ -25,6 +25,12 @@ ctk_arch_key_t ctk_arch_getkey(void);
 #define CH_ALTUP      0x91      /* Alt let go after Alt-Tab */
 #define CH_ALTESC     0x92      /* Alt-Esc: the window in front to the back */
 #define CH_ALTSPACE   0x93      /* Alt-Space: the menu of the window */
+#define CH_SHIFT_UP    0x94     /* Shift and an arrow, Home, End: selecting */
+#define CH_SHIFT_DOWN  0x95
+#define CH_SHIFT_LEFT  0x96
+#define CH_SHIFT_RIGHT 0x97
+#define CH_SHIFT_HOME  0x98
+#define CH_SHIFT_END   0x99
 #define CH_ENTER      '\r'
 #define CH_TAB        '\t'
 #define CH_DEL        0x08

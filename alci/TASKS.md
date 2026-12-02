@@ -720,7 +720,9 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   2026-12-02 in `alci/docs/wp.md`: GeoWrite's engine, the C64 geoWrite's
   ideas; steps 1 to 5 done 2026-12-02: canvas, engine, formatting codes
   and the GEOS fonts, accented letters, paragraphs and the ruler, RTF,
-  the C64 version as the model) Office programs: a word
+  selection, clipboard and the rest of geoWrite's styles, the C64 version
+  as the model; next, all of geoWrite 2.1's functions and the ones added:
+  `alci/docs/wp.md` 3h) Office programs: a word
   processor and a spreadsheet that run on an 8088, at first for
   hard-disk systems. Look for existing free programs that ran on
   8088/8086/80186 and port them before writing new ones. Candidates found
