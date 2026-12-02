@@ -64,7 +64,7 @@ outline, superscript and subscript (3h). Pages: page breaks (F2), the
 page before and after (F7, F8), a header and a footer edited with F9 and
 F10, with fields for the page, the date and the time, and a page dialog
 (F4) for going to a page, the first page's number and a title page (3i,
-3j).
+3j). Ctrl-F searches and replaces (3k).
 `ctk -W` opens it, `ctk -Bw` times it, `tools/wptest` tests its engine on
 the PC. Design and results in `alci/docs/wp.md`.
 

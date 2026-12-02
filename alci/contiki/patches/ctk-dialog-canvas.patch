@@ -1,0 +1,34 @@
+--- a/contiki/ctk/ctk.c
++++ b/contiki/ctk/ctk.c
+@@ -1299,6 +1299,7 @@
+  * \param widget The widget that should be redrawn.
+  */
+ /*-----------------------------------------------------------------------------------*/
++static unsigned char dialog_over;      /* (Alci) the dialog to draw again */
+ static void
+ widget_redraw(struct ctk_widget *widget)
+ {
+@@ -1328,6 +1329,12 @@
+ 		(window == windows ||
+ 		 window == &desktop_window)) {
+ 	ctk_draw_widget(widget, CTK_FOCUS_WINDOW, 0, height);
++      } else if(dialog != NULL && window == windows &&
++		widget->type == CTK_WIDGET_BITMAP) {
++	/* (Alci) the canvas of the window under a dialog drawn (the word
++	   processor's search shows what it finds), the dialog again over it */
++	ctk_draw_widget(widget, CTK_FOCUS_WINDOW, 0, height);
++	dialog_over = 1;
+       }
+     }
+ }
+@@ -2485,6 +2492,10 @@
+       *widgetptr = NULL;
+       ++widgetptr;
+     }
++    if(dialog_over && dialog != NULL) {
++      ctk_draw_dialog(dialog);
++    }
++    dialog_over = 0;
+   }    
+ #ifdef CTK_CONF_ALTTAB_KEY
+   if(switch_sel != NULL && (redraw || switch_draw)) {

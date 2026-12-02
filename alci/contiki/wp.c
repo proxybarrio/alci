@@ -118,6 +118,26 @@ pg_input(ctk_arch_key_t c, struct ctk_textentry *t)
 }
 static void pg_dialog(void);
 
+/* the search dialog (Ctrl-F), geoWrite's: a word to find, its
+   replacement, whole words or any part, all pages or the cursor's page */
+#define FINDLEN 31
+static struct ctk_window fdlg;
+static struct ctk_label flab1 = {CTK_LABEL(0, 0, 8, 1, "Find")};
+static char ftext[FINDLEN + 1];
+static struct ctk_textentry fte = {CTK_TEXTENTRY(8, 0, 20, 1, ftext, FINDLEN)};
+static struct ctk_label flab2 = {CTK_LABEL(0, 1, 8, 1, "Replace")};
+static char rtext[FINDLEN + 1];
+static struct ctk_textentry rte = {CTK_TEXTENTRY(8, 1, 20, 1, rtext, FINDLEN)};
+static struct ctk_label flab3 = {CTK_LABEL(0, 3, 6, 1, "Words")};
+static struct ctk_button fwbut = {CTK_BUTTON(6, 3, 5, "Parts")};
+static struct ctk_label flab4 = {CTK_LABEL(14, 3, 5, 1, "Where")};
+static struct ctk_button fpbut = {CTK_BUTTON(20, 3, 6, "All   ")};
+static struct ctk_button fnext = {CTK_BUTTON(0, 5, 4, "Next")};
+static struct ctk_button frep = {CTK_BUTTON(7, 5, 7, "Replace")};
+static struct ctk_button fall = {CTK_BUTTON(17, 5, 3, "All")};
+static struct ctk_button fback = {CTK_BUTTON(23, 5, 4, "Back")};
+static unsigned char fopen_, fwhole, fpage;
+
 static char filename[FILEDLG_PATHLEN + 1];
 static unsigned char dialog;            /* 1 open, 2 save as */
 static unsigned char modified, quitting, shown_modified = 255;
@@ -2672,14 +2692,11 @@ font_at(unsigned long p)
    paragraphs after keep their rulers, a ruler left inside a paragraph
    goes */
 static void
-cut_range(unsigned long a, unsigned long b)
+cut_part(unsigned long a, unsigned long b)
 {
   struct st fb, fa, t;
-  unsigned long q, top = ls[0], k;
+  unsigned long q, k;
   unsigned char c[CODE];
-  if(a >= b) {
-    return;
-  }
   fb = state_at(b);                     /* the font after the part */
   for(q = b; q > 0 && char_at(q - 1) != '\n'; --q) ;
   t = state_at(q);
@@ -2705,6 +2722,15 @@ cut_range(unsigned long a, unsigned long b)
   cur = a;
   sel = NONE;
   modified = 1;
+}
+static void
+cut_range(unsigned long a, unsigned long b)
+{
+  unsigned long top = ls[0];
+  if(a >= b) {
+    return;
+  }
+  cut_part(a, b);
   refresh(top > a ? a : top);
   cursor_show();                        /* the cursor's line and x known again */
   cursor_off();
@@ -2924,6 +2950,245 @@ format_sel(unsigned char what)
   refresh(top > a ? a : top);
 #undef CHANGE
 }
+/*---------------------------------------------------------------------------*/
+/* Search and replace, as geoWrite 2.1 has it: the letters matched
+   whatever their fonts (codes between them skipped), upper and lower
+   case alike; whole words or any part of one; in all the text or in the
+   cursor's page. Found: selected. */
+
+static unsigned char
+lower(unsigned char c)
+{
+  return (c >= 'A' && c <= 'Z') || (c >= 0xc0 && c <= 0xde && c != 0xd7) ? c + 32 : c;
+}
+static unsigned char
+wordch(unsigned char c)
+{
+  return (c >= '0' && c <= '9') || (lower(c) >= 'a' && lower(c) <= 'z') || c >= 0xc0;
+}
+/* the letter before p, codes skipped; 0 if none */
+static unsigned char
+letter_before(unsigned long p)
+{
+  while(p > 0) {
+    unsigned char c = char_at(p - 1);
+    if(c != END) {
+      return c;
+    }
+    p -= p >= CODE && char_at(p - CODE) == ESC ? CODE : RLEN;
+  }
+  return 0;
+}
+/* the letter at p or after it, codes skipped; 0 if none */
+static unsigned char
+letter_at(unsigned long p)
+{
+  struct st t;
+  unsigned char n;
+  while(p < len && (n = code_at(p, &t)) != 0) {
+    p += n;
+  }
+  return p < len ? char_at(p) : 0;
+}
+/* the search word matched at p (a letter): where the match ends; NONE */
+static unsigned long
+match_at(unsigned long p, unsigned long e)
+{
+  const unsigned char *w = (const unsigned char *)ftext;
+  struct st t;
+  unsigned char n;
+  if(lower(char_at(p)) != lower(*w)) {
+    return NONE;
+  }
+  for(++p, ++w; *w; ++w) {
+    while(p < e && (n = code_at(p, &t)) != 0) {
+      p += n;
+    }
+    if(p >= e || lower(char_at(p)) != lower(*w)) {
+      return NONE;
+    }
+    ++p;
+  }
+  return p;
+}
+/* the next match from p on, before e: its start (NONE: none), *end */
+static unsigned long
+find_from(unsigned long p, unsigned long e, unsigned long *end)
+{
+  struct st t;
+  unsigned char n;
+  unsigned long m;
+  if(ftext[0] == 0) {
+    return NONE;
+  }
+  while(p < e) {
+    if((n = code_at(p, &t)) != 0) {
+      p += n;
+      continue;
+    }
+    if((m = match_at(p, e)) != NONE
+       && (!fwhole || (!wordch(letter_before(p)) && !wordch(letter_at(m))))) {
+      *end = m;
+      return p;
+    }
+    ++p;
+  }
+  return NONE;
+}
+/* where the search goes: all the text, or the cursor's page */
+static void
+find_scope(unsigned long *s, unsigned long *e)
+{
+  *s = 0;
+  *e = len;
+  if(fpage && !hf_on) {
+    struct st st;
+    unsigned short n = lpg[curl < nv ? curl : 0];
+    *s = page_start(n, &st);
+    if(page_start(n + 1, &st) > *s) {
+      *e = page_start(n + 1, &st);
+    }
+  }
+}
+/* the match a .. b shown selected */
+static void
+find_show(unsigned long a, unsigned long b)
+{
+  unsigned long top = ls[0];
+  cursor_off();
+  sel = a;
+  cur = b;
+  if(row_of(a) == 255 || row_of(b) == 255) {
+    top = a;                            /* out of the view: from its line */
+  }
+  refresh(top);
+}
+/* the next match after the cursor (from the scope's start past its
+   end); 0 if none */
+static unsigned char
+find_next(void)
+{
+  unsigned long s, e, a, b, from = cur;
+  find_scope(&s, &e);
+  if(from < s || from > e) {
+    from = s;
+  }
+  a = find_from(from, e, &b);
+  if(a == NONE && from > s) {
+    a = find_from(s, e, &b);            /* round again from the start */
+  }
+  if(a == NONE) {
+    message = "Not found";
+    return 0;
+  }
+  find_show(a, b);
+  return 1;
+}
+/* the match a .. b replaced (no drawing); where the replacement ends */
+static unsigned long
+replace_at(unsigned long a, unsigned long b)
+{
+  unsigned char k;
+  cut_part(a, b);
+  for(k = 0; rtext[k]; ++k) {
+    if(!insert_at(a + k, (unsigned char)rtext[k])) {
+      break;
+    }
+  }
+  return a + k;
+}
+/* the selection replaced if it is a match, then the next one found */
+static void
+find_replace(void)
+{
+  unsigned long a, b, m, top = ls[0];
+  if(sel_range(&a, &b) && find_from(a, b, &m) == a && m == b) {
+    cursor_off();
+    cur = replace_at(a, b);
+    sel = NONE;
+    refresh(top > a ? a : top);
+  }
+  find_next();
+}
+/* every match in the scope replaced; how many said */
+static void
+find_all(void)
+{
+  static char said[24];
+  unsigned long s, e, a, b, top = ls[0], first = NONE;
+  unsigned short n = 0;
+  long d;
+  char *q;
+  find_scope(&s, &e);
+  cursor_off();
+  sel = NONE;
+  for(a = s; (a = find_from(a, e, &b)) != NONE; ++n) {
+    unsigned long l0 = len;
+    if(first == NONE) {
+      first = a;
+    }
+    a = replace_at(a, b);
+    d = (long)len - (long)l0;
+    e += d;
+    if(cur > b) {
+      cur += d;
+    } else if(cur > a) {
+      cur = a;
+    }
+  }
+  if(n == 0) {
+    message = "Not found";
+    return;
+  }
+  refresh(top > first ? first : top);
+  q = said + sizeof(said);
+  *--q = 0;
+  memcpy(q -= 9, " replaced", 9);
+  do {
+    *--q = '0' + n % 10;
+  } while((n /= 10) != 0);
+  message = q;
+}
+static void
+find_dialog(void)
+{
+  unsigned long a, b;
+  if(sel_range(&a, &b) && b - a <= FINDLEN) {     /* a short selection: the word to find */
+    unsigned char k = 0;
+    struct st t;
+    unsigned char n;
+    for(; a < b && k < FINDLEN; ) {
+      if((n = code_at(a, &t)) != 0) {
+        a += n;
+        continue;
+      }
+      ftext[k++] = char_at(a++);
+    }
+    ftext[k] = 0;
+  }
+  fte.xpos = strlen(ftext);
+  rte.xpos = strlen(rtext);
+  fte.state = rte.state = CTK_TEXTENTRY_NORMAL;
+  fwbut.text = fwhole ? "Whole" : "Parts";
+  fpbut.text = fpage ? "Page  " : "All   ";
+  ctk_dialog_new(&fdlg, 28, 6);
+  CTK_WIDGET_ADD(&fdlg, &flab1);
+  CTK_WIDGET_ADD(&fdlg, &fte);
+  CTK_WIDGET_ADD(&fdlg, &flab2);
+  CTK_WIDGET_ADD(&fdlg, &rte);
+  CTK_WIDGET_ADD(&fdlg, &flab3);
+  CTK_WIDGET_ADD(&fdlg, &fwbut);
+  CTK_WIDGET_ADD(&fdlg, &flab4);
+  CTK_WIDGET_ADD(&fdlg, &fpbut);
+  CTK_WIDGET_ADD(&fdlg, &fnext);
+  CTK_WIDGET_ADD(&fdlg, &frep);
+  CTK_WIDGET_ADD(&fdlg, &fall);
+  CTK_WIDGET_ADD(&fdlg, &fback);
+  CTK_WIDGET_FOCUS(&fdlg, &fte);
+  ctk_dialog_open(&fdlg);
+  fopen_ = 1;
+}
+
 static struct ruler shown;             /* the ruler bar shows this one */
 static unsigned char shown_ok, grab;    /* grab: 1 left, 2 first line, 3 right, 4 + tab */
 static unsigned char rtf = 1;           /* the file is RTF */
@@ -3959,6 +4224,9 @@ key(ctk_arch_key_t k)
     }
     typed(hf_on ? F_PAGE : PB);
     break;
+  case 0x06:                            /* Ctrl-F: search and replace */
+    find_dialog();
+    break;
   case CH_F4:                           /* the page dialog */
     sel_clear();
     pg_dialog();
@@ -4067,9 +4335,9 @@ key(ctk_arch_key_t k)
   case 0x12:                            /* Ctrl-R superscript */
   case 0x04:                            /* Ctrl-D subscript */
   case 0x14:                            /* Ctrl-T plain */
-  case 0x06:                            /* Ctrl-F the next font */
+  case 0x11:                            /* Ctrl-Q the next font */
   case 0x07: {                          /* Ctrl-G the next size */
-      static const unsigned char kk[] = {0x02, 0x0b, 0x15, 0x0c, 0x12, 0x04, 0x14, 0x06, 0x07};
+      static const unsigned char kk[] = {0x02, 0x0b, 0x15, 0x0c, 0x12, 0x04, 0x14, 0x11, 0x07};
       static const char wh[] = "biuordtfs";
       for(r = 0; kk[r] != k; ++r) ;
       if(sel_range(&a, &b)) {
@@ -4112,7 +4380,7 @@ shown:
     want = curx;
   }
   update();
-  if((k == 0x06 || k == 0x07) && sel == NONE) {      /* the font and size now */
+  if((k == 0x11 || k == 0x07) && sel == NONE) {      /* the font and size now */
     const char *n;
     char *q = fontmsg;
     struct fset *f;
@@ -4550,6 +4818,42 @@ EK_EVENTHANDLER(wp_eventhandler, ev, data)
     }
     return;
   }
+  if(fopen_) {
+    if(ev == ctk_signal_widget_activate) {
+      if(data == (ek_data_t)&fwbut) {
+        fwhole = !fwhole;
+        fwbut.text = fwhole ? "Whole" : "Parts";
+        CTK_WIDGET_REDRAW(&fwbut);
+      } else if(data == (ek_data_t)&fpbut) {
+        fpage = !fpage;
+        fpbut.text = fpage ? "Page  " : "All   ";
+        CTK_WIDGET_REDRAW(&fpbut);
+      } else if(data == (ek_data_t)&fback) {
+        ctk_dialog_close();
+        fopen_ = 0;
+        redisplay();
+      } else {
+        cursor_off();
+        if(data == (ek_data_t)&frep) {
+          find_replace();
+        } else if(data == (ek_data_t)&fall) {
+          find_all();
+        } else {
+          find_next();                  /* Next, or Enter in the word */
+        }
+        cursor_show();
+        update();                       /* (what it says: when the dialog closes) */
+      }
+    } else if(ev == ctk_signal_keypress && (ctk_arch_key_t)(unsigned short)data == CH_ESC) {
+      ctk_dialog_close();
+      fopen_ = 0;
+      redisplay();
+    }
+    if(ev == ctk_signal_keypress || ev == ctk_signal_pointer_button
+       || ev == ctk_signal_widget_activate || ev == ctk_signal_pointer_move) {
+      return;
+    }
+  }
   if(pgopen) {
     if(ev == ctk_signal_widget_activate) {
       if(data == (ek_data_t)&pgtbut) {
@@ -4653,7 +4957,7 @@ EK_EVENTHANDLER(wp_eventhandler, ev, data)
     } else if(data == (ek_data_t)&underbutton) {
       key(0x15);
     } else if(data == (ek_data_t)&fontbutton) {
-      key(0x06);
+      key(0x11);
     } else if(data == (ek_data_t)&sizebutton) {
       key(0x07);
     } else if(data == (ek_data_t)&canvas || data == (ek_data_t)&rulerbar) {

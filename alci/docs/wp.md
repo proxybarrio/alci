@@ -509,6 +509,24 @@ Done in this step:
   the header and the footer through the RTF round trip with a title page
   and a first number. `wp.prg` 41 KB.
 
+## 3k. Search and replace (2026-12-02)
+
+- Ctrl-F opens geoWrite 2.1's search box: a word to find, its
+  replacement, whole words or parts of words, all the text or the
+  cursor's page; Next, Replace (the selection if it is a match, then the
+  next one), All (every match, laid out once at the end, how many said).
+  A short selection is taken as the word to find. Letters match whatever
+  their fonts (codes between them are skipped), upper and lower case
+  alike (Latin-1 too). In a header or footer the search covers it.
+  The next font moved from Ctrl-F to Ctrl-Q (the Font button as before).
+- CTK draws nothing of a window under a dialog; a patch
+  (`patches/ctk-dialog-canvas.patch`) lets the canvas of the window just
+  under it be drawn, then the dialog again over it, so the match found is
+  seen selected while the box stays open.
+- `tools/wptest` searches, replaces and replaces all at random, and
+  checks that what is selected after a search is the word (and a whole
+  word when asked). `wp.prg` 43 KB.
+
 ## 4. Licences
 
 - PC/GEOS code (Apache 2.0): logic rewritten in C, the file keeps the

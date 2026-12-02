@@ -202,12 +202,12 @@ main(int argc, char **argv)
     else if (r < 90) k = CH_PGDN;
     else if (r < 91) k = CH_HOME;
     else if (r < 92) k = CH_END;
-    else if (r < 94) k = "\x02\x0b\x15\x06\x07\x07\x02\x06\x0c\x12\x04\x14"[rand() % 12];
+    else if (r < 94) k = "\x02\x0b\x15\x11\x07\x07\x02\x11\x0c\x12\x04\x14"[rand() % 12];
     else if (r < 96) { static const unsigned short sk[] = {CH_SHIFT_UP, CH_SHIFT_DOWN, CH_SHIFT_LEFT, CH_SHIFT_RIGHT, CH_SHIFT_HOME, CH_SHIFT_END, CH_SHIFT_LEFT, CH_SHIFT_RIGHT, 0x03, 0x18, 0x16, 0x16, 0x01};
       k = sk[rand() % 13]; if (k == 0x01 && rand() % 4) k = CH_SHIFT_RIGHT; }
     else if (r < 97) k = CH_TAB;
     else if (r < 98) { int q = rand() % 6; k = q < 2 ? 0x05 : q < 4 ? 0x10 : q == 4 ? CH_F2 : (rand() & 1 ? CH_F7 : CH_F8); }
-    else if (r < 99) k = rand() % 8 ? 2000 : rand() & 1 ? CH_F9 : CH_F10;
+    else if (r < 99) { int q = rand() % 16; k = q < 10 ? 2000 : q < 12 ? 2001 : q < 13 ? CH_F4 : rand() & 1 ? CH_F9 : CH_F10; }
     else k = rand() % 3 ? CH_HOME : CH_END;
     if (k == 2000) {                    /* a ruler: margins and tabs at random */
       struct st t; int i, n = rand() % 4, x = 0;
@@ -216,6 +216,29 @@ main(int argc, char **argv)
       for (i = 0; i < NTAB; ++i) t.r.tab[i] = 0;
       for (i = 0; i < n; ++i) { x += 10 + rand() % 60; t.r.tab[i] = x; }
       cursor_off(); set_ruler(&t.r); k = 0;
+    }
+    if (k == 2001) {                    /* search, replace, replace all */
+      static const char *lt = "aeiou kmn.W"; int n = 1 + rand() % 3, m = rand() % 4, j, q = rand() % 3;
+      for (j = 0; j < n; ++j) ftext[j] = lt[rand() % 11]; ftext[n] = 0;
+      for (j = 0; j < m; ++j) rtext[j] = lt[rand() % 11]; rtext[m] = 0;
+      fwhole = rand() % 3 == 0; fpage = rand() % 3 == 0;
+      cursor_off();
+      if (getenv("WPF")) printf("step %d: find op %d \"%s\" -> \"%s\" whole %d page %d sel %lu cur %lu\n", i, q, ftext, rtext, fwhole, fpage, sel, cur);
+      { int got = 0; if (q == 0) got = find_next(); else if (q == 1) find_replace(); else find_all(); if (!got && q == 0) q = 3; }
+      if (q == 0 && sel != NONE) {      /* what is selected is the word */
+        unsigned long p, j = 0; struct st t; unsigned char m;
+        for (p = sel; p < cur; ++p) { if ((m = code_at(p, &t)) != 0) { p += m - 1; continue; }
+          if (lower(char_at(p)) != lower(ftext[j++])) break; }
+        if (p != cur || ftext[j]) { printf("step %d: found %lu..%lu is not \"%s\"\n", i, sel, cur, ftext); return 1; }
+        if (fwhole && (wordch(letter_before(sel)) || wordch(letter_at(cur)))) { printf("step %d: not a whole word\n", i); return 1; }
+      }
+      cursor_show(); cursor_off(); k = 0;
+      if (cur > len) { printf("step %d: cursor %lu past %lu\n", i, cur, len); return 1; }
+    }
+    if (k == CH_F4) {                   /* the page dialog: a page, a first number */
+      if (getenv("WPF")) printf("step %d: F4\n", i);
+      sprintf(pgto, "%d", rand() % 5); sprintf(pgfirst, "%d", 1 + rand() % 3); pgtitle = rand() & 1;
+      cursor_off(); pg_done(1); cursor_show(); cursor_off(); k = 0;
     }
     if (getenv("WPDBG") && i == atoi(getenv("WPDBG"))) {
       unsigned long q; unsigned char jj;

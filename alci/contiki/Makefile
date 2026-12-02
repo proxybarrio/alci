@@ -162,6 +162,9 @@ fetch:
 	git -C contiki-1.x apply ../patches/www-pictures.patch
 	# a window may take the Tab key itself (the word processor's tabs)
 	git -C contiki-1.x apply ../patches/ctk-tab-key.patch
+	# the canvas of the window under a dialog is drawn, the dialog again over
+	# it (the word processor's search shows what it finds)
+	git -C contiki-1.x apply ../patches/ctk-dialog-canvas.patch
 
 clean:
 	rm -rf $(PROGS) obj-* lib exports.list exports.c
