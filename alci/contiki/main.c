@@ -909,6 +909,28 @@ main(int argc, char **argv)
     while(ek_run()) ;
     memset(t, 0, sizeof(t));
     t[0] = clock_time();
+    if(part == 'w') {
+      /* -Bw: the word processor (D8): open, forty letters, ten Enters */
+      const char *s = "The quick brown fox jumps over the dogs. ";
+      LOADER_LOAD("wp.prg", NULL);
+      settle();
+      t[1] = clock_time();
+      for(p = s; *p; ++p) {
+        push((unsigned char)*p);
+        settle();
+      }
+      t[2] = clock_time();
+      for(k = 0; k < 10; ++k) {
+        push(CH_ENTER);
+        settle();
+      }
+      t[3] = clock_time();
+      ctk_cga_exit();
+      tcsetattr(0, TCSANOW, &saved);
+      say(1, "ctk ms: wp open %lu key %lu enter %lu\n", t[1] - t[0],
+          (t[2] - t[1]) / strlen(s), (t[3] - t[2]) / 10);
+      return 0;
+    }
     if(part != 't') {
     LOADER_LOAD("edit.prg", argc > 2 ? argv[2] : "/bin/long.txt");   /* load, open, read, draw */
     settle();
@@ -979,6 +1001,10 @@ main(int argc, char **argv)
     /* the editor open, on a file if one is named */
     while(ek_run()) ;
     LOADER_LOAD("edit.prg", argc > 2 ? argv[2] : NULL);
+  }
+  if(argc > 1 && strcmp(argv[1], "-W") == 0) {
+    while(ek_run()) ;                   /* the word processor open (D8) */
+    LOADER_LOAD("wp.prg", NULL);
   }
   if(argc > 1 && strcmp(argv[1], "-f") == 0) {
     while(ek_run()) ;                   /* the file manager open, on a directory if one is named */

@@ -859,6 +859,9 @@ load_bios_font(void)
 static unsigned char barfont;   /* 1: bar text (small font on 8-pixel cells) */
 /* (ALCI) a picture's cell drawn as a letter: code 0x80 is these rows */
 static const unsigned char *bitrows;
+/* (ALCI, D8) the part of a bitmap widget to draw (ctk_gfx_bitmap_part) */
+static struct ctk_widget *part_w;
+static unsigned char part_x1, part_y1, part_x2, part_y2, widget_alone;
 
 static const unsigned char *
 glyph(unsigned char c)
@@ -5046,26 +5049,38 @@ draw_widget(struct ctk_widget *w, unsigned char x, unsigned char y,
     break;
   case CTK_WIDGET_BITMAP:
     {
+      /* (ALCI, D8) a canvas changed in part (ctk_gfx_bitmap_part): only
+         those cells, when the widget alone is drawn again */
+      unsigned char px1 = 0, px2 = 255, py1 = 0, py2 = 255;
+      if(w == part_w) {
+        if(widget_alone) {
+          px1 = part_x1; px2 = part_x2; py1 = part_y1; py2 = part_y2;
+        }
+        part_w = NULL;
+      }
       /* (ALCI) cells of 8 x CH one-bit pixels, ink on paper, in far
          memory: the web browser's pictures, which alciproxy draws for
          this cell height (ctk_draw_cellh) */
       /* each cell drawn as a letter whose rows are the picture's: the
          fast way text takes on every screen */
       static unsigned char cell[CH];
-      const unsigned char __far *bm = w->widget.bitmap.bitmap;
+      const unsigned char __far *bm;
       unsigned char j, r, z;
+      if(px2 > w->w) px2 = w->w;
+      if(py2 > w->h) py2 = w->h;
       rows_solid(C_PAPER);
       bitrows = cell;
-      for(i = 0; i < w->h; ++i, ++ypos) {
-        for(j = 0; j < w->w; ++j, bm += CH) {
-          if(ypos < clipy1 || ypos >= clipy2) {
-            continue;
-          }
+      for(i = py1; i < py2; ++i) {
+        if(ypos + i < clipy1 || ypos + i >= clipy2) {
+          continue;
+        }
+        bm = w->widget.bitmap.bitmap + ((unsigned short)i * w->w + px1) * CH;
+        for(j = px1; j < px2; ++j, bm += CH) {
           for(r = z = 0; r < CH; ++r) {
             z |= cell[r] = bm[r];
           }
           comp_text(z ? 0x80 : ' ', C_INK);
-          BLITC(xpos + j, ypos);
+          BLITC(xpos + j, ypos + i);
         }
       }
       bitrows = NULL;
@@ -5085,7 +5100,46 @@ ctk_draw_widget(struct ctk_widget *w, unsigned char focus,
   if(w == win->focused) {
     focus |= CTK_FOCUS_WIDGET;
   }
+  widget_alone = 1;
   draw_widget(w, win->x + 1, win->y + 2, clipy1, clipy2, focus);
+  widget_alone = 0;
+}
+/*---------------------------------------------------------------------------*/
+/* (ALCI, D8) For programs that draw their own pixels into a bitmap widget
+   (the word processor): the rows of the window font, CH bytes from the
+   top, one bit a pixel, bit 7 on the left */
+const unsigned char *
+ctk_gfx_glyph(unsigned char c)
+{
+  unsigned char save = barfont;
+  const unsigned char *g;
+  barfont = 0;
+  g = glyph(c == 0x80 ? '?' : c);
+  barfont = save;
+  return g;
+}
+/* the cells x1 .. x2 - 1, y1 .. y2 - 1 of a bitmap widget changed: drawn
+   again alone, the rest left as it is; rectangles asked before the widget
+   is drawn are joined */
+void
+ctk_gfx_bitmap_part(struct ctk_widget *w, unsigned char x1, unsigned char y1,
+                    unsigned char x2, unsigned char y2)
+{
+  if(part_w == w) {
+    if(x1 < part_x1) part_x1 = x1;
+    if(y1 < part_y1) part_y1 = y1;
+    if(x2 > part_x2) part_x2 = x2;
+    if(y2 > part_y2) part_y2 = y2;
+  } else {
+    if(part_w != NULL) {
+      part_x1 = part_y1 = 0;            /* another canvas waits: all of it */
+      part_x2 = part_y2 = 255;
+      ctk_widget_redraw(part_w);
+    }
+    part_w = w;
+    part_x1 = x1; part_y1 = y1; part_x2 = x2; part_y2 = y2;
+  }
+  ctk_widget_redraw(w);
 }
 /*---------------------------------------------------------------------------*/
 void

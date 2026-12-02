@@ -191,6 +191,26 @@ the next.
 8. Printing (module).
 9. Undo, search and replace, `.docx` import.
 
+## 3b. Step 1 done (2026-12-02)
+
+- The canvas is the desktop's bitmap widget (the web browser's pictures):
+  one-bit pixels in far memory, cell after cell, each cell `CH` bytes
+  from the top. Two desktop functions for programs (`ctk-gfx.c`):
+  `ctk_gfx_bitmap_part` draws again only the cells that changed (joined
+  into one rectangle until the desktop draws), `ctk_gfx_glyph` gives the
+  rows of the window font, to draw letters at any pixel.
+- `wp.prg` (1.8 KB, in the desktop's menu): a window that is all canvas;
+  letters typed are as wide as their ink plus one pixel (a first look at
+  proportional text with the font every screen has), Enter, Backspace,
+  Ctrl-L. Lines still break inside words: the engine is step 2.
+- Checked on QEMU (CGA two and four colours, EGA, EGA two colours, VGA,
+  VGA two colours, MCGA) and 86Box (Hercules, Tandy 1000).
+- Timed on the 86Box XT (8088, 4.77 MHz, CGA, `ctk -Bw`): 74 ms from a key
+  to the screen (the desktop's editor: 58 ms), Enter 42 ms, opening 2.2 s
+  from the hard disk. The first try took 191 ms a key: the partial redraw
+  went through every cell of the canvas to find the changed ones; it now
+  starts at the changed rectangle.
+
 ## 4. Licences
 
 - PC/GEOS code (Apache 2.0): logic rewritten in C, the file keeps the
