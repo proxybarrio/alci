@@ -51,7 +51,9 @@ the programs in Latin-1, with dead keys for accents on any keyboard
 (Alt-` then e gives è, Alt-' then e gives é; `alci/docs/wp.md` 3e).
 Paragraphs have a ruler (margins, first line, tabs, alignment, spacing),
 shown above the text and changed with the pointer; Ctrl-E and Ctrl-P
-change alignment and spacing (`alci/docs/wp.md` 3f).
+change alignment and spacing (`alci/docs/wp.md` 3f). Texts are saved
+and opened as RTF (Word, LibreOffice, AbiWord, WordPad), or as plain
+text for names ending in `.txt` (3g).
 `ctk -W` opens it, `ctk -Bw` times it, `tools/wptest` tests its engine on
 the PC. Design and results in `alci/docs/wp.md`.
 

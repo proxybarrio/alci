@@ -2007,6 +2007,9 @@ set_ruler(const struct ruler *r)
   modified = 1;
   refresh(top);
 }
+static struct ruler shown;             /* the ruler bar shows this one */
+static unsigned char shown_ok, grab;    /* grab: 1 left, 2 first line, 3 right, 4 + tab */
+static unsigned char rtf = 1;           /* the file is RTF */
 static void
 start_over(void)
 {
@@ -2016,81 +2019,624 @@ start_over(void)
   cur = 0;
   want = MARGIN;
   modified = 0;
+  rtf = 1;
   view_from(0, plain);
   curl = 0;
+}
+/*---------------------------------------------------------------------------*/
+/* Files. RTF is the word processor's own format: what it keeps (fonts,
+   sizes, styles, rulers) written as RTF says it, so that Word,
+   LibreOffice, AbiWord and WordPad open it; their RTF read back as far as
+   it maps (the rest skipped). Sizes stay in points; the text area stands
+   for an A4 page, margins and tabs scaled to it. Plain text (a name
+   ending in .txt, or a file that was plain text when opened) is the
+   letters only. A new name without an extension gets .rtf. */
+
+static char iob[256];                   /* the file's bytes through here */
+static unsigned short ion, iop;
+static int iofd;
+static unsigned char iobad;
+
+/* the name ends in .e (e: three lower-case letters) */
+static unsigned char
+ends(const char *n, const char *e)
+{
+  unsigned short k = strlen(n);
+  return k > 4 && n[k - 4] == '.' && (n[k - 3] | 32) == e[0] && (n[k - 2] | 32) == e[1]
+    && (n[k - 1] | 32) == e[2];
+}
+static void
+out(char c)
+{
+  iob[ion++] = c;
+  if(ion == sizeof(iob)) {
+    if(write(iofd, iob, ion) != (int)ion) {
+      iobad = 1;
+    }
+    ion = 0;
+  }
+}
+static void
+outs(const char *t)
+{
+  while(*t) {
+    out(*t++);
+  }
+}
+/* a control word with its number */
+static void
+outw(const char *w, long v)
+{
+  char d[12], *q = d + sizeof(d);
+  unsigned char neg = v < 0;
+  out('\\');
+  outs(w);
+  if(neg) {
+    v = -v;
+  }
+  *--q = 0;
+  do {
+    *--q = '0' + (char)(v % 10);
+  } while((v /= 10) != 0);
+  if(neg) {
+    out('-');
+  }
+  outs(q);
+}
+static void
+out_font(const struct st *t)
+{
+  outw("plain\\f", t->fam);
+  outw("fs", t->pt * 2);
+  if(t->sty & S_BOLD) outs("\\b");
+  if(t->sty & S_ITALIC) outs("\\i");
+  if(t->sty & S_UNDER) outs("\\ul");
+  out(' ');
+}
+/* the text area stands for an A4 page, 11906 twips wide (no page margins
+   in the file: they are the paragraphs' indents) */
+#define PAPERW 11906L
+static long
+px_tw(long px)
+{
+  return (px * PAPERW + pw / 2) / pw;
+}
+static void
+out_ruler(const struct ruler *r)
+{
+  static const char *const q[] = {"\\ql", "\\qc", "\\qr", "\\qj"};
+  unsigned char i;
+  outs("\\pard");
+  outs(q[r->align & 3]);
+  outw("li", px_tw(r->left));
+  outw("fi", px_tw(r->indent) - px_tw(r->left));
+  outw("ri", px_tw(r->right));
+  if(r->spacing) {
+    outw("sl", r->spacing == 1 ? 360 : 480);
+    outs("\\slmult1");
+  }
+  for(i = 0; i < NTAB && r->tab[i]; ++i) {
+    outw("tx", px_tw(r->tab[i]));
+  }
+}
+static void
+write_rtf(void)
+{
+  /* the faces other programs have that look most like them (the GEOS
+     name kept as the alternative), and read back as the GEOS ones */
+  static const char *const names[NFAM] = {
+    "\\fswiss Verdana{\\*\\falt Berkeley}",
+    "\\fswiss Arial{\\*\\falt University}",
+    "\\fswiss Arial Narrow{\\*\\falt Esquire}",
+    "\\fmodern Courier New{\\*\\falt Bison}"
+  };
+  unsigned long p;
+  unsigned char c, f, n, start = 1;
+  struct st t = plain;
+  outs("{\\rtf1\\ansi\\ansicpg1252\\deff1{\\fonttbl");
+  for(f = 0; f < NFAM; ++f) {
+    out('{');
+    outw("f", f);
+    outs(names[f]);
+    outs(";}");
+  }
+  outs("}\n");
+  outw("paperw", PAPERW);
+  outs("\\margl0\\margr0\n");
+  for(p = 0; p < len; ++p) {
+    c = char_at(p);
+    if(start) {                         /* a paragraph's start: its ruler, the font */
+      code_at(p, &t);
+      out_ruler(&t.r);
+      out_font(&t);
+      start = 0;
+    }
+    if(ISCODE(c) && (n = code_at(p, &t)) != 0) {
+      if(c == ESC) {
+        out_font(&t);
+      }
+      p += n - 1;
+      continue;
+    }
+    if(c == '\n') {
+      outs("\\par\n");
+      start = 1;
+    } else if(c == '\t') {
+      outs("\\tab ");
+    } else if(c == '\\' || c == '{' || c == '}') {
+      out('\\');
+      out(c);
+    } else if(c >= 0x80) {
+      static const char hex[] = "0123456789abcdef";
+      outs("\\'");
+      out(hex[c >> 4]);
+      out(hex[c & 15]);
+    } else {
+      out(c);
+    }
+  }
+  outs("}\n");
+}
+static void
+write_txt(void)
+{
+  unsigned long p;
+  unsigned char c, n;
+  struct st t;
+  for(p = 0; p < len; ++p) {
+    c = char_at(p);
+    if(ISCODE(c) && (n = code_at(p, &t)) != 0) {
+      p += n - 1;
+      continue;
+    }
+    out(c);
+  }
+}
+static void
+store(void)
+{
+  {
+    char *d = strrchr(filename, '/');
+    if(strchr(d ? d : filename, '.') == NULL && strlen(filename) + 4 < sizeof(filename)) {
+      strcat(filename, ".rtf");
+      rtf = 1;
+    }
+  }
+  iofd = open(filename, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+  if(iofd < 0) {
+    message = "Cannot save";
+    return;
+  }
+  if(ends(filename, "txt")) {
+    rtf = 0;
+  } else if(ends(filename, "rtf")) {
+    rtf = 1;
+  }
+  ion = 0;
+  iobad = 0;
+  if(rtf) {
+    write_rtf();
+  } else {
+    write_txt();
+  }
+  if(ion && write(iofd, iob, ion) != (int)ion) {
+    iobad = 1;
+  }
+  close(iofd);
+  if(iobad) {
+    message = "Disk full?";
+    return;
+  }
+  modified = 0;
+  message = rtf ? "Saved (RTF)" : "Saved (plain text)";
+}
+
+/* reading: the bytes one at a time; -1 at the end */
+static int
+in(void)
+{
+  if(iop == ion) {
+    int k = read(iofd, iob, sizeof(iob));
+    if(k <= 0) {
+      return -1;
+    }
+    ion = k;
+    iop = 0;
+  }
+  return (unsigned char)iob[iop++];
+}
+static unsigned short lb_;              /* the block being filled */
+static unsigned char
+emit(unsigned char c)
+{
+  if(blen[lb_] == FILL) {
+    if(nblk == MAXBLK || (blk[nblk] = new_block()) == NULL) {
+      return 0;
+    }
+    blen[nblk] = 0;
+    lb_ = nblk++;
+  }
+  blk[lb_][blen[lb_]++] = c;
+  ++len;
+  return 1;
+}
+
+#define RDEPTH 24
+struct rgroup {
+  unsigned char fam, pt, sty, dest;     /* dest: 0 text, 1 skipped, 2 font table */
+};
+static struct {
+  struct rgroup g[RDEPTH];
+  unsigned char d;                      /* depth */
+  struct st now, put;                   /* the font asked, the font last coded */
+  struct ruler pr;                      /* the paragraph's ruler as read */
+  long li, ri, fi, margl, margr, paperw;
+  unsigned char align, spacing, ntab, start, deff, uc, skipn;
+  long tab[NTAB];
+  unsigned char fmap[32][2];            /* font table: number, family */
+  unsigned char nf, fnum, fclass;
+  char fname[12];
+  unsigned char fnl;
+} *R;                                   /* while reading only (malloc) */
+
+static unsigned short
+twips_px(long v)
+{
+  long w = R->paperw > 0 ? R->paperw : 12240;
+  v = (v * (long)pw + w / 2) / w;
+  return v < 0 ? 0 : v > 4000 ? 4000 : (unsigned short)v;
+}
+static unsigned char
+fam_of(unsigned char n)
+{
+  unsigned char i;
+  for(i = 0; i < R->nf; ++i) {
+    if(R->fmap[i][0] == n) {
+      return R->fmap[i][1];
+    }
+  }
+  return plain.fam;
+}
+/* the font table's entry just read: a family for its name */
+static void
+font_entry(void)
+{
+  static const char *const known[] = {
+    "berkel", "univer", "esquir", "bison", "verdan", "tahoma", "geneva", "narrow",
+    "condens", "courier", "mono", "consol", NULL
+  };
+  static const unsigned char fam[] = {0, 1, 2, 3, 0, 0, 0, 2, 2, 3, 3, 3};
+  unsigned char i, k = 255;
+  R->fname[R->fnl] = 0;
+  for(i = 0; known[i] && k == 255; ++i) {
+    if(strstr(R->fname, known[i]) != NULL) {
+      k = fam[i];
+    }
+  }
+  if(k == 255) {
+    k = R->fclass == 'm' ? 3 : 1;      /* the rest (Arial, Times...): University */
+  }
+  if(R->nf < 32) {
+    R->fmap[R->nf][0] = R->fnum;
+    R->fmap[R->nf][1] = k;
+    ++R->nf;
+  }
+  R->fnl = 0;
+  R->fclass = 0;
+}
+static void
+para_ruler(void)
+{
+  struct ruler *r = &R->pr;
+  unsigned char i;
+  long right = R->margr + R->ri;
+  r->left = twips_px(R->margl + R->li);
+  r->indent = twips_px(R->margl + R->li + R->fi);
+  r->right = twips_px(right);
+  if(r->left + r->right + 24 > pw) {    /* too narrow here: as it fits */
+    r->left = r->indent = 8;
+    r->right = 8;
+  }
+  r->align = R->align;
+  r->spacing = R->spacing;
+  for(i = 0; i < NTAB; ++i) {
+    r->tab[i] = i < R->ntab ? twips_px(R->margl + R->tab[i]) : 0;
+  }
+}
+/* a letter of the text, with the codes it needs before it */
+static unsigned char
+text(unsigned char c)
+{
+  unsigned char a[RLEN], k;
+  if(R->skipn) {                        /* the stand-in after \uN */
+    --R->skipn;
+    return 1;
+  }
+  if(R->start) {
+    struct st t;
+    para_ruler();
+    t.r = R->pr;
+    if(memcmp(&R->put.r, &t.r, sizeof(t.r)) != 0) {
+      ruler_put(&t.r, a);
+      for(k = 0; k < RLEN; ++k) {
+        if(!emit(a[k])) return 0;
+      }
+      R->put.r = t.r;
+    }
+    R->start = 0;
+  }
+  if(!font_eq(&R->now, &R->put)) {
+    if(!emit(ESC) || !emit(R->now.fam + 32) || !emit(R->now.pt + 32)
+       || !emit(R->now.sty + 64) || !emit(END)) {
+      return 0;
+    }
+    R->put.fam = R->now.fam;
+    R->put.pt = R->now.pt;
+    R->put.sty = R->now.sty;
+  }
+  if(c == '\n') {
+    R->start = 1;
+  }
+  return emit(c);
+}
+/* a control word (letters in w, its number v, has: there was one) */
+static unsigned char
+word(const char *w, long v, unsigned char has)
+{
+  struct rgroup *g = &R->g[R->d];
+  static const char *const skip[] = {
+    "colortbl", "stylesheet", "info", "pict", "header", "headerl", "headerr",
+    "headerf", "footer", "footerl", "footerr", "footerf", "footnote", "object",
+    "xe", "tc", "fldinst", "listtable", "listoverridetable", "revtbl", NULL
+  };
+  unsigned char i;
+  if(g->dest == 1) {
+    return 1;
+  }
+  if(g->dest == 2) {                    /* in the font table */
+    if(!strcmp(w, "f")) {
+      R->fnum = (unsigned char)v;
+    } else if(!strcmp(w, "fmodern")) {
+      R->fclass = 'm';
+    }
+    return 1;
+  }
+  if(!strcmp(w, "fonttbl")) {
+    g->dest = 2;
+    return 1;
+  }
+  for(i = 0; skip[i]; ++i) {
+    if(!strcmp(w, skip[i])) {
+      g->dest = 1;
+      return 1;
+    }
+  }
+  if(!strcmp(w, "par") || !strcmp(w, "line") || !strcmp(w, "page") || !strcmp(w, "row")
+     || !strcmp(w, "sect")) {
+    return text('\n');
+  }
+  if(!strcmp(w, "tab") || !strcmp(w, "cell")) return text('\t');
+  if(!strcmp(w, "lquote") || !strcmp(w, "rquote")) return text('\'');
+  if(!strcmp(w, "ldblquote") || !strcmp(w, "rdblquote")) return text('"');
+  if(!strcmp(w, "emdash") || !strcmp(w, "endash")) return text('-');
+  if(!strcmp(w, "bullet")) return text(0xb7);
+  if(!strcmp(w, "u")) {                 /* Unicode: Latin-1 kept, a few mapped */
+    unsigned short u = (unsigned short)v;
+    unsigned char c = u < 256 ? (unsigned char)u : u == 8216 || u == 8217 ? '\'' :
+      u == 8220 || u == 8221 ? '"' : u == 8211 || u == 8212 ? '-' : u == 8226 ? 0xb7 : '?';
+    if(!text(c)) return 0;
+    R->skipn = R->uc;
+    return 1;
+  }
+  if(!strcmp(w, "uc")) R->uc = (unsigned char)v;
+  else if(!strcmp(w, "deff")) R->deff = (unsigned char)v;
+  else if(!strcmp(w, "paperw")) R->paperw = v;
+  else if(!strcmp(w, "margl")) R->margl = v;
+  else if(!strcmp(w, "margr")) R->margr = v;
+  else if(!strcmp(w, "plain")) {
+    R->now.fam = fam_of(R->deff);
+    R->now.pt = 12;
+    R->now.sty = 0;
+  } else if(!strcmp(w, "f")) R->now.fam = fam_of((unsigned char)v);
+  else if(!strcmp(w, "fs")) R->now.pt = v < 8 ? 4 : v > 144 ? 72 : (unsigned char)(v / 2);
+  else if(!strcmp(w, "b")) R->now.sty = has && v == 0 ? R->now.sty & ~S_BOLD : R->now.sty | S_BOLD;
+  else if(!strcmp(w, "i")) R->now.sty = has && v == 0 ? R->now.sty & ~S_ITALIC : R->now.sty | S_ITALIC;
+  else if(!strcmp(w, "ul")) R->now.sty = has && v == 0 ? R->now.sty & ~S_UNDER : R->now.sty | S_UNDER;
+  else if(!strcmp(w, "ulnone")) R->now.sty &= ~S_UNDER;
+  else if(!strcmp(w, "pard")) {
+    R->li = R->ri = R->fi = 0;
+    R->align = A_LEFT;
+    R->spacing = 0;
+    R->ntab = 0;
+  } else if(!strcmp(w, "li")) R->li = v;
+  else if(!strcmp(w, "ri")) R->ri = v;
+  else if(!strcmp(w, "fi")) R->fi = v;
+  else if(!strcmp(w, "ql")) R->align = A_LEFT;
+  else if(!strcmp(w, "qc")) R->align = A_CENTER;
+  else if(!strcmp(w, "qr")) R->align = A_RIGHT;
+  else if(!strcmp(w, "qj")) R->align = A_JUST;
+  else if(!strcmp(w, "sl")) R->spacing = v >= 450 ? 2 : v >= 330 ? 1 : 0;
+  else if(!strcmp(w, "tx") && R->ntab < NTAB) R->tab[R->ntab++] = v;
+  return 1;
+}
+static unsigned char
+hexv(int c)
+{
+  return c >= '0' && c <= '9' ? c - '0' : (c | 32) >= 'a' && (c | 32) <= 'f' ? (c | 32) - 'a' + 10 : 0;
+}
+/* the RTF of the open file into the text; 0: out of memory */
+static unsigned char
+read_rtf(int c)
+{
+  char w[20];
+  unsigned char k, has;
+  long v;
+  R->margl = R->margr = 1800;
+  R->paperw = 12240;
+  R->uc = 1;
+  R->deff = 0;
+  R->now = plain;
+  R->put = plain;
+  R->start = 1;
+  R->g[0].fam = 0;
+  R->g[0].dest = 0;
+  while(c >= 0) {
+    struct rgroup *g = &R->g[R->d];
+    if(c == '{') {
+      if(R->d + 1 < RDEPTH) {
+        R->g[R->d + 1] = *g;
+        R->g[R->d].fam = R->now.fam;    /* the font to come back to */
+        R->g[R->d].pt = R->now.pt;
+        R->g[R->d].sty = R->now.sty;
+        ++R->d;
+      }
+      c = in();
+      continue;
+    }
+    if(c == '}') {
+      if(R->d > 0) {
+        --R->d;
+        R->now.fam = R->g[R->d].fam;
+        R->now.pt = R->g[R->d].pt;
+        R->now.sty = R->g[R->d].sty;
+      }
+      c = in();
+      continue;
+    }
+    if(c == '\\') {
+      c = in();
+      if((c | 32) >= 'a' && (c | 32) <= 'z') {
+        for(k = 0; (c | 32) >= 'a' && (c | 32) <= 'z'; c = in()) {
+          if(k < sizeof(w) - 1) {
+            w[k++] = c;
+          }
+        }
+        w[k] = 0;
+        has = 0;
+        v = 0;
+        if(c == '-' || (c >= '0' && c <= '9')) {
+          unsigned char neg = c == '-';
+          if(neg) {
+            c = in();
+          }
+          for(; c >= '0' && c <= '9'; c = in()) {
+            v = v * 10 + (c - '0');
+          }
+          if(neg) {
+            v = -v;
+          }
+          has = 1;
+        }
+        if(c == ' ') {
+          c = in();
+        }
+        if(!word(w, v, has)) {
+          return 0;
+        }
+        continue;
+      }
+      if(c == '\'') {                   /* a byte in hex (code page 1252) */
+        static const unsigned char w1252[32] = {
+          'E', '?', ',', 'f', '"', '.', '+', '+', '^', '%', 'S', '<', 'O', '?', 'Z', '?',
+          '?', '\'', '\'', '"', '"', 0xb7, '-', '-', '~', 'T', 's', '>', 'o', '?', 'z', 'Y'
+        };
+        unsigned char b = hexv(in()) << 4;
+        b |= hexv(in());
+        if(b >= 0x80 && b < 0xa0) {
+          b = w1252[b - 0x80];
+        }
+        if(g->dest == 0 && b >= 32 && !text(b)) {
+          return 0;
+        }
+        c = in();
+        continue;
+      }
+      if(c == '*') {
+        g->dest = 1;                    /* an optional destination: skipped */
+      } else if(c == '~') {
+        if(g->dest == 0 && !text(0xa0)) return 0;
+      } else if(c == '_') {
+        if(g->dest == 0 && !text('-')) return 0;
+      } else if((c == '\\' || c == '{' || c == '}') && g->dest == 0) {
+        if(!text((unsigned char)c)) return 0;
+      } else if((c == '\n' || c == '\r') && g->dest == 0) {
+        if(!text('\n')) return 0;       /* \ and a new line: \par */
+      }
+      c = in();
+      continue;
+    }
+    if(c != '\n' && c != '\r') {
+      if(g->dest == 0) {
+        if(!text((unsigned char)c)) return 0;
+      } else if(g->dest == 2) {         /* a font's name, up to ; */
+        if(c == ';') {
+          font_entry();
+        } else if(R->fnl < sizeof(R->fname) - 1 && c != ' ') {
+          R->fname[R->fnl++] = c | ((c >= 'A' && c <= 'Z') ? 32 : 0);
+        }
+      }
+    }
+    c = in();
+  }
+  return 1;
 }
 static void
 load(char *name)
 {
-  static char chunk[256];
-  int fd, k, i;
-  unsigned short b;
-  fd = open(name, O_RDONLY);
-  if(fd < 0) {
+  int c;
+  unsigned char ok = 1;
+  iofd = open(name, O_RDONLY);
+  if(iofd < 0) {
     message = "Cannot open";
     return;
   }
   start_text();
-  b = 0;
-  while((k = read(fd, chunk, sizeof(chunk))) > 0) {
-    for(i = 0; i < k; ++i) {
-      unsigned char c = chunk[i];
-      if(c == '\r') {
-        continue;
+  lb_ = 0;
+  ion = iop = 0;
+  c = in();
+  if(c == '{' && (R = malloc(sizeof(*R))) != NULL) {
+    static const char sig[] = "\\rtf";
+    unsigned char k;
+    memset(R, 0, sizeof(*R));
+    for(k = 0; sig[k] && (c = in()) == sig[k]; ++k) ;
+    if(sig[k] == 0) {
+      rtf = 1;
+      R->d = 1;                         /* inside the outer group */
+      R->g[1] = R->g[0];
+      while((c = in()) >= '0' && c <= '9') ;    /* \rtf1 */
+      if(c == ' ') {
+        c = in();
       }
-      if(blen[b] == FILL) {
-        if(nblk == MAXBLK || (blk[nblk] = new_block()) == NULL) {
-          message = "Too long: cut";
-          goto out;
-        }
-        blen[nblk] = 0;
-        b = nblk++;
+      ok = read_rtf(c);
+    } else {                            /* not RTF after all: from the start */
+      lseek(iofd, 0L, SEEK_SET);
+      ion = iop = 0;
+      c = in();
+      rtf = 0;
+    }
+    free(R);
+    R = NULL;
+  } else {
+    rtf = 0;
+  }
+  if(!rtf) {
+    for(; c >= 0 && ok; c = in()) {     /* plain text: no control bytes but */
+      if(c == '\n' || c == '\t' || c >= 32) {   /* new lines and tabs */
+        ok = emit((unsigned char)c);
       }
-      blk[b][blen[b]++] = c;
-      ++len;
     }
   }
-out:
-  close(fd);
+  if(!ok) {
+    message = "Too long: cut";
+  }
+  close(iofd);
   strcpy(filename, name);
   cur = 0;
   want = MARGIN;
   modified = 0;
   view_from(0, plain);
   curl = 0;
-}
-static void
-store(void)
-{
-  static char chunk[256];
-  int fd;
-  unsigned short b, o, k = 0;
-  fd = open(filename, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-  if(fd < 0) {
-    message = "Cannot save";
-    return;
-  }
-  for(b = 0; b < nblk; ++b) {
-    for(o = 0; o < blen[b]; ++o) {
-      chunk[k++] = blk[b][o];
-      if(k == sizeof(chunk)) {
-        if(write(fd, chunk, k) != (int)k) {
-          goto full;
-        }
-        k = 0;
-      }
-    }
-  }
-  if(k && write(fd, chunk, k) != (int)k) {
-    goto full;
-  }
-  close(fd);
-  modified = 0;
-  message = "Saved";
-  return;
-full:
-  close(fd);
-  message = "Disk full?";
+  shown_ok = 0;
 }
 static void
 save(void)
@@ -2131,8 +2677,6 @@ line_down(void)
   }
   cur = at_x(r + 1, want);
 }
-static struct ruler shown;             /* the ruler bar shows this one */
-static unsigned char shown_ok, grab;    /* grab: 1 left, 2 first line, 3 right, 4 + tab */
 static void ruler_show(void);
 static char fontmsg[24];
 static void

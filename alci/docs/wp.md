@@ -190,7 +190,7 @@ the next.
    font and size; the GEOS bitmap fonts with the two caches.
 4. Paragraph formatting: margins, indent, alignment, tabs, line spacing;
    a ruler (done, 3f).
-5. RTF save and open.
+5. RTF save and open (done, 3g).
 6. Pages: page table, lazy pagination, page breaks, header and footer.
 7. Selection, cut and paste.
 8. Printing (module).
@@ -352,6 +352,43 @@ the next.
   the line after a deleted new line kept the first-line margin.
 - 86Box XT: a letter 60 ms, at the start of a paragraph 61 ms, Enter
   94 ms; `wp.prg` 23.8 KB.
+
+## 3g. Step 5: RTF (2026-12-02)
+
+- RTF is the program's own format: a new text is saved as RTF (a name
+  without an extension gets `.rtf`); a name ending in `.txt`, or a file
+  that was plain text when opened, is saved as plain text (the letters
+  only). Opening tells RTF by its `{\rtf` start.
+- Written: for each paragraph `\pard` with its ruler (`\li \fi \ri`,
+  `\ql \qc \qr \qj`, `\sl` with `\slmult1`, `\tx`), then at each change
+  the font (`\plain \f \fs \b \i \ul`); letters beyond ASCII as `\'xx`.
+  Sizes stay in points; the text area stands for an A4 page (11906 twips,
+  page margins 0, the margins are the paragraphs' indents). The GEOS
+  faces are written with the name of the face other programs have that
+  looks most like them, the GEOS name as the alternative (`\falt`):
+  Berkeley as Verdana, University as Arial, Esquire as Arial Narrow,
+  Bison as Courier New; reading maps those names back.
+- Read: the same words, also `\u` (Latin-1 kept, quotes and dashes
+  mapped), code page 1252 bytes, `\tab \line \page \cell \row`,
+  `\bullet`, `\~`; the font table by name (Verdana, Tahoma, Geneva:
+  Berkeley; narrow and condensed faces: Esquire; Courier and monospaced:
+  Bison; the rest: University); colours, styles, pictures, headers,
+  footers, footnotes and every `\*` group skipped. A paragraph's margins
+  are scaled from the file's page to the text area. The reader keeps its
+  state (24 nested groups, 32 fonts) in about 250 bytes taken only while
+  reading.
+- Checked: `tools/wptest` saves every random text as RTF, reads it back
+  and compares letter by letter the letter, its font and its ruler, on
+  every screen geometry; RTF from LibreOffice and pandoc opens (text,
+  bold, italic, sizes, accents, quotes, bullets); RTF saved here opens in
+  LibreOffice with the same text, sizes, styles and indents. Saved and
+  opened again on QEMU.
+- The desktop's loader now reads a packed program's code to the top of
+  its own far segment and unpacks it in place there, instead of through
+  a near buffer as big as the packed code: `wp.prg` (28.9 KB, code 29 KB)
+  no longer fitted in the desktop's near memory. Opening the editor got
+  faster too (1.16 s to 0.97 s on the 86Box XT); the word processor opens
+  in 3.9 s (3.2 s before RTF).
 
 ## 4. Licences
 

@@ -65,6 +65,43 @@ check(int step)
   return 0;
 }
 
+/* what the text says, letter by letter: the letter, its font, its ruler */
+struct sg { unsigned char c, fam, pt, sty; struct ruler r; };
+static struct sg *
+signature(unsigned long *n)
+{
+  struct sg *a = malloc(sizeof(*a) * (len + 1));
+  unsigned long p, k = 0; unsigned char m; struct st t = plain;
+  for (p = 0; p < len; ++p) {
+    if ((m = code_at(p, &t)) != 0) { p += m - 1; continue; }
+    a[k].c = char_at(p); a[k].fam = t.fam; a[k].pt = t.pt; a[k].sty = t.sty; a[k].r = t.r; ++k;
+  }
+  *n = k;
+  return a;
+}
+/* saved as RTF and read back: the same text, fonts and rulers */
+static int
+roundtrip(int seed)
+{
+  unsigned long n1, n2, i; struct sg *a, *b;
+  a = signature(&n1);
+  strcpy(filename, "/tmp/wptest.rtf"); rtf = 1; store();
+  load(filename);
+  if (!rtf) { printf("seed %d: not read as RTF\n", seed); return 1; }
+  b = signature(&n2);
+  if (n1 != n2) printf("seed %d: %lu letters, %lu read back\n", seed, n1, n2);
+  for (i = 0; i < n1 && i < n2; ++i)
+    if (a[i].c != b[i].c || a[i].fam != b[i].fam || a[i].pt != b[i].pt || a[i].sty != b[i].sty
+        || memcmp(&a[i].r, &b[i].r, sizeof(a[i].r))) {
+      printf("seed %d: letter %lu differs: %02x %d %d %d L%u I%u R%u A%d S%d / %02x %d %d %d L%u I%u R%u A%d S%d\n", seed, i,
+             a[i].c, a[i].fam, a[i].pt, a[i].sty, a[i].r.left, a[i].r.indent, a[i].r.right, a[i].r.align, a[i].r.spacing,
+             b[i].c, b[i].fam, b[i].pt, b[i].sty, b[i].r.left, b[i].r.indent, b[i].r.right, b[i].r.align, b[i].r.spacing);
+      return 1;
+    }
+  free(a); free(b);
+  return n1 != n2;
+}
+
 int
 main(int argc, char **argv)
 {
@@ -72,6 +109,16 @@ main(int argc, char **argv)
   srand(seed);
   wp_init(NULL);
   wp_eventhandler(EK_EVENT_INIT, NULL);
+  if (getenv("WPLOAD")) {               /* a file opened, the view drawn to /tmp/wpview.pbm */
+    FILE *o; unsigned long p;
+    load(getenv("WPLOAD"));
+    o = fopen("/tmp/wpview.pbm", "wb"); fprintf(o, "P4\n%u %u\n", wc * 8, ph); fwrite(bm, wc, ph, o); fclose(o);
+    printf("%s, %lu bytes, rtf %d\n", message ? message : "read", len, rtf);
+    for (p = 0; p < len && p < 600; ++p) { unsigned char c = char_at(p); if (c < 32 && c != '\n') printf("<%x>", c); else putchar(c); }
+    printf("\n");
+    if (getenv("WPSAVE")) { strcpy(filename, getenv("WPSAVE")); store(); }
+    return 0;
+  }
   if (seed == 0) {                     /* seed 0: the keys of ctk -Bw, for a profile
                                           (valgrind --tool=callgrind; WPB=n stops
                                           after part n) */
@@ -128,6 +175,7 @@ main(int argc, char **argv)
     key(k);
     if (check(i)) { printf("seed %d after key %u\n", seed, k); return 1; }
   }
+  if (roundtrip(seed)) return 1;
   printf("seed %d ok, len %lu blocks %u sets %u\n", seed, len, nblk, nfs);
   return 0;
 }

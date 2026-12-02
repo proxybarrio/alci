@@ -129,13 +129,36 @@ copy_far(unsigned seg, void *src, unsigned n)
                     : "+S" (src), "+D" (dst), "+c" (n) : "r" (seg) : "memory");
 }
 
-/* The code is read and fixed in a buffer, then copied to its segment;
+/* n bytes of the file read to segment seg, offset off, through a small
+   buffer (read() takes near addresses only) */
+static unsigned char
+read_far(int fd, unsigned seg, unsigned off, unsigned n)
+{
+  unsigned char b[512];
+  unsigned k, c;
+  void *src;
+  while(n) {
+    k = n < sizeof(b) ? n : sizeof(b);
+    if(read(fd, b, k) != (int)k) {
+      return 0;
+    }
+    src = b;
+    c = k;
+    __asm__ volatile ("pushw %%es\n\tmovw %3, %%es\n\tcld\n\trep movsb\n\tpopw %%es"
+                      : "+S" (src), "+D" (off), "+c" (c) : "r" (seg) : "memory");
+    n -= k;
+  }
+  return 1;
+}
+
+/* The code is read and fixed in a buffer, then copied to its segment
+   (packed: read to the top of its segment and decoded in place there);
    the data is read and fixed in place. */
 static unsigned char
 load(unsigned char m, int fd)
 {
   struct hdr h;
-  unsigned off, v, *w, n, total, start, clen, ctext, ds;
+  unsigned off, v, *w, n, total, start, clen, ctext, ds, size, cstart = 0;
   unsigned char *code, *buf, *fixes, *f, err, o, infar;
   unsigned __far *fw;
 
@@ -160,15 +183,23 @@ load(unsigned char m, int fd)
     if(total + (clen >> 8) + 32 > clen) {
       start = (total + (clen >> 8) + 32 - clen + 15) & ~15;
     }
-    v = start + clen > ctext ? start + clen : ctext;
-    buf = malloc(v + 15);
+    buf = malloc(start + clen + 15);    /* the data only: the code goes far */
+    /* the packed code at the top of the code's segment, its end past the
+       end of the code by a margin, so that decoding in place never
+       overtakes it */
+    size = h.text + (ctext >> 8) + 48;
+    if(size < ctext + 16) {
+      size = ctext + 16;
+    }
+    size = (size + 15) & ~15;
+    cstart = (size - ctext) & ~15;
   } else {
     buf = malloc(h.text + n + 15);
+    size = h.text + 32;                 /* 32 bytes more: the decoder may write a little past the end */
   }
   mods[m].data = malloc(h.data + h.bss);
-  /* 32 bytes more: the decoder may write a little past the end */
   if(mods[m].data == NULL || buf == NULL ||
-     _fmemalloc((h.text + 32 + 15) >> 4, &mods[m].seg) != 0) {
+     _fmemalloc((size + 15) >> 4, &mods[m].seg) != 0) {
     free(buf);
     return LOADER_ERR_MEM;
   }
@@ -184,8 +215,8 @@ load(unsigned char m, int fd)
   if(clen) {
     __asm__ volatile ("movw %%ds, %0" : "=r" (ds));
     ds += (unsigned)code >> 4;
-    if(read(fd, code, ctext) != (int)ctext ||
-       lzsa1_decompress(ds, mods[m].seg, ctext, h.text) != h.text ||
+    if(!read_far(fd, mods[m].seg, cstart, ctext) ||
+       lzsa1_decompress(mods[m].seg + (cstart >> 4), mods[m].seg, ctext, h.text) != h.text ||
        read(fd, code + start, clen) != (int)clen ||
        lzsa1_decompress(ds + (start >> 4), ds, clen, total) != total) {
       goto out;
