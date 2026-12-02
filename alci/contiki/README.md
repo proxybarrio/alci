@@ -238,7 +238,8 @@ default (`-w dots` brings the dots back).
 ## The bar
 
 One bar at the bottom, as on Windows 95 and Xfce, on every screen type: on
-the left the "Alci" button, which opens the programs' menu (Contiki's own
+the left the "Alci" button (raised as Windows 95's Start button, pressed
+while its menu is open), which opens the programs' menu (Contiki's own
 menu under another name); then a button for each open window, in the order
 they opened, the one in front marked (a click brings a window to the
 front); on the right the clock and the Desktop menu. Menus open upwards over
