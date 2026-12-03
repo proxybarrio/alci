@@ -1446,6 +1446,20 @@ compatible with it.
   underline). Measured on the way: the timer's bottom halves take about
   3% of the CPU; the profile by sampling the CPU registers overstates
   the interrupt code, so kernel shares from it are not trusted.
+- [x] B8 `DONE` 2026-12-03 Measured exactly, then faster. An exact cycle
+  profiler for 86Box's 8088 (`alci/tests/86box-prof.patch`, `profsum.py`)
+  showed that the desktop at rest took 30% of an XT: its loop woke every
+  50 ms, each time a `select` and the time asked of the kernel. It now
+  waits up to a second (the clock and CTK's one-second timer need no
+  more), 50 ms only while a shell window has output still to draw
+  (`desk_wake_soon`): at rest 30% -> 11%, the rest being the kernel's own
+  100 Hz tick (bottom halves, serial ports polled, scheduler). Alci Write,
+  a letter typed: its own work 22.9 -> 16.1 ms (the cursor's line slots
+  shifted in assembly; positions read straight from the text blocks when
+  looking back for a code; the font set found last tried first; the
+  cursor drawn without a multiply a row). Same screens as before (typing,
+  inserting, deleting, bold, italic, underline, sizes, shell output).
+  Next: the kernel tick (about 1 ms each, 10% of the CPU at all times).
 - [ ] G1 `FROZEN` Standalone USB stick for modern PCs: MINIX system
   partition used as a hard disk, FAT data partition shared with the
   modern OS; same contents as the CF/XT-IDE image for old machines.

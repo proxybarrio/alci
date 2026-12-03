@@ -102,6 +102,14 @@ measured separately on MartyPC (`alci/scripts`).
 - `86box-fdctrace.patch`: 86Box logs each floppy controller command and
   interrupt with the emulated ms to the file named by `FDCTRACE` (with the
   automation patch, whose clock it uses).
+- `86box-prof.patch` (apply to 86Box, measurement only: it changes nothing
+  the guest sees): an exact cycle profile of the 8088. Each instruction's
+  cycles are added up by the address it started at, with its CS; through
+  the automation socket `prof clear`, `prof start`, `prof stop` and
+  `prof dump <file>`. `profsum.py <dump> --kernel system.map 330 <far CS>
+  --seg <CS> <name> <symbols> --per <keys>` sums it by function (symbols:
+  `ia16-elf-nm` lines, offsets in the program's text segment). Unlike
+  sampling the registers, interrupt code is not overcounted.
 - `fdtrace-files.py <trace> <image> [ms]`: the reads of an `FDCTRACE` log
   (from emulated ms on) with the files of the MINIX image they touched;
   `minixmap.py <image>` prints the image's blocks file by file.

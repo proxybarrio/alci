@@ -81,6 +81,7 @@ unsigned short term_reads;              /* reads and drawings so far (main.c's -
 unsigned char term_running(void);
 void term_stop_all(void);
 void term_idle(void);
+extern unsigned char desk_wake_soon;    /* main.c: the next idle call soon */
 /* the desktop asks about running shells, gives them time when idle and
    stops them when it quits (desk.h) */
 static struct desk_hook hook = {NULL, "A shell is still running.", term_running,
@@ -544,9 +545,12 @@ term_idle(void)
 {
   unsigned char i;
   for(i = 0; i < NTERM; ++i) {
-    if(terms[i].used && terms[i].pending &&
-       clock_time() - terms[i].drawn >= DRAW_EVERY) {
-      show(&terms[i]);
+    if(terms[i].used && terms[i].pending) {
+      if(clock_time() - terms[i].drawn >= DRAW_EVERY) {
+        show(&terms[i]);
+      } else {
+        desk_wake_soon = 1;             /* drawn at the next idle call */
+      }
     }
   }
 }

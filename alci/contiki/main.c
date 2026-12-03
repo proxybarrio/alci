@@ -425,10 +425,13 @@ desk_busy(void)
   return 0;
 }
 
+/* set by a program's idle call when it wants the next one soon */
+unsigned char desk_wake_soon;
 static void
 desk_idle(void)
 {
   struct desk_hook *h;
+  desk_wake_soon = 0;
   for(h = hooks; h != NULL; h = h->next) {
     if(h->idle != NULL) {
       h->idle();
@@ -1194,7 +1197,10 @@ main(int argc, char **argv)
       ctk_gfx_bar_clock();              /* the time on the bar */
       desk_idle();
       mouse_sync();
-      poll_keys(50);                    /* idle: wait for a key or the mouse, no busy loop */
+      /* idle: wait for a key, the mouse or a program's descriptor, no
+         busy loop; a second at most (the clock, CTK's timer), 50 ms when
+         a program still has work for its idle call (desk_wake_soon) */
+      poll_keys(desk_wake_soon ? 50 : 1000);
     }
   }
   return 0;

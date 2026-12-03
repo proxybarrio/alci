@@ -1,0 +1,101 @@
+diff --git a/src/cpu/808x.c b/src/cpu/808x.c
+index 93e2d63..fcc02a9 100644
+--- a/src/cpu/808x.c
++++ b/src/cpu/808x.c
+@@ -3504,10 +3504,21 @@ execx86_instruction(void)
+     }
+ }
+ 
++/* (Alci) Exact profile: the cycles each instruction took, added up by the
++   physical address it starts at, with the CS it ran under; turned on and
++   dumped through the automation socket (prof start/stop/dump/clear). */
++uint32_t *x86_prof_cyc;
++uint16_t *x86_prof_cs;
++int       x86_prof_on;
++
+ /* Executes instructions up to the specified number of cycles. */
+ void
+ execx86(int cycs)
+ {
++    uint32_t prof_addr = 0;
++    uint16_t prof_seg  = 0;
++    int      prof_c0;
++
+     if (m808x_86box_should_use()) {
+         execx86_new(cycs);
+         return;
+@@ -3517,6 +3528,7 @@ execx86(int cycs)
+ 
+     while (cycles > 0) {
+         cycdiff = cycles;
++        prof_c0 = cycles;
+ 
+         /* A board may hold the CPU clock on a part that supports it. Keep
+          * continuous peripherals running; the CPU does not execute. */
+@@ -3530,6 +3542,8 @@ execx86(int cycs)
+         }
+ 
+         if (!repeating) {
++            prof_addr = (cs + cpu_state.pc) & 0xfffff;
++            prof_seg  = CS;
+             cpu_state.oldpc = cpu_state.pc;
+             /* Temp variables for FPU exception reporting. */
+             cpu_state.temp_CS = CS;
+@@ -3562,6 +3576,11 @@ execx86(int cycs)
+             cpu_alu_op = 0;
+         }
+ 
++        if (x86_prof_on && x86_prof_cyc != NULL) {
++            x86_prof_cyc[prof_addr] += (uint32_t) (prof_c0 - cycles);
++            x86_prof_cs[prof_addr] = prof_seg;
++        }
++
+ #ifdef USE_GDBSTUB
+         if (gdbstub_instruction())
+             return;
+diff --git a/src/automation.c b/src/automation.c
+index 66837d2..343b40c 100644
+--- a/src/automation.c
++++ b/src/automation.c
+@@ -2415,6 +2415,41 @@ handle_request(char *line)
+         cmd_info();
+     } else if (!strcmp(argv[0], "text")) {
+         cmd_text();
++    } else if (!strcmp(argv[0], "prof") && (argc >= 2)) {
++        /* (Alci) exact cycle profile of the 808x core (cpu/808x.c) */
++        extern uint32_t *x86_prof_cyc;
++        extern uint16_t *x86_prof_cs;
++        extern int       x86_prof_on;
++        if (x86_prof_cyc == NULL) {
++            x86_prof_cyc = calloc(0x100000, sizeof(uint32_t));
++            x86_prof_cs  = calloc(0x100000, sizeof(uint16_t));
++        }
++        if (!strcmp(argv[1], "start")) {
++            x86_prof_on = 1;
++            respond_ok_time();
++        } else if (!strcmp(argv[1], "stop")) {
++            x86_prof_on = 0;
++            respond_ok_time();
++        } else if (!strcmp(argv[1], "clear")) {
++            memset(x86_prof_cyc, 0, 0x100000 * sizeof(uint32_t));
++            respond_ok_time();
++        } else if (!strcmp(argv[1], "dump") && (argc == 3)) {
++            FILE *f = fopen(argv[2], "wb");
++            if (f == NULL) {
++                respond_error("cannot write the file");
++            } else {
++                for (uint32_t a = 0; a < 0x100000; a++) {
++                    if (x86_prof_cyc[a]) {
++                        uint32_t rec[3] = { a, x86_prof_cs[a], x86_prof_cyc[a] };
++                        fwrite(rec, sizeof(rec), 1, f);
++                    }
++                }
++                fclose(f);
++                respond_ok_time();
++            }
++        } else {
++            respond_error("prof start|stop|clear|dump <file>");
++        }
+     } else if (!strcmp(argv[0], "memr") && (argc >= 3) && (argc <= 5)) {
+         uint32_t addr = strtoul(argv[1], NULL, 0);
+         int      len  = atoi(argv[2]);

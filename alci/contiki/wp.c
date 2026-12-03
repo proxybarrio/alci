@@ -304,7 +304,11 @@ find(unsigned long p, unsigned short *o)
 static unsigned char
 char_at(unsigned long p)
 {
-  unsigned short o, b = find(p, &o);
+  unsigned short o, b;
+  if(p >= cbstart && p - cbstart < blen[cb]) {
+    return blk[cb][(unsigned short)(p - cbstart)];   /* in the block last used */
+  }
+  b = find(p, &o);
   return blk[b][o];
 }
 /* block b split in two halves; 0 when there is no memory */
@@ -618,8 +622,48 @@ static unsigned long
 out_of_code(unsigned long p)
 {
   unsigned char k, c;
+  unsigned short o, b;
+  if(p == 0 || p > len) {
+    return p;
+  }
+  /* back from p - 1 in the blocks themselves, not a search a letter (it
+     runs at every key) */
+  b = find(p - 1, &o);
+  if(o >= RLEN - 2) {
+    /* the usual case: all of the bytes looked at in this block, read
+       backwards through a far pointer */
+    const unsigned char __far *q = (const unsigned char __far *)blk[b] + o;
+    for(k = 1; k < RLEN; ++k) {
+      c = *q--;
+      if((c == ESC || c == PIC) && k < CODE) {
+        return p - k + CODE;
+      }
+      if(c == RULER) {
+        return p - k + RLEN;
+      }
+      if(k >= CODE && c < 64) {
+        break;
+      }
+    }
+    return p;
+  }
   for(k = 1; k < RLEN && k <= p; ++k) {
-    c = char_at(p - k);
+    while(o >= blen[b]) {               /* (an empty block: the one before) */
+      if(b == 0) {
+        return p;
+      }
+      o = blen[--b] - 1;
+    }
+    c = blk[b][o];
+    if(o == 0) {
+      if(b == 0) {
+        o = 0xffff;                     /* the text's start: no more */
+      } else {
+        o = blen[--b] - 1;
+      }
+    } else {
+      --o;
+    }
     if((c == ESC || c == PIC) && k < CODE) {
       return p - k + CODE;
     }
@@ -962,11 +1006,21 @@ get_set(const struct st *s)
     q.sty &= ~(S_SUPER | S_SUB);
     s = &q;
   }
-  for(i = 0; i < nfs; ++i) {
-    f = &fs[i];
-    if(f->fam == s->fam && f->pt == s->pt && f->sty == (s->sty & (S_BOLD | S_OUTLINE))) {
-      f->used = ++clock_use;
-      return f;
+  {
+    /* a walk with a pointer (no multiply a set), and the set found last
+       tried first: most calls ask for it again */
+    static struct fset *last;
+    unsigned char st = s->sty & (S_BOLD | S_OUTLINE);
+    struct fset *e = fs + nfs;
+    if(last != NULL && last < e && last->fam == s->fam && last->pt == s->pt && last->sty == st) {
+      last->used = ++clock_use;
+      return last;
+    }
+    for(f = fs; f < e; ++f) {
+      if(f->fam == s->fam && f->pt == s->pt && f->sty == st) {
+        f->used = ++clock_use;
+        return last = f;
+      }
     }
   }
   z = s->fam < NFAM ? pick_size(s->fam, s->pt, s->sty & S_BOLD) : NULL;
@@ -2446,8 +2500,9 @@ flip_cursor(void)
   if(y1 > ph) {
     y1 = ph;
   }
-  for(y = ly[curl]; y < y1; ++y) {
-    bm[y * wc + (x >> 3)] ^= b;
+  unsigned short o = ly[curl] * wc + (x >> 3);  /* (a multiply once, not a row) */
+  for(y = ly[curl]; y < y1; ++y, o += wc) {
+    bm[o] ^= b;
     if(ink[y] <= (x >> 3)) {
       ink[y] = (x >> 3) + 1;            /* a scroll must carry the bar too */
     }
@@ -2500,12 +2555,30 @@ cursor_show(void)
 static void
 shift_lines(unsigned char r, unsigned char n)
 {
+#if defined(__ia16__)
+  /* the same in assembly: 32-bit compares cost the 8088 dearly in C, and
+     this runs at every key for every line slot */
+  unsigned short *q = (unsigned short *)&ls[r + 1];
+  unsigned short cnt = MAXL - r, clo = (unsigned short)cur, chi = (unsigned short)(cur >> 16);
+  if(r >= MAXL) {
+    return;
+  }
+  __asm__ volatile ("1:\tmov 2(%%bx),%%ax\n\tcmp %%dx,%%ax\n\tjb 3f\n\tja 2f\n\t"
+                    "cmpw %%di,(%%bx)\n\tjbe 3f\n"
+                    "2:\tcmp $0xffff,%%ax\n\tjne 4f\n\tcmpw $0xffff,(%%bx)\n\tje 3f\n"
+                    "4:\tadd %%si,(%%bx)\n\tadcw $0,2(%%bx)\n"
+                    "3:\tadd $4,%%bx\n\tloop 1b"
+                    : "+b" (q), "+c" (cnt)
+                    : "d" (chi), "D" (clo), "S" ((unsigned short)n)
+                    : "ax", "memory", "cc");
+#else
   unsigned char j;
   for(j = r + 1; j <= MAXL; ++j) {
     if(ls[j] != NONE && ls[j] > cur) {
       ls[j] += n;
     }
   }
+#endif
 }
 /* after a change in the top line: if the line above it (off the screen)
    now takes some of its words, the view starts with that line; 1 if so */
