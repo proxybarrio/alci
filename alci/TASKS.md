@@ -1423,6 +1423,18 @@ compatible with it.
   program files straight into memory a cylinder at a time (little gain,
   and a boot failed with one kernel layout). Most of the time left is the
   floppy itself: about 3 turns of the disk per 9 KB cylinder.
+- [x] B6 `DONE` 2026-12-03 Desktop drawn again without a blank in between.
+  When CTK draws the whole desktop again (a menu or the loading dialog
+  closed, a window closed), it cleared every row first and then drew the
+  icons and windows back, so they vanished for a moment. Now the cells an
+  icon (picture and title) or a window takes are marked first
+  (`ctk-hold-cells.patch`, `ctk_gfx_hold_*` in `ctk-gfx.c`) and the clear
+  fills only the runs of cells between them; the rest shows what it showed
+  until drawn again. All screen types (two colours, CGA 4 colours, Tandy,
+  MCGA, EGA, VGA). Same final screens as before on 86Box (CGA, CGA 4
+  colours, EGA: editor, calculator, files, windows closed); a menu closing
+  costs about 20 ms more on the XT. Typing in the editor: about 35 ms of
+  work a key on the XT, already without blanks (spans of a line).
 - [ ] G1 `FROZEN` Standalone USB stick for modern PCs: MINIX system
   partition used as a hard disk, FAT data partition shared with the
   modern OS; same contents as the CF/XT-IDE image for old machines.

@@ -1,0 +1,36 @@
+--- a/contiki/ctk/ctk.c
++++ b/contiki/ctk/ctk.c
+@@ -134,6 +134,11 @@
+                           unsigned char above);
+ void ctk_gfx_skip(unsigned char x1, unsigned char x2, unsigned char y1,
+                   unsigned char y2);
++/* Alci: cells drawn whole next, not cleared before (ctk-gfx.c) */
++void ctk_gfx_hold_clear(void);
++void ctk_gfx_hold_rows(unsigned char y1, unsigned char y2);
++void ctk_gfx_hold_icon(struct ctk_widget *w);
++void ctk_gfx_hold_window(struct ctk_window *w);
+ /* Alci: the bar at the bottom (ctk-gfx.c) */
+ extern unsigned char ctk_gfx_bar;
+ unsigned char ctk_gfx_menu_x(struct ctk_menus *menus, struct ctk_menu *m);
+@@ -744,7 +749,21 @@
+     return;
+   }
+   
++  /* Alci: the cells the icons and windows cover are not cleared first
++     (they are drawn whole right after): no blank before they come back */
++  ctk_gfx_hold_clear();
++  ctk_gfx_hold_rows(clipy1, clipy2);
++  for(widget = desktop_window.active;
++      widget != NULL; widget = widget->next) {
++    if(widget->type == CTK_WIDGET_ICON) {
++      ctk_gfx_hold_icon(widget);
++    }
++  }
++  for(w = windows; w != NULL; w = w->next) {
++    ctk_gfx_hold_window(w);
++  }
+   ctk_draw_clear(clipy1, clipy2);
++  ctk_gfx_hold_clear();
+ 
+   /* Draw widgets in root window */
+   for(widget = desktop_window.active;

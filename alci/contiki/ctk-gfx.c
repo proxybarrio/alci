@@ -216,6 +216,75 @@ outw(unsigned short port, unsigned short v)
 static unsigned char skx1, skx2, sky1, sky2;
 #define SKIP(cx, cy) ((cx) >= skx1 && (cx) < skx2 && (cy) >= sky1 && (cy) < sky2)
 
+/* (ALCI) cells the desktop is not cleared in (ctk_draw_clear) because an
+   icon or a window is drawn whole over them right after: what was there
+   stays until then, instead of a blank (ctk_gfx_hold_*); a bit a cell */
+#define KEEPW ((SW + 7) / 8)
+static unsigned char keepm[SH][KEEPW], keep_any;
+#define KEPT(cx, cy) (keepm[cy][(cx) >> 3] & (0x80 >> ((cx) & 7)))
+/* the runs of cells of row cy not kept, worked out once a row: start,
+   end pairs in krun, nkrun of them; 0xff: none kept, the whole row */
+static unsigned char krun[SW + 1], nkrun, krow = 0xff;
+static unsigned char khold1, khold2 = SH;   /* the rows being cleared */
+static unsigned char
+keep_runs(unsigned char cy)
+{
+  const unsigned char *m = keepm[cy];
+  unsigned char i, any = 0, x, in = 0;
+  krow = cy;
+  for(i = 0; i < KEEPW; ++i) {
+    any |= m[i];
+  }
+  if(!any) {
+    return nkrun = 0xff;
+  }
+  /* a byte at a time: 0 and ff whole, the others bit by bit */
+  nkrun = 0;
+  for(i = 0, x = 0; i < KEEPW; ++i) {
+    unsigned char v = m[i], bit;
+    if(v == 0 || v == 0xff) {
+      if(!v != in) {                    /* a run starts (v 0) or ends */
+        if(in) {
+          krun[2 * nkrun + 1] = x;
+          ++nkrun;
+        } else {
+          krun[2 * nkrun] = x;
+        }
+        in = !v;
+      }
+      x += 8;
+      continue;
+    }
+    for(bit = 0x80; bit; bit >>= 1, ++x) {
+      if(!(v & bit) != in) {
+        if(in) {
+          krun[2 * nkrun + 1] = x;
+          ++nkrun;
+        } else {
+          krun[2 * nkrun] = x;
+        }
+        in = !in;
+      }
+    }
+  }
+  if(x > SW) {
+    x = SW;
+  }
+  if(in && krun[2 * nkrun] < x) {
+    krun[2 * nkrun + 1] = x;
+    ++nkrun;
+  }
+  return nkrun;
+}
+#define KRUNS(cy) ((cy) == krow ? nkrun : keep_runs(cy))
+#define KEPT_RUNS(cy, a, b, ...) do { \
+    unsigned char kn_ = KRUNS(cy), ki_; \
+    for(ki_ = 0; ki_ < kn_; ++ki_) { \
+      unsigned char a = krun[2 * ki_], b = krun[2 * ki_ + 1]; \
+      __VA_ARGS__; \
+    } \
+  } while(0)
+
 /* (ALCI) The bar at the bottom: CTK keeps its menu bar on row 0, and the
    screen shows logical row 0 on the last row and rows 1.. from the top.
    PCY maps a cell row, PY a pixel row; DESK_END is the row after the
@@ -4267,6 +4336,35 @@ ctk_draw_clear(unsigned char y1, unsigned char y2)
       unsigned short p = PY(y);
       unsigned char v = y == DESK_END * CH - 1 ? 0xff : wall[y & 7];
       unsigned short n = SW;
+      unsigned char cy = y / CH;
+      if(keep_any && KRUNS(cy) != 0xff) {
+        /* the runs of cells not kept, each a fill */
+#if defined(GFX_CGA)
+        unsigned short o0 = (p & 1) * 0x2000 + (p >> 1) * 80, sg = 0xb800;
+#if !defined(GFX_LCD)
+        unsigned char vv = ~v;
+#else
+        unsigned char vv = v;
+#endif
+#elif defined(GFX_HERC)
+        unsigned short o0 = (p & 3) * 0x2000 + (p >> 2) * 90, sg = 0xb000;
+        unsigned char vv = v;
+#elif defined(GFX_ATT)
+        unsigned short o0 = (p & 3) * 0x2000 + (p >> 2) * 80, sg = 0xb800;
+        unsigned char vv = ~v;
+#else
+        unsigned short o0 = p * 80, sg = 0xa000;
+        unsigned char vv = ~v;
+#endif
+        KEPT_RUNS(cy, a, b, {
+          unsigned short off = o0 + a, k = b - a;
+          __asm__ volatile ("push %%es\n\tmov %%dx,%%es\n\tcld\n\trep stosb\n\tpop %%es"
+                            : "+D" (off), "+c" (k)
+                            : "a" ((unsigned short)vv), "d" (sg)
+                            : "memory", "cc");
+        });
+        continue;
+      }
 #if defined(GFX_CGA)
       unsigned short off = (p & 1) * 0x2000 + (p >> 1) * 80, seg = 0xb800;
 #if !defined(GFX_LCD)
@@ -4287,7 +4385,9 @@ ctk_draw_clear(unsigned char y1, unsigned char y2)
                         : "memory", "cc");
     }
     for(i = y1; i < ye; ++i) {
-      desk_cell(SEP_X / 8, i);
+      if(!KEPT(SEP_X / 8, i)) {
+        desk_cell(SEP_X / 8, i);
+      }
     }
   }
   if(y2 == SH && !ctk_gfx_bar) {
@@ -4319,13 +4419,25 @@ ctk_draw_clear(unsigned char y1, unsigned char y2)
       unsigned short off = (p & 1) * 0x2000 + (p >> 1) * 80, n = 40;
       unsigned short v = line ? 0x5555 : 0;
 #endif
+      if(keep_any && KRUNS(y / CH) != 0xff) {
+        /* the runs of cells not kept, each a fill */
+        unsigned short o0 = off, wpc = n / SW;
+        KEPT_RUNS(y / CH, a, b, {
+          unsigned short o = o0 + a * wpc * 2, k = (b - a) * wpc;
+          __asm__ volatile ("push %%es\n\tmov %%dx,%%es\n\tcld\n\trep stosw\n\tpop %%es"
+                            : "+D" (o), "+c" (k)
+                            : "a" (v), "d" (0xb800)
+                            : "memory", "cc");
+        });
+        continue;
+      }
       __asm__ volatile ("push %%es\n\tmov %%dx,%%es\n\tcld\n\trep stosw\n\tpop %%es"
                         : "+D" (off), "+c" (n)
                         : "a" (v), "d" (0xb800)
                         : "memory", "cc");
     }
     for(i = y1; i < ye; ++i) {
-      desk_cell(SEP_X / 8, i);
+      if(!KEPT(SEP_X / 8, i)) desk_cell(SEP_X / 8, i);
     }
   }
   if(y2 == SH && !ctk_gfx_bar) {
@@ -4342,7 +4454,22 @@ ctk_draw_clear(unsigned char y1, unsigned char y2)
     for(y = (unsigned short)y1 * CH; y < y9; y += k) {
       unsigned short off = PY(y) * 320, n;
       unsigned char v = desk(0, y);
+      if(keep_any && KRUNS(y / CH) != 0xff) {
+        /* a row at a time: the runs of cells not kept, each a fill */
+        k = 1;
+        KEPT_RUNS(y / CH, a, b, {
+          unsigned short o = off + a * 8, m = (b - a) * 8;
+          __asm__ volatile ("push %%es\n\tmov %%dx,%%es\n\tcld\n\trep stosb\n\tpop %%es"
+                            : "+D" (o), "+c" (m)
+                            : "a" ((unsigned short)v), "d" (0xa000)
+                            : "memory", "cc");
+        });
+        continue;
+      }
       for(k = 1; y + k < y9 && desk(0, y + k) == v; ++k) ;
+      if(keep_any && k > CH - y % CH) {
+        k = CH - y % CH;                /* the next cell row may keep cells */
+      }
       n = k * 320;
       __asm__ volatile ("push %%es\n\tmov %%dx,%%es\n\tcld\n\trep stosb\n\tpop %%es"
                         : "+D" (off), "+c" (n)
@@ -4350,7 +4477,7 @@ ctk_draw_clear(unsigned char y1, unsigned char y2)
                         : "memory", "cc");
     }
     for(i = y1; i < ye; ++i) {
-      desk_cell(SEP_X / 8, i);
+      if(!KEPT(SEP_X / 8, i)) desk_cell(SEP_X / 8, i);
     }
   }
   if(y2 == SH && !ctk_gfx_bar) {
@@ -4363,9 +4490,34 @@ ctk_draw_clear(unsigned char y1, unsigned char y2)
      the status bar */
   unsigned char ye = y2 < DESK_END ? y2 : DESK_END;
   if(y1 < ye) {
-    desk_fill((unsigned short)y1 * CH, (unsigned short)ye * CH);
+    if(keep_any) {
+      /* a row at a time: the runs of cells not kept, each a fill */
+      unsigned short y, y9 = (unsigned short)ye * CH;
+      unsigned char q[4];
+      unsigned short k;
+      for(y = (unsigned short)y1 * CH; y < y9; y += k) {
+        /* the pixel rows alike in this cell row: one rectangle a run */
+        unsigned char q2[4], cy = y / CH;
+        desk16(0, y, q);
+        for(k = 1; y + k < (unsigned short)(cy + 1) * CH; ++k) {
+          desk16(0, y + k, q2);
+          if(memcmp(q, q2, 4) != 0) {
+            break;
+          }
+        }
+        if(KRUNS(cy) == 0xff) {
+          vrows(PY(y) * 80, q, 80, k, 80);
+        } else {
+          KEPT_RUNS(cy, a, b, vrows(PY(y) * 80 + a, q, b - a, k, 80));
+        }
+      }
+    } else {
+      desk_fill((unsigned short)y1 * CH, (unsigned short)ye * CH);
+    }
     for(i = y1; i < ye; ++i) {
-      desk_cell(SEP_X / 8, i);
+      if(!KEPT(SEP_X / 8, i)) {
+        desk_cell(SEP_X / 8, i);
+      }
     }
   }
   if(y2 == SH && !ctk_gfx_bar) {
@@ -4656,6 +4808,43 @@ icon_bytes(unsigned char *dst, const unsigned char __far *src, unsigned short n)
   }
 }
 
+/* an icon's title as shown: a long one keeps its first word ("About
+   Contiki" -> "About"); its length */
+static unsigned char
+icon_title(struct ctk_widget *w, const char **tp)
+{
+  const char *title = w->widget.icon.title;
+  unsigned char i, len = strlen(title);
+#if defined(GFX_ICON_SMALL) || defined(GFX_LCD)
+  /* five letters at most under the small icons, and no wider than the
+     T1200's icons: known long titles have a short form */
+#if defined(GFX_LCD)
+  if(len > GFX_ICON_CW)
+#endif
+  for(i = 0; i < sizeof(short_titles) / sizeof(short_titles[0]); ++i) {
+    if(strcmp(title, short_titles[i][0]) == 0) {
+      title = short_titles[i][1];
+      len = strlen(title);
+      break;
+    }
+  }
+#endif
+  if(len > GFX_ICON_CW && strncmp(title, "Alci ", 5) == 0) {
+    title += 5;                         /* "Alci Write" -> "Write" */
+    len -= 5;
+  }
+  if(len > GFX_ICON_CW) {
+    for(i = 0; i < len && title[i] != ' '; ++i) ;
+    len = i;
+#if defined(GFX_ICON_SMALL)
+    if(len > GFX_ICON_CW) {
+      len = GFX_ICON_CW;
+    }
+#endif
+  }
+  *tp = title;
+  return len;
+}
 static void
 icon(struct ctk_widget *w, unsigned char xpos, unsigned char ypos,
      unsigned char clipy1, unsigned char clipy2, unsigned char sel)
@@ -4773,37 +4962,8 @@ icon(struct ctk_widget *w, unsigned char xpos, unsigned char ypos,
       }
     }
   }
-  /* title under the icon, centred; when selected, in a pill. A long title
-     keeps its first word ("About Contiki" -> "About"). */
-  title = w->widget.icon.title;
-  len = strlen(title);
-#if defined(GFX_ICON_SMALL) || defined(GFX_LCD)
-  /* five letters at most under the small icons, and no wider than the
-     T1200's icons: known long titles have a short form */
-#if defined(GFX_LCD)
-  if(len > GFX_ICON_CW)
-#endif
-  for(i = 0; i < sizeof(short_titles) / sizeof(short_titles[0]); ++i) {
-    if(strcmp(title, short_titles[i][0]) == 0) {
-      title = short_titles[i][1];
-      len = strlen(title);
-      break;
-    }
-  }
-#endif
-  if(len > GFX_ICON_CW && strncmp(title, "Alci ", 5) == 0) {
-    title += 5;                         /* "Alci Write" -> "Write" */
-    len -= 5;
-  }
-  if(len > GFX_ICON_CW) {
-    for(i = 0; i < len && title[i] != ' '; ++i) ;
-    len = i;
-#if defined(GFX_ICON_SMALL)
-    if(len > GFX_ICON_CW) {
-      len = GFX_ICON_CW;
-    }
-#endif
-  }
+  /* title under the icon, centred; when selected, in a pill */
+  len = icon_title(w, &title);
   desk_nosep = 1;
   {
     unsigned char x = xpos, ty = ypos + GFX_ICON_RH;
@@ -5951,4 +6111,94 @@ unsigned char
 ctk_draw_width(void)
 {
   return SW;
+}
+
+/*---------------------------------------------------------------------------*/
+/* (ALCI) The cells drawn whole next are kept out of ctk_draw_clear, so
+   they show what they showed until drawn again (no blank in between) */
+void
+ctk_gfx_hold_clear(void)
+{
+  if(keep_any) {
+    memset(keepm, 0, sizeof(keepm));
+    keep_any = 0;
+  }
+  krow = 0xff;
+}
+static void
+keep(unsigned char x1, unsigned char x2, unsigned char y1, unsigned char y2)
+{
+  /* the first and last bytes in part, the bytes between whole */
+  unsigned char y, b1, b2, m1, m2, i;
+  if(x2 > SW) x2 = SW;
+  if(y1 < khold1) y1 = khold1;
+  if(y2 > khold2) y2 = khold2;
+  if(x1 >= x2 || y1 >= y2) {
+    return;
+  }
+  b1 = x1 >> 3;
+  b2 = (x2 - 1) >> 3;
+  m1 = 0xff >> (x1 & 7);
+  m2 = 0xff << (7 - ((x2 - 1) & 7));
+  if(b1 == b2) {
+    m1 &= m2;
+  }
+  for(y = y1; y < y2; ++y) {
+    unsigned char *m = keepm[y];
+    m[b1] |= m1;
+    if(b2 > b1) {
+      for(i = b1 + 1; i < b2; ++i) {
+        m[i] = 0xff;
+      }
+      m[b2] |= m2;
+    }
+  }
+  keep_any = 1;
+  krow = 0xff;
+}
+/* only rows y1 .. y2 - 1 are cleared next: the others need no marks */
+void
+ctk_gfx_hold_rows(unsigned char y1, unsigned char y2)
+{
+  khold1 = y1;
+  khold2 = y2 < SH ? y2 : SH;
+}
+/* a desktop icon: its picture and the cells of its title */
+void
+ctk_gfx_hold_icon(struct ctk_widget *w)
+{
+  const char *title;
+  unsigned char len, x, xpos = w->window->x + 1 + w->x, ypos = w->window->y + 2 + w->y;
+  if(w->widget.icon.bitmap != NULL) {
+    keep(xpos, xpos + GFX_ICON_CW, ypos, ypos + GFX_ICON_RH);
+  }
+  len = icon_title(w, &title);
+  if(len == 0) {
+    return;
+  }
+#if defined(GFX_ICON_SMALL) && !defined(MONO)
+  {
+    /* centred to the pixel: the cells the letters touch */
+    unsigned short lx = xpos * 8 + (GFX_ICON_CW - len) * 4;
+    x = lx / 8;
+    keep(x, (lx + len * 8 - 1) / 8 + 1, ypos + GFX_ICON_RH, ypos + GFX_ICON_RH + 1);
+  }
+#else
+  x = xpos;
+  if(len < GFX_ICON_CW) {
+    x = xpos + (GFX_ICON_CW - len) / 2;
+  }
+  if(x + len > SW) {
+    x = SW - len;
+  }
+  keep(x, x + len, ypos + GFX_ICON_RH, ypos + GFX_ICON_RH + 1);
+#endif
+}
+/* a window: its frame and inside */
+void
+ctk_gfx_hold_window(struct ctk_window *w)
+{
+  unsigned char x1, x2, y1, y2;
+  ctk_gfx_window_extent(w, &x1, &x2, &y1, &y2);
+  keep(x1, x2, w->y + 1, y2);
 }

@@ -170,6 +170,9 @@ fetch:
 	# click on a window's button brings it to the front, the windows may
 	# take the last row
 	git -C contiki-1.x apply ../patches/ctk-bottom-bar.patch
+	# the cells icons and windows take are not cleared before they are drawn
+	# again over the desktop (ctk-gfx.c): no blank in between
+	git -C contiki-1.x apply ../patches/ctk-hold-cells.patch
 
 clean:
 	rm -rf $(PROGS) obj-* lib exports.list exports.c
