@@ -165,3 +165,10 @@ byte in RBR (`MAXWAIT`) and waits over 400 us (`LONGWAIT`). Read them with
 `DEBUGLOG=maxwait,overrun,longwait st86.py ...`. On MartyPC the runner has
 `ELKS_IRQOFF=<step cycles>` (see `run_elks.rs`).
 
+
+## C, tuned C and assembly
+
+`langbench/`: three hot routines (desktop text cells, proportional letters,
+a Z80 interpreter) built with `-O2`, `-Os`, `-Os` plus the `peep.py`
+peephole pass, and in hand-written assembly, timed on MartyPC with matching
+checksums. See `langbench/README.md` for how to run it and the results.
