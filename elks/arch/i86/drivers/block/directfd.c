@@ -133,7 +133,7 @@ char USE_IMPLIED_SEEK = 0; /* =1 for QEMU with 360k/AT stretch floppies (not rea
 #define MOTORDELAY          0   /* =1 to emulate motor on delay for floppy on QEMU */
 #define IODELAY             0   /* =1 to emulate delay for floppy on QEMU */
 
-#define CACHE_CYLINDER_MAX  12  /* max sectors to cache when CACHE_CYLINDER */
+#define CACHE_CYLINDER_MAX  18  /* max sectors to cache when CACHE_CYLINDER */
 #define CACHE_SIZE          (TRACKSEGSZ >> 9)   /* max usable track cache in sectors */
 
 /* adjustable timeouts */
@@ -313,10 +313,55 @@ static void DFPROC delay_loop(int cnt)
     while (cnt-- > 0) asm("nop");
 }
 
+#if defined(CONFIG_TRACK_CACHE) && defined(DFPFSZ)
+/*
+ * Cylinder read-ahead (ALCI). When a read ends at the end of a cylinder and
+ * continues the previous one, the next cylinder is read at once into a second
+ * buffer, by DMA, while the caller works on the data it has: on an 8088 that
+ * work and the 2 turns of the disk overlap. The read starts right where the
+ * head lands after the seek (PF_SKIP sectors past where the last read ended),
+ * runs to the end of the cylinder and then reads the sectors before it as
+ * they pass, so a cylinder takes about 2.2 turns instead of 3. Only for
+ * formats whose cylinder fits the 9K buffer (360K, 720K), and only with the
+ * track cache in low memory. The cache before the last read-ahead stays
+ * valid in the other half until the next one.
+ */
+#define PREFETCH        1
+#define PF_OFF          0x2400          /* second buffer in TRACKSEG */
+#define PF_SKIP         2               /* sectors passed during the seek */
+static unsigned char pf_busy;           /* 1 seek, 2 first part, 3 second part */
+static unsigned char pf_track;          /* its logical track */
+static unsigned int pf_start;           /* its first logical sector */
+static unsigned int pf_numsectors;      /* its size, a whole cylinder */
+static unsigned int seq_next;           /* sector after the last cache read */
+static unsigned char seq_count;         /* cache reads in a row, each after the last */
+static unsigned char pf_seek;           /* physical track of the read-ahead */
+static unsigned char pf_first;          /* head 0 sector it starts at, 1-based */
+static unsigned char old_drive = 255;   /* the cache before the last read-ahead, */
+static unsigned int old_start;          /* still valid in the other half until */
+static unsigned int old_numsectors;     /* the next read-ahead */
+static unsigned int cache_off;          /* the cache is at TRACKSEG:cache_off, */
+#define pf_off (cache_off ^ PF_OFF)     /* the read-ahead in the other half */
+#undef CACHE_OFF
+#define CACHE_OFF cache_off
+#else
+#define PREFETCH        0
+#endif
+
+#ifndef CONFIG_EXEC_LOWMEM
+int df_in_use(void)                     /* (ALCI) for bioshd_open */
+{
+    return access_count;
+}
+#endif
+
 static void invalidate_cache(void)
 {
     if (cache_drive != 255) debug_cache("INV%d ", cache_drive);
     cache_drive = 255;
+#if PREFETCH
+    old_drive = 255;
+#endif
 }
 
 static void select_callback(int unused)
@@ -432,9 +477,23 @@ static void DFPROC floppy_on(int nr)
  */
 static void floppy_off(int nr)
 {
+#ifndef CONFIG_EXEC_LOWMEM
+    /* (ALCI) as the BIOS does, any access keeps every running motor on: with
+     * the two drives in turn, a motor going off cost 0.5 s to spin up again */
+    int i;
+
+    for (i = 0; i < 2; i++) {
+        if (i != nr && !(running & (0x10 << i)))
+            continue;
+        del_timer(&motor_off_timer[i]);
+        motor_off_timer[i].tl_expires = jiffies() + TIMEOUT_MOTOR_OFF;
+        add_timer(&motor_off_timer[i]);
+    }
+#else
     del_timer(&motor_off_timer[nr]);
     motor_off_timer[nr].tl_expires = jiffies() + TIMEOUT_MOTOR_OFF;
     add_timer(&motor_off_timer[nr]);
+#endif
     DEBUG("flpOFF-\n");
 }
 
@@ -666,6 +725,153 @@ static void DFPROC tell_sector(int nr)
                reply_buffer[4], reply_buffer[5]);
 }
 
+#if PREFETCH
+/* serve a read from the previous cache; a write there drops it */
+static int DFPROC old_hit(struct request *req, unsigned int start, int drive)
+{
+    if (old_drive != drive || start < old_start ||
+            start + req->rq_nr_sectors > old_start + old_numsectors)
+        return 0;
+    if (req->rq_cmd != READ) {
+        old_drive = 255;
+        return 0;
+    }
+    xms_fmemcpyw(req->rq_buffer, req->rq_seg,
+        (char *)(((start - old_start) << 9) + pf_off), df_cache_seg, BLOCK_SIZE/2);
+    request_done(1);
+    return 1;
+}
+
+static void DFPROC pf_dma(unsigned int off, unsigned int count)
+{
+    unsigned long dma_addr = LINADDR(TRACKSEG, pf_off + off);
+
+    clr_irq();
+    outb(FLOPPY_DMA | 4, DMA_INIT);
+    outb(0, DMA_FLIPFLOP);
+    outb(FLOPPY_DMA | DMA_MODE_READ, DMA_MODE);
+    outb((unsigned) dma_addr >> 0,   DMA_ADDR);
+    outb((unsigned) dma_addr >> 8,   DMA_ADDR);
+    outb((unsigned)(dma_addr >> 16), DMA_TOP);
+    count--;
+    outb(count >> 0, DMA_COUNT);
+    outb(count >> 8, DMA_COUNT);
+    outb(FLOPPY_DMA, DMA_INIT);
+    set_irq();
+}
+
+/* read head 0 sectors first..last (1-based) of pf_track, multi-track to head 1 */
+static void DFPROC pf_read(unsigned char first, unsigned int count)
+{
+    pf_dma((first - 1) << 9, count << 9);
+    output_byte(FD_READ);
+    output_byte(current_drive);         /* head 0 */
+    output_byte(pf_track);
+    output_byte(0);
+    output_byte(first);
+    output_byte(2);
+    output_byte(floppy->sect);
+    output_byte(floppy->gap);
+    output_byte(0xFF);
+}
+
+static void DFPROC pf_begin(unsigned char pos);
+
+/* The read-ahead becomes the cache; if the caller already waits for it, the
+ * next cylinder is read ahead at once, the head being at the index mark. */
+static void DFPROC pf_done(int ok)
+{
+    struct request *req = CURRENT;
+
+    pf_busy = 0;
+    del_timer(&fd_timeout);
+    if (ok) {
+        debug_cache("PF%d %u ", current_drive, pf_start >> 1);
+        old_drive = cache_drive;
+        old_start = cache_start;
+        old_numsectors = cache_numsectors;
+        cache_off = pf_off;
+        cache_drive = current_drive;
+        cache_start = pf_start;
+        cache_numsectors = pf_numsectors;
+        seq_next = pf_start + pf_numsectors;
+        if (req && req->rq_cmd == READ && DEVICE_NR(req->rq_dev) == current_drive &&
+                (unsigned int)req->rq_sector >= cache_start &&
+                (unsigned int)req->rq_sector < seq_next) {
+            track = pf_track;
+            sector = head = 0;
+            pf_begin(pf_first);         /* the head is where that sector begins */
+        }
+    }
+    redo_fd_request();                  /* requests that waited, if any */
+}
+
+static void pf_interrupt(void)
+{
+    if (pf_busy == 1) {                 /* seek done */
+        output_byte(FD_SENSEI);
+        if (result() != 2 || (ST0 & 0xF8) != 0x20 || ST1 != pf_seek) {
+            recalibrate = 1;
+            pf_done(0);
+            return;
+        }
+        current_track = ST1;
+        pf_busy = 2;
+        do_floppy = pf_interrupt;
+        pf_read(pf_first, pf_numsectors - (pf_first - 1));
+    } else {
+        int nr = result();
+        if (nr < 7 || (ST0 & ST0_INTR)) {
+            pf_done(0);
+            return;
+        }
+        if (pf_busy == 2 && pf_first > 1) { /* now the sectors passed before */
+            pf_busy = 3;
+            do_floppy = pf_interrupt;
+            pf_read(1, pf_first - 1);
+        } else
+            pf_done(1);
+    }
+    if (reset)                          /* output_byte timed out */
+        pf_done(0);
+}
+
+/* After a cache read to the end of a cylinder: read the next one ahead.
+ * Called at once from the interrupt; pos is the head 0 sector (1-based) the
+ * head is reaching. The read starts PF_SKIP sectors later, past the seek. */
+static void DFPROC pf_begin(unsigned char pos)
+{
+    unsigned int next;
+
+    if (cache_numsectors != (floppy->sect << 1) - (sector + head*floppy->sect))
+        return;                         /* did not reach the cylinder end */
+    if ((floppy->sect << 1) > (PF_OFF >> 9) || floppy->sect <= PF_SKIP + 1 ||
+            (df_cache_seg >> 16) || probing)
+        return;
+    next = cache_start + cache_numsectors;
+    if (track + 1 >= floppy->track || next + (floppy->sect << 1) > floppy->size)
+        return;
+    pf_track = track + 1;
+    pf_start = next;
+    pf_numsectors = floppy->sect << 1;
+    pf_seek = pf_track << floppy->stretch;
+    old_drive = 255;                    /* its half is read into now */
+    pf_first = pos + PF_SKIP;
+    if (pf_first > floppy->sect)
+        pf_first -= floppy->sect;
+    pf_busy = 1;
+    del_timer(&fd_timeout);
+    fd_timeout.tl_expires = jiffies() + TIMEOUT_CMD_COMPL;
+    add_timer(&fd_timeout);
+    do_floppy = pf_interrupt;
+    output_byte(FD_SEEK);
+    output_byte(current_drive);
+    output_byte(pf_seek);
+    if (reset)
+        pf_done(0);
+}
+#endif
+
 /*
  * Ok, this interrupt is called after a DMA read/write has succeeded
  * or failed, so we check the results, and copy any buffers.
@@ -755,6 +961,15 @@ static void rw_interrupt(void)
         DEBUG("rd %08lx:%04x->%08lx:%04x;", (unsigned long)df_cache_seg, cache_offset,
                 (unsigned long)req->rq_seg, req->rq_buffer);
         xms_fmemcpyw(req->rq_buffer, req->rq_seg, cache_offset, df_cache_seg,BLOCK_SIZE/2);
+#if PREFETCH
+        /* reading on from the last cache reads: two in a row, as one is
+         * often just the end of a file followed by a jump elsewhere */
+        if (start != seq_next)
+            seq_count = 0;
+        else if (++seq_count >= 2)
+            pf_begin(1);                /* at the index mark */
+        seq_next = cache_start + cache_numsectors;
+#endif
     } else if (use_bounce && command == FD_READ) {
         xms_fmemcpyw(req->rq_buffer, req->rq_seg, BOUNCE_OFF, BOUNCE_SEG, BLOCK_SIZE/2);
     }
@@ -950,6 +1165,9 @@ static void DFPROC reset_floppy(void)
     DEBUG("[%u]rst-", (unsigned int)jiffies);
     do_floppy = reset_interrupt;
     reset = 0;
+#if PREFETCH
+    pf_busy = 0;
+#endif
     current_track = NO_TRACK;
     cur_spec1 = -1;
     cur_rate = -1;
@@ -1162,6 +1380,9 @@ static void DFPROC redo_fd_request(void)
   repeat:
     req = CURRENT;
     if (!req) {
+#if PREFETCH
+        if (!pf_busy)                   /* keep the read-ahead's handler */
+#endif
         do_floppy = NULL;
         return;
     }
@@ -1170,6 +1391,23 @@ static void DFPROC redo_fd_request(void)
     seek = 0;
     type = MINOR(req->rq_dev);
     drive = DEVICE_NR(type);
+#if PREFETCH
+    if (pf_busy) {                      /* only cache hits until the read-ahead ends */
+        start = (unsigned int)req->rq_sector;
+        if (req->rq_cmd == READ && drive == current_drive && cache_drive == drive &&
+                start >= cache_start &&
+                start + req->rq_nr_sectors <= cache_start + cache_numsectors) {
+            xms_fmemcpyw(req->rq_buffer, req->rq_seg,
+                (char *)(((start - cache_start) << 9) + CACHE_OFF), df_cache_seg,
+                BLOCK_SIZE/2);
+            request_done(1);
+            goto repeat;
+        }
+        if (old_hit(req, start, drive))
+            goto repeat;
+        return;
+    }
+#endif
     if (fd_probe[drive]) {
         probing = 1;
         fd_probe[drive] = 0;
@@ -1261,6 +1499,10 @@ static void DFPROC redo_fd_request(void)
 
     DEBUG("prep %u|%d,%d|%d-", start, seek_track, cache_drive, current_drive);
 
+#if PREFETCH
+    if (old_hit(req, start, current_drive))
+        goto repeat;
+#endif
     if (cache_drive == current_drive && start >= cache_start &&
             start + req->rq_nr_sectors <= cache_start + cache_numsectors) {
         DEBUG("cache CHS %d/%d/%d\n", seek_track, head, sector);
@@ -1337,7 +1579,9 @@ static unsigned char * INITPROC find_base(int drive, int type)
     unsigned char *base;
 
     if (type == 15)
-        type = CMOS_360k;               /* use 360k if no CMOS */
+        /* no CMOS: an XT. 720k reads 360k disks too: same sectors per track,
+         * heads, data rate and gap, no double stepping (ALCI) */
+        type = CMOS_720k;
     if (type > 0 && type <= CMOS_MAX) {
         base = probe_list[type - 1];
         printk("df%d is %s (%d)", drive, minor_types[*base].name, type);

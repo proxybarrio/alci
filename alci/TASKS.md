@@ -1503,6 +1503,20 @@ compatible with it.
   the 86Box XT, typing in Alci Write: kernel CPU 2.99 -> 2.62 s over
   18.5 s, about 2% of the processor given back to programs at all times.
   Not in the 256 KB kernel.
+- [x] B13 `DONE` 2026-12-04 Direct floppy driver (df) with cylinder
+  read-ahead. On an XT (no CMOS) drives count as 720k, which reads 360k
+  disks too; the BIOS floppy devices refuse to open while df has the
+  controller (they shared its interrupt and track buffer); every running
+  motor stays on while either drive is used; the cache covers a whole
+  360k/720k cylinder. After two cache reads in a row, each starting where
+  the last ended, the next cylinder is read ahead by DMA into a second 9K
+  buffer while the caller works, starting where the head lands after the
+  seek and reading the sectors before it last: a cylinder in about 440 ms
+  instead of 600. The kernel loads 9K higher (DEF_SYSSEG 0x1640). On the
+  86Box XT with root=df0 and disk 2 on /dev/df1: desktop start about 6.9 s
+  (BIOS 7.3 s), Alci Write about 7.3 s (BIOS 8.2 s). Not the default yet:
+  the release still boots with the BIOS driver. Not in the 256 KB kernel
+  (except the 720k default).
 - [ ] G1 `FROZEN` Standalone USB stick for modern PCs: MINIX system
   partition used as a hard disk, FAT data partition shared with the
   modern OS; same contents as the CF/XT-IDE image for old machines.
