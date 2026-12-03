@@ -590,6 +590,20 @@ static void DFPROC bad_flp_intr(void)
  */
 static void DFPROC perpendicular_mode(unsigned char rate)
 {
+    /* conventional mode is the power-on default: send the command only to
+     * enter or leave perpendicular mode, as some controllers that answer the
+     * version command like an 82077 take PERPENDICULAR as invalid and then
+     * wait for their status to be read (ALCI) */
+#ifndef CONFIG_EXEC_LOWMEM
+    static unsigned char perp_on;
+
+    if (!(rate & 0x40) && !perp_on)
+        return;
+    perp_on = rate & 0x40;
+#else
+    if (!(rate & 0x40))         /* 2.88M drives only: never left (size) */
+        return;
+#endif
     if (fdc_version >= FDC_TYPE_82077) {
         output_byte(FD_PERPENDICULAR);
         if (rate & 0x40) {
@@ -1095,7 +1109,8 @@ static void DFPROC floppy_ready(void)
         || (debug_changed && current_drive == 1)
 #endif
 #if CHECK_DIR_REG
-        || (fdc_version >= FDC_TYPE_8272PC_AT && (inb(FD_DIR) & 0x80))
+        /* no DIR register on a PC/XT, where reading it gives 0xFF (ALCI) */
+        || (fdc_version >= FDC_TYPE_8272PC_AT && (sys_caps & CAP_PC_AT) && (inb(FD_DIR) & 0x80))
 #endif
                                                 ) {
         /* first time through the FDC requires recalibrate in order to clear DIR,
