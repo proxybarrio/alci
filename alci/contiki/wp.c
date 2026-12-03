@@ -1225,6 +1225,7 @@ put8(short x, unsigned short y, unsigned char b)
    byte at a time and ORed into the canvas row at the bit it starts on;
    the row's address worked out once (no multiply per byte, which on the
    8088 costs more than the drawing) */
+static unsigned short g_sseg, g_dseg;    /* glyph1's segments, for its assembly */
 static void
 glyph1(struct fset *f, unsigned char sty, short x, short y, unsigned char c,
        unsigned char clear, unsigned short ylo, unsigned short yhi)
@@ -1241,6 +1242,53 @@ glyph1(struct fset *f, unsigned char sty, short x, short y, unsigned char c,
     yhi = ph;
   }
   q = NULL;
+#if defined(__ia16__)
+  if(!(sty & S_ITALIC) && !bold && !clear && x >= 0 && w > 0 &&
+     (x >> 3) + ((w + 7) >> 3) + 1 <= wc) {
+    /* the usual letter, whole inside the row: each pixel row in
+       assembly, the source bits at the same place in every byte (o & 7)
+       moved to the letter's (x & 7), or-ed into the canvas */
+    unsigned char nb = (w + 7) >> 3;
+    unsigned char lm = (unsigned char)(0xff << (8 - (w - 8 * (nb - 1))));
+    unsigned short sh = ((unsigned short)(x & 7) << 8) | (o & 7);
+    g_sseg = (unsigned short)((unsigned long)f->strip >> 16);
+    g_dseg = (unsigned short)((unsigned long)bm >> 16);
+    unsigned short soff = (unsigned short)(unsigned long)f->strip + (o >> 3);
+    unsigned short doff = (unsigned short)(unsigned long)bm + (x >> 3);
+    xb = x >> 3;
+    for(r = 0; r < f->h; ++r, soff += f->stride) {
+      unsigned short yy = y + r, di, si, cnt, hit;
+      if(y + r < (short)ylo || y + r >= (short)yhi) {
+        continue;
+      }
+      di = doff + yy * wc;
+      si = soff;
+      cnt = ((unsigned short)lm << 8) | nb;
+      hit = 0;
+      __asm__ volatile ("push %%ds\n\tpush %%es\n\tmov %[ds_],%%es\n\tmov %[ss],%%ds\n\tcld\n"
+                        "1:\tlodsw\n\tdec %%si\n\txchg %%al,%%ah\n\tshl %%cl,%%ax\n\t"
+                        "cmp $1,%%bl\n\tjne 2f\n\tand %%bh,%%ah\n"
+                        "2:\ttest %%ah,%%ah\n\tjz 3f\n\tmov $0,%%al\n\t"
+                        "xchg %%cl,%%ch\n\tshr %%cl,%%ax\n\txchg %%cl,%%ch\n\t"
+                        "or %%ah,%%es:(%%di)\n\tor %%al,%%es:1(%%di)\n\t"
+                        "mov %%di,%%dx\n\tinc %%dx\n"
+                        "3:\tinc %%di\n\tdec %%bl\n\tjnz 1b\n\tpop %%es\n\tpop %%ds"
+                        : "+S" (si), "+D" (di), "+b" (cnt), "+d" (hit)
+                        : "c" (sh), [ss] "m" (g_sseg), [ds_] "m" (g_dseg)
+                        : "ax", "memory", "cc");
+      if(hit) {
+        last = (unsigned char)(hit - 1 - (doff + yy * wc) + xb + 2);
+        if(last > wc) {
+          last = wc;
+        }
+        if(ink[yy] < last) {
+          ink[yy] = last;
+        }
+      }
+    }
+    return;
+  }
+#endif
   for(r = 0, row = f->strip; r < f->h; ++r, row += f->stride) {
     if(y + r < (short)ylo || y + r >= (short)yhi) {
       continue;

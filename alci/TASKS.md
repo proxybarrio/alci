@@ -1435,6 +1435,17 @@ compatible with it.
   colours, EGA: editor, calculator, files, windows closed); a menu closing
   costs about 20 ms more on the XT. Typing in the editor: about 35 ms of
   work a key on the XT, already without blanks (spans of a line).
+- [x] B7 `DONE` 2026-12-03 Faster keys in the desktop, first steps. CTK asks
+  for a key at every turn of its loop and each question was a `select`
+  system call: now once every 8 turns while the desktop is busy (the idle
+  loop still waits for keys and the mouse in `poll_keys`). Alci Write
+  draws the usual letter (not bold, not italic, whole inside the row) with
+  a pixel row loop in assembly (`glyph1`). On the 86Box XT, from a key
+  pressed to Alci Write done: median 54 ms -> 48 ms; same screens as
+  before (editor, calculator, files, shell, Alci Write bold, italic,
+  underline). Measured on the way: the timer's bottom halves take about
+  3% of the CPU; the profile by sampling the CPU registers overstates
+  the interrupt code, so kernel shares from it are not trusted.
 - [ ] G1 `FROZEN` Standalone USB stick for modern PCs: MINIX system
   partition used as a hard disk, FAT data partition shared with the
   modern OS; same contents as the CF/XT-IDE image for old machines.

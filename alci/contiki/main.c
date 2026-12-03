@@ -830,7 +830,11 @@ poll_keys(int ms)
 unsigned char
 ctk_arch_keyavail(void)
 {
-  if(khead == ktail) {
+  /* CTK asks at every turn of its loop; a select is a system call, so the
+     keys are read once every 8 questions while the desktop is busy (the
+     idle loop waits for them in poll_keys anyway) */
+  static unsigned char n;
+  if(khead == ktail && (++n & 7) == 0) {
     poll_keys(0);
   }
   return khead != ktail;
