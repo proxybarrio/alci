@@ -94,4 +94,4 @@ Study of os8088's distribution and what Alci takes from it: `docs/os8088-study.m
 
 LZ4 (2026-11-19): tried and dropped in favour of LZSA1 (`RESULTS.md`); our own decoder, no code copied, removed in `80cc11ac`.
 
-LZSA (2026-11-19, github.com/emmanuel-marty/lzsa, zlib licence, compatible): `elks/fs/lzsa1dec.S` is an altered copy of `asm/8088/LZSA1FTA.ASM` (Jim Leonard, Emmanuel Marty), notice kept; the `lzsa` compressor runs on the build host (`elks/tools/elks-compress/elks-pack.py`).
+LZSA (2026-11-19, github.com/emmanuel-marty/lzsa, zlib licence, compatible): `elks/fs/lzsa1dec.S` holds altered copies of `asm/8088/LZSA1JMP.ASM` (Jim Leonard, Emmanuel Marty, Pavel Zagrebin; since 2026-12-03, the default) and `asm/8088/LZSA1FTA.ASM` (Jim Leonard, Emmanuel Marty; the 256 KB kernel), notice kept; the `lzsa` compressor runs on the build host (`elks/tools/elks-compress/elks-pack.py`).

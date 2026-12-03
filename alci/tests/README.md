@@ -84,6 +84,11 @@ measured separately on MartyPC (`alci/scripts`).
   damaged copies of an LZSA1 program into a copy of the image and starts
   each in a fresh QEMU boot; reports exit, rejection, `SIGSEGV` or a hung
   system (task F4c: none may hang).
+- `lzsa1-unit.c` and `lzsa1-vectors.py <dir> [kernel]`: the decoder of
+  `elks/fs/lzsa1dec.S` run on Alci itself, on blocks that take each of its
+  paths and on damaged copies of them (build line and use at the top of the
+  C file). Every block must come back whole, and no damaged one may write
+  more than 32 bytes past its output.
 - `exec-corrupt.py <image> <small prog> <medium prog> <workdir> [qemu|86box:<machine>] [cases]`:
   17 damaged copies of a plain small-model program (for example `grep`
   from an ELKS tree's `target/bin`) and of a medium-model program with

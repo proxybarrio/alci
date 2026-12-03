@@ -1484,6 +1484,18 @@ compatible with it.
   in drivers, the BIOS tick (every fifth) and the precise timer assume it.
   `select` shifts its three sets a bit a descriptor instead of calling
   `test_bit` three times a descriptor (13 calls a key in the desktop).
+- [x] B11 `DONE` 2026-12-03 Programs load faster from floppies. `block_read`
+  looked for a run of adjacent blocks to read in one go at every block of a
+  file, also on floppies, where `bioshd_read_run` reads nothing: about 400
+  wasted block lookups (each one reading the indirect block through the
+  buffer cache) to start the desktop. Now hard disks only. The LZSA1
+  decoder (`elks/fs/lzsa1dec.S`, used by setup for the packed kernel, by
+  exec and by the desktop's loader) is now the jump-table one of the LZSA
+  project (`lzsa1jmp.asm`), with Alci's bounds checks: 23% less time in the
+  kernel's decoder, 17% less in the desktop's. On the 86Box XT, `desk`
+  typed to the desktop drawn: 8.95 s -> about 7.6 s (kernel CPU 2.77 ->
+  2.12 s). The 256 KB kernel keeps the small decoder and its frozen size.
+  New test: `lzsa1-unit.c` (each decoder path, damaged blocks).
 - [ ] G1 `FROZEN` Standalone USB stick for modern PCs: MINIX system
   partition used as a hard disk, FAT data partition shared with the
   modern OS; same contents as the CF/XT-IDE image for old machines.
