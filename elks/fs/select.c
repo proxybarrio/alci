@@ -138,6 +138,32 @@ static int do_select(int n, fd_set * in, fd_set * out, fd_set * ex,
     current->state = TASK_INTERRUPTIBLE;
     memset (current->poll, 0, sizeof (struct wait_queue *) * MAX_POLLFD);
     filp = current->files.fd;
+#ifndef CONFIG_EXEC_LOWMEM
+    {
+    /* (ALCI) the sets shifted a bit a descriptor: no test_bit call three
+     * times a descriptor (select runs at every turn of the desktop) */
+    fd_set fin = *in, fout = *out, fex = *ex;
+    for (i = 0; i < n; i++, filp++, fin >>= 1, fout >>= 1, fex >>= 1) {
+        if (!*filp || !(((int)fin | (int)fout | (int)fex) & 1))
+            continue;
+        ready = 0;
+        if (((int)fin & 1) && check(SEL_IN, *filp)) {
+            FD_SET(i, res_in);
+            ready = 1;
+        }
+        if (((int)fout & 1) && check(SEL_OUT, *filp)) {
+            FD_SET(i, res_out);
+            ready = 1;
+        }
+        if (((int)fex & 1) && check(SEL_EX, *filp)) {
+            FD_SET(i, res_ex);
+            ready = 1;
+        }
+        if (ready)
+            count++;
+    }
+    }
+#else
     for (i = 0; i < n; i++, filp++) {
         ready = 0;
         if (*filp) {
@@ -157,6 +183,7 @@ static int do_select(int n, fd_set * in, fd_set * out, fd_set * ex,
                 count++;
         }
     }
+#endif
     if (!count && current->timeout && !(current->signal /* & ~currentp->blocked */ )) {
         debug_sched("select(%P): timeout %lx\n", current->timeout);
         schedule();

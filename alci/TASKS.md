@@ -1482,6 +1482,8 @@ compatible with it.
   for the same loop). Not in the 256 KB kernel (its size stays).
   HZ itself stays 100: lowering it would save about 4% more but timings
   in drivers, the BIOS tick (every fifth) and the precise timer assume it.
+  `select` shifts its three sets a bit a descriptor instead of calling
+  `test_bit` three times a descriptor (13 calls a key in the desktop).
 - [ ] G1 `FROZEN` Standalone USB stick for modern PCs: MINIX system
   partition used as a hard disk, FAT data partition shared with the
   modern OS; same contents as the CF/XT-IDE image for old machines.
