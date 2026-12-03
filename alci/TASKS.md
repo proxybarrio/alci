@@ -1460,6 +1460,16 @@ compatible with it.
   cursor drawn without a multiply a row). Same screens as before (typing,
   inserting, deleting, bold, italic, underline, sizes, shell output).
   Next: the kernel tick (about 1 ms each, 10% of the CPU at all times).
+- [x] B9 `DONE` 2026-12-03 The kernel's 100 Hz tick made lighter. The serial
+  bottom half walked the ports at every tick even with nothing received:
+  now only after the fast handlers (`serfast.S`) queued a byte, and while
+  bytes wait unread (`serial_rx`). The idle task called `schedule` after
+  every interrupt only to find itself again: now only when another task
+  can run. A desktop at rest: 10.7% -> 8.6% of an XT; what is left is the
+  interrupt entry and exit, the timer list and the BIOS tick every fifth.
+  The 256 KB kernel keeps its frozen size (both changes left out there,
+  `CONFIG_EXEC_LOWMEM`). Alci Write: the look back for a code in assembly.
+  The profiler now counts how often each instruction ran (calls).
 - [ ] G1 `FROZEN` Standalone USB stick for modern PCs: MINIX system
   partition used as a hard disk, FAT data partition shared with the
   modern OS; same contents as the CF/XT-IDE image for old machines.

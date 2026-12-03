@@ -286,15 +286,35 @@ static void pump_port(struct serial_info *sp)
     }
 }
 
+/* (ALCI) set by the fast handlers (serfast.S) when a byte is queued, and
+ * kept while bytes wait unread: no walk of the ports at every timer tick
+ * when nothing came in (about 1.5% of an XT's time) */
+#ifndef CONFIG_EXEC_LOWMEM              /* (the 256 KB kernel keeps its size) */
+unsigned char serial_rx;
+#endif
+
 /* serial interrupt bottom half - check ring buffer and wakeup waiting processes */
 void serial_bh(void)
 {
     struct serial_info *sp;
 
+#ifndef CONFIG_EXEC_LOWMEM
+    if (!serial_rx)
+        return;
+    serial_rx = 0;
+    for (sp = ports; sp < &ports[NR_SERIAL]; sp++) {
+        if (sp->tty && sp->tty->usecount) {
+            pump_port(sp);
+            if (sp->tty->inq.len)
+                serial_rx = 1;          /* still unread: wake again next tick */
+        }
+    }
+#else
     for (sp = ports; sp < &ports[NR_SERIAL]; sp++) {
         if (sp->tty && sp->tty->usecount)
             pump_port(sp);
     }
+#endif
 }
 
 #if UNUSED

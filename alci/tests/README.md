@@ -104,7 +104,8 @@ measured separately on MartyPC (`alci/scripts`).
   automation patch, whose clock it uses).
 - `86box-prof.patch` (apply to 86Box, measurement only: it changes nothing
   the guest sees): an exact cycle profile of the 8088. Each instruction's
-  cycles are added up by the address it started at, with its CS; through
+  cycles are added up by the address it started at, with its CS and how
+  many times it ran there (a function's calls); through
   the automation socket `prof clear`, `prof start`, `prof stop` and
   `prof dump <file>`. `profsum.py <dump> --kernel system.map 330 <far CS>
   --seg <CS> <name> <symbols> --per <keys>` sums it by function (symbols:

@@ -89,6 +89,9 @@ common_entry:
         jl      1f
         movw    $0x0,0x4(%si)           // q->head = 0
 1:      incw    (%si)                   // q->len++
+#ifndef CONFIG_EXEC_LOWMEM             // (the 256 KB kernel keeps its size)
+        movb    $1,serial_rx            // (ALCI) serial_bh has work
+#endif
 2:      mov     %cx,%bx                 // bx = sp
         cmp     $0x3,%dl                // if (c == 03)
         jne     3f

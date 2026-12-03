@@ -633,6 +633,34 @@ out_of_code(unsigned long p)
     /* the usual case: all of the bytes looked at in this block, read
        backwards through a far pointer */
     const unsigned char __far *q = (const unsigned char __far *)blk[b] + o;
+#if defined(__ia16__)
+    /* in assembly: lodsb backwards; AH: 0 nothing, 1 a font code or a
+       picture (k < CODE), 2 a ruler; CX counts k down from RLEN - 1 */
+    unsigned short si = (unsigned short)(unsigned long)q, kk, res;
+    unsigned short seg = (unsigned short)((unsigned long)q >> 16);
+    __asm__ volatile ("push %%ds\n\tmov %%dx,%%ds\n\tstd\n\tmov $%c[n],%%cx\n\txor %%ah,%%ah\n"
+                      "1:\tlodsb\n\t"
+                      "cmp $%c[ru],%%al\n\tje 5f\n\t"
+                      "cmp $%c[lim],%%cx\n\tjbe 3f\n\t"            /* k < CODE */
+                      "cmp $%c[esc],%%al\n\tje 4f\n\tcmp $%c[pic],%%al\n\tje 4f\n\tjmp 2f\n"
+                      "3:\tcmp $64,%%al\n\tjb 6f\n"                  /* k >= CODE, c < 64: stop */
+                      "2:\tloop 1b\n\tjmp 6f\n"
+                      "4:\tmov $1,%%ah\n\tjmp 6f\n"
+                      "5:\tmov $2,%%ah\n"
+                      "6:\tcld\n\tpop %%ds"
+                      : "+S" (si), "=c" (kk), "=a" (res)
+                      : "d" (seg), [n] "i" (RLEN - 1), [lim] "i" (RLEN - CODE),
+                        [ru] "i" (RULER), [esc] "i" (ESC), [pic] "i" (PIC)
+                      : "memory", "cc");
+    k = RLEN - kk;                      /* the k of the byte found */
+    if((res >> 8) == 1) {
+      return p - k + CODE;
+    }
+    if((res >> 8) == 2) {
+      return p - k + RLEN;
+    }
+    return p;
+#else
     for(k = 1; k < RLEN; ++k) {
       c = *q--;
       if((c == ESC || c == PIC) && k < CODE) {
@@ -646,6 +674,7 @@ out_of_code(unsigned long p)
       }
     }
     return p;
+#endif
   }
   for(k = 1; k < RLEN && k <= p; ++k) {
     while(o >= blen[b]) {               /* (an empty block: the one before) */

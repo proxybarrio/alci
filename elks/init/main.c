@@ -226,7 +226,13 @@ static void idle_loop(void)
             idle_task->kstack_magic = KSTACK_MAGIC;
         }
 #endif
-        schedule();
+        /* (ALCI) nothing else to run: no call to schedule, which would
+         * only find the idle task again (at every interrupt, about 0.8%
+         * of an XT's time) */
+#ifndef CONFIG_EXEC_LOWMEM      /* (the 256 KB kernel keeps its size) */
+        if (idle_task->next_run != idle_task)
+#endif
+            schedule();
 #ifdef CONFIG_TIMER_INT0F
         int0F();        /* simulate timer interrupt hooked on IRQ 7 */
 #else

@@ -1,8 +1,8 @@
 diff --git a/src/cpu/808x.c b/src/cpu/808x.c
-index 93e2d63..fcc02a9 100644
+index 93e2d63..146e938 100644
 --- a/src/cpu/808x.c
 +++ b/src/cpu/808x.c
-@@ -3504,10 +3504,21 @@ execx86_instruction(void)
+@@ -3504,10 +3504,22 @@ execx86_instruction(void)
      }
  }
  
@@ -10,6 +10,7 @@ index 93e2d63..fcc02a9 100644
 +   physical address it starts at, with the CS it ran under; turned on and
 +   dumped through the automation socket (prof start/stop/dump/clear). */
 +uint32_t *x86_prof_cyc;
++uint32_t *x86_prof_cnt;                 /* how many times it started there */
 +uint16_t *x86_prof_cs;
 +int       x86_prof_on;
 +
@@ -24,7 +25,7 @@ index 93e2d63..fcc02a9 100644
      if (m808x_86box_should_use()) {
          execx86_new(cycs);
          return;
-@@ -3517,6 +3528,7 @@ execx86(int cycs)
+@@ -3517,6 +3529,7 @@ execx86(int cycs)
  
      while (cycles > 0) {
          cycdiff = cycles;
@@ -32,7 +33,7 @@ index 93e2d63..fcc02a9 100644
  
          /* A board may hold the CPU clock on a part that supports it. Keep
           * continuous peripherals running; the CPU does not execute. */
-@@ -3530,6 +3542,8 @@ execx86(int cycs)
+@@ -3530,6 +3543,8 @@ execx86(int cycs)
          }
  
          if (!repeating) {
@@ -41,12 +42,14 @@ index 93e2d63..fcc02a9 100644
              cpu_state.oldpc = cpu_state.pc;
              /* Temp variables for FPU exception reporting. */
              cpu_state.temp_CS = CS;
-@@ -3562,6 +3576,11 @@ execx86(int cycs)
+@@ -3562,6 +3577,13 @@ execx86(int cycs)
              cpu_alu_op = 0;
          }
  
 +        if (x86_prof_on && x86_prof_cyc != NULL) {
 +            x86_prof_cyc[prof_addr] += (uint32_t) (prof_c0 - cycles);
++            if (completed)
++                x86_prof_cnt[prof_addr]++;
 +            x86_prof_cs[prof_addr] = prof_seg;
 +        }
 +
@@ -54,20 +57,22 @@ index 93e2d63..fcc02a9 100644
          if (gdbstub_instruction())
              return;
 diff --git a/src/automation.c b/src/automation.c
-index 66837d2..343b40c 100644
+index 66837d2..8c6f4b6 100644
 --- a/src/automation.c
 +++ b/src/automation.c
-@@ -2415,6 +2415,41 @@ handle_request(char *line)
+@@ -2415,6 +2415,44 @@ handle_request(char *line)
          cmd_info();
      } else if (!strcmp(argv[0], "text")) {
          cmd_text();
 +    } else if (!strcmp(argv[0], "prof") && (argc >= 2)) {
 +        /* (Alci) exact cycle profile of the 808x core (cpu/808x.c) */
 +        extern uint32_t *x86_prof_cyc;
++        extern uint32_t *x86_prof_cnt;
 +        extern uint16_t *x86_prof_cs;
 +        extern int       x86_prof_on;
 +        if (x86_prof_cyc == NULL) {
 +            x86_prof_cyc = calloc(0x100000, sizeof(uint32_t));
++            x86_prof_cnt = calloc(0x100000, sizeof(uint32_t));
 +            x86_prof_cs  = calloc(0x100000, sizeof(uint16_t));
 +        }
 +        if (!strcmp(argv[1], "start")) {
@@ -78,6 +83,7 @@ index 66837d2..343b40c 100644
 +            respond_ok_time();
 +        } else if (!strcmp(argv[1], "clear")) {
 +            memset(x86_prof_cyc, 0, 0x100000 * sizeof(uint32_t));
++            memset(x86_prof_cnt, 0, 0x100000 * sizeof(uint32_t));
 +            respond_ok_time();
 +        } else if (!strcmp(argv[1], "dump") && (argc == 3)) {
 +            FILE *f = fopen(argv[2], "wb");
@@ -86,7 +92,7 @@ index 66837d2..343b40c 100644
 +            } else {
 +                for (uint32_t a = 0; a < 0x100000; a++) {
 +                    if (x86_prof_cyc[a]) {
-+                        uint32_t rec[3] = { a, x86_prof_cs[a], x86_prof_cyc[a] };
++                        uint32_t rec[4] = { a, x86_prof_cs[a], x86_prof_cyc[a], x86_prof_cnt[a] };
 +                        fwrite(rec, sizeof(rec), 1, f);
 +                    }
 +                }
