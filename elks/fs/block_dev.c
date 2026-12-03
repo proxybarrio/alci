@@ -17,6 +17,7 @@
 #include <linuxmt/biosparm.h>
 int BFPROC bioshd_read_run(kdev_t dev, unsigned long block, int n, seg_t seg, char *buf);
 int buffer_cached(kdev_t dev, block32_t block);
+#define HD_MINORS 32    /* the hard disks: DRIVE_FD0 << MINOR_SHIFT in bioshd.h */
 char hd_runs = 32;                      /* (ALCI, B2) longest run, hdrun= in /bootopts */
 unsigned short _minix_bmap(struct inode *inode, block_t block, int create);
 #endif
@@ -45,9 +46,12 @@ size_t block_read(struct inode *inode, struct file *filp, char *buf, size_t coun
 	/* (ALCI, B2) from a block boundary of a MINIX file on a BIOS hard disk,
 	 * blocks adjacent on the disk are read straight into the caller's
 	 * memory in a few commands (program loading). Blocks already in the
-	 * cache, holes and the last partial block take the normal path. */
-	if (hd_runs && count >= 2 * BLOCK_SIZE && !(filp->f_pos & (BLOCK_SIZE - 1)) &&
-		inode->i_op->getblk == minix_getblk && MAJOR(inode->i_dev) == BIOSHD_MAJOR) {
+	 * cache, holes and the last partial block take the normal path.
+	 * Not on floppies, where bioshd_read_run reads nothing: the scan
+	 * for a run would be redone at every block. */
+	if (hd_runs && (unsigned)(inode->i_dev - MKDEV(BIOSHD_MAJOR, 0)) < HD_MINORS &&
+		count >= 2 * BLOCK_SIZE && !(filp->f_pos & (BLOCK_SIZE - 1)) &&
+		inode->i_op->getblk == minix_getblk) {
 	    block_t fb = (block_t)(filp->f_pos >> BLOCK_SIZE_BITS);
 	    unsigned short b0 = _minix_bmap(inode, fb, 0), b;
 	    int n = 1, got = 0;
