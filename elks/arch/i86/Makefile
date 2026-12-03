@@ -96,6 +96,9 @@ ifneq ($(CONFIG_ROMCODE), y)
 
 Image:	toolkit boot/setup boot/system
 	tools/build arg_ignored boot/setup boot/system > boot/Image
+ifeq ($(CONFIG_KERNEL_LZSA), y)
+	LZSA=$(TOPDIR)/elks/tools/bin/lzsa python3 tools/kpack.py boot/Image
+endif
 
 else
 

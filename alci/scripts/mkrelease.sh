@@ -61,9 +61,14 @@ cp elkscmd/disk_utils/dos $CTK/
 has() {       # has <image> <path>: the path is on the image (mfs ls says so)
   ! $MFS $1 ls $2 2>&1 | grep -q 'not found'
 }
-kbytes() {    # kbytes <file>...: 1 KB blocks they take
-  local n=0 f
-  for f in "$@"; do n=$(( n + ($(stat -c %s $f) + 1023) / 1024 )); done
+kbytes() {    # kbytes <file>...: 1 KB blocks they take (past 7 KB, MINIX
+  # takes one more for the indirect block)
+  local n=0 f b
+  for f in "$@"; do
+    b=$(( ($(stat -c %s $f) + 1023) / 1024 ))
+    [ $b -le 7 ] || b=$(( b + 1 ))
+    n=$(( n + b ))
+  done
   echo $n
 }
 screen() {    # screen <desktop>: its screen, as in icons-<screen>.bin

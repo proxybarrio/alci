@@ -17,8 +17,9 @@ fi
 
 # a write-protected boot disk (notch covered) is mounted read-only:
 # /tmp in memory, so that vi, sort and the shell can work (ALCI)
+# (the empty /tmp/.rw is left there: removing it cost 0.6 s of boot on an XT)
 if (: > /tmp/.rw) 2>/dev/null; then
-	rm -f /tmp/.rw
+	:
 else
 	# in extended or expanded memory if there is some, else in main memory
 	d=

@@ -58,6 +58,8 @@
 #define setup_sects     0x1f1           /* byte 512-byte sectors used by setup.S*/
 #define syssize         0x1f4           /* word paragraph kernel size used by setup.S*/
 #define elks_flags      0x1f6           /* byte ELKS flags, BLOB and BIOS_DRV*/
+#define kpacked         0x1f7           /* byte kernel packed by kpack.py (ALCI)*/
+#define kpsize          0x1f8           /* word its packed size in paragraphs (ALCI)*/
 #define root_dev        0x1fc           /* word BIOS drive or kdev_t ROOT_DEV*/
 #define boot_flag       0x1fe           /* word constant AA55h checked by boot sector*/
 #endif

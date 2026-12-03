@@ -1407,6 +1407,22 @@ finished and satisfactory on 8088 to 80386 machines. Recorded only so that
 earlier choices (single image, code loaded only where needed) stay
 compatible with it.
 
+- [x] B5 `DONE` 2026-12-03 Faster boot from floppy, first step. The kernel
+  in `/linux` is packed with LZSA1 (`CONFIG_KERNEL_LZSA`,
+  `elks/arch/i86/tools/kpack.py`) in blocks of 32 KB of output; `setup.S`
+  moves them below the top of memory (or below the boot loader's stack,
+  which is not at the top with 639 KB) and unpacks them with the kernel's
+  decoder (`fs/lzsa1dec.S`). `/linux` 122 KB -> 88 KB, so 34 KB more room
+  on every floppy; on the 86Box XT (720K) the kernel is in place 1.2 s
+  earlier. `rc.sys` keeps the empty `/tmp/.rw` of its write test instead
+  of running `rm` (0.6 s). `mkrelease.sh` counts the indirect block of
+  files over 7 KB. Booted on 86Box: XT 720K and 360K, XT with 256 KB, AT
+  1.2M, 386 1.44M and hard disk.
+  Measured and not kept: reading whole cylinders in the boot loader (no
+  gain: a turn is lost at each step of the head anyway) and reading
+  program files straight into memory a cylinder at a time (little gain,
+  and a boot failed with one kernel layout). Most of the time left is the
+  floppy itself: about 3 turns of the disk per 9 KB cylinder.
 - [ ] G1 `FROZEN` Standalone USB stick for modern PCs: MINIX system
   partition used as a hard disk, FAT data partition shared with the
   modern OS; same contents as the CF/XT-IDE image for old machines.

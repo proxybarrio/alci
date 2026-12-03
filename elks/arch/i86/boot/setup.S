@@ -77,8 +77,8 @@
 !	0x1f2:	ROOTFLAGS	word UNUSED
 !	0x1f4:	syssize		word kernel size in paragraphs, written by build tool
 !	0x1f6:	elks_flags	byte EF_AS_BLOB|EF_BIOS_DEV_NUM
-!	0x1f7:			byte UNUSED
-!	0x1f8:	RAMDISK		word UNUSED
+!	0x1f7:	kpacked		byte 1: kernel packed by kpack.py (ALCI)
+!	0x1f8:	kpsize		word its packed size in paragraphs (ALCI)
 !	0x1fa:	SVGA_MODE	word UNUSED
 !	0x1fc:	root_dev	word Either BIOS boot device or actual kdev_t ROOT_DEV
 !	0x1fe:	boot_flag	word UNUSED (0xAA55 in real boot sector)
@@ -194,8 +194,6 @@ chk_blob:
 	mov	%ax,%ds
 	testb	$EF_AS_BLOB,elks_flags
 	jz	no_blob
-	std			// move backwards --- we are moving from a
-				// lower address to a higher one
 	mov	setup_sects,%al	// find start of a.out kernel
 	xor	%ah,%ah
 	.hex4sp	%ax,"\nSetup sectors "
@@ -205,14 +203,28 @@ chk_blob:
 	mov	syssize,%bp
 	.hex4sp	%bp,"System paras "
 	.hex4sp	%ax,"a.out seg "
+#ifdef CONFIG_KERNEL_LZSA
+	cmpb	$0,kpacked	// (ALCI) packed by kpack.py: unpack it
+	jnz	unpack_kernel
+#endif
+	mov	$SYSSEG,%bx
+	call	move_up
+	jmp	done_move_kernel
 
+// Move BP paragraphs from segment AX up to segment BX (BX > AX), from the
+// end: first the last sub-64KiB piece, then 64KiB pieces downwards.
+// Changes DS and ES.
+move_up:
+	std			// move backwards --- we are moving from a
+				// lower address to a higher one
 	mov	%bp,%cx		// first move the last sub-64KiB piece in place
 	and	$0x0fff,%cx
 	xor	%cx,%bp		// and $0xf000,%bp
 	mov	%ax,%dx
 	add	%bp,%dx
 	mov	%dx,%ds
-	lea	SYSSEG(%bp),%dx	// move %bp,dx; add $SYSSEG,%dx
+	mov	%bx,%dx
+	add	%bp,%dx
 	mov	%dx,%es
 	jcxz	move_kernel_in_64ks
 	shl	%cx
@@ -232,8 +244,8 @@ chk_blob:
 	movsw
 move_kernel_in_64ks:
 	mov	%es,%ax
-	cmp	$SYSSEG,%ax
-	jz	done_move_kernel
+	cmp	%bx,%ax
+	jz	1f
 	sub	$0x1000,%ax
 	mov	%ax,%es
 	mov	%ds,%ax
@@ -250,6 +262,78 @@ move_kernel_in_64ks:
 	rep
 	movsw
 	jmp	move_kernel_in_64ks
+1:	cld
+	ret
+
+#ifdef CONFIG_KERNEL_LZSA
+// (ALCI) The kernel was packed by tools/kpack.py: blocks of 32 KiB of
+// output, each a paragraph holding its packed length, then the packed bytes
+// padded to a paragraph; kpsize paragraphs in all. They are moved just
+// below the top of memory or the loader's stack (1 KiB left), then unpacked to
+// SYSSEG, the output growing towards them (room checked by kpack.py).
+unpack_kernel:
+	push	%ax
+	int	$0x12		// memory size in KiB
+	mov	$6,%cl
+	shl	%cl,%ax
+	mov	%sp,%dx		// and below the loader's stack, which is not
+	mov	$4,%cl		// always at the top (SS 8000h with 639 KiB)
+	shr	%cl,%dx
+	mov	%ss,%cx
+	add	%cx,%dx
+	cmp	%ax,%dx
+	jae	1f
+	mov	%dx,%ax
+1:	sub	$0x40,%ax
+	sub	kpsize,%ax
+	mov	%ax,%bx		// BX = where the packed kernel goes
+	pop	%ax
+	mov	kpsize,%bp
+	push	%bx
+	call	move_up
+	pop	%si		// SI = first block
+	mov	$INITSEG,%ax
+	mov	%ax,%ds
+	mov	syssize,%bp	// BP = paragraphs still to unpack
+	mov	$SYSSEG,%di	// DI = where the next block goes
+unpack_block:
+	mov	%si,%es
+	mov	$0x8000,%ax
+	push	%ax		// dst_len
+	pushw	%es:0		// src_len
+	push	%di		// dst_seg
+	lea	1(%si),%ax
+	push	%ax		// src_seg
+	call	lzsa1_decompress
+	add	$8,%sp
+	or	%ax,%ax
+	jz	unpack_bad
+	mov	%es:0,%cx	// next block
+	add	$15,%cx
+	shr	%cx
+	shr	%cx
+	shr	%cx
+	shr	%cx
+	inc	%cx
+	add	%cx,%si
+	mov	$4,%cl		// paragraphs unpacked
+	shr	%cl,%ax
+	add	%ax,%di
+	sub	%ax,%bp
+	ja	unpack_block
+	jmp	done_move_kernel
+
+unpack_bad:
+	push	%cs
+	pop	%ds
+	lea	unpack_mess,%si
+	call	puts
+1:	jmp	1b
+
+unpack_mess:	.ascii	"Damaged packed kernel\0"
+
+#include "../../../fs/lzsa1dec.S"
+#endif
 
 done_move_kernel:
 	cld
