@@ -5298,6 +5298,31 @@ draw_widget(struct ctk_widget *w, unsigned char x, unsigned char y,
         if(rows) {                      /* pixel rows one after the other */
           static unsigned char zc[SW];  /* the cells of the row with ink */
           bm = w->widget.bitmap.bitmap + (unsigned short)i * CH * stride + px1;
+#if defined(GFX_CGA) && CH == 8
+          if(skx1 >= skx2 && xpos + px2 <= SW && ypos + i < SH && px2 > px1) {
+            /* CGA: each pixel row of the cells straight from the canvas to
+               the screen (inverted but on the LCD), no cell composed */
+            unsigned short n = px2 - px1, k;
+            unsigned short sseg = (unsigned short)((unsigned long)bm >> 16);
+            unsigned short soff = (unsigned short)(unsigned long)bm;
+            unsigned short d0 = (unsigned short)PCY(ypos + i) * 320 + xpos + px1;
+            for(r = 0; r < CH; ++r, soff += stride) {
+              unsigned short si = soff, di = d0 + (r & 1) * 0x2000 + (r >> 1) * 80;
+              k = n;
+#if defined(GFX_LCD)
+              __asm__ volatile ("push %%ds\n\tpush %%es\n\tmov $0xb800,%%ax\n\tmov %%ax,%%es\n\t"
+                                "mov %%dx,%%ds\n\tcld\n\trep movsb\n\tpop %%es\n\tpop %%ds"
+                                : "+S" (si), "+D" (di), "+c" (k) : "d" (sseg) : "ax", "memory", "cc");
+#else
+              __asm__ volatile ("push %%ds\n\tpush %%es\n\tmov $0xb800,%%ax\n\tmov %%ax,%%es\n\t"
+                                "mov %%dx,%%ds\n\tcld\n"
+                                "1:\tlodsb\n\tnot %%al\n\tstosb\n\tloop 1b\n\tpop %%es\n\tpop %%ds"
+                                : "+S" (si), "+D" (di), "+c" (k) : "d" (sseg) : "ax", "memory", "cc");
+#endif
+            }
+            continue;
+          }
+#endif
           if(gfresh) {                  /* (the window just cleared: blank cells are paper
                                            already; which are, found a row at a time) */
             unsigned short n = px2 - px1;

@@ -1470,6 +1470,9 @@ compatible with it.
   The 256 KB kernel keeps its frozen size (both changes left out there,
   `CONFIG_EXEC_LOWMEM`). Alci Write: the look back for a code in assembly.
   The profiler now counts how often each instruction ran (calls).
+  The canvas of Alci Write (a bitmap widget in rows) goes to the CGA
+  screen a pixel row at a time straight from far memory, no cell composed
+  (`ctk-gfx.c`): the desktop's share of a typed letter 10.6 -> 8.8 ms.
 - [ ] G1 `FROZEN` Standalone USB stick for modern PCs: MINIX system
   partition used as a hard disk, FAT data partition shared with the
   modern OS; same contents as the CF/XT-IDE image for old machines.
