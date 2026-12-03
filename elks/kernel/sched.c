@@ -89,6 +89,15 @@ void schedule(void)
     if (prev->state == TASK_EXITING)
         return;
 
+#ifndef CONFIG_EXEC_LOWMEM
+    /* (ALCI) the running task alone on the run queue with the idle task:
+     * it would be chosen again, so nothing to do (each timer tick that
+     * interrupts a busy program comes here) */
+    if (prev->state == TASK_RUNNING && prev->next_run == idle_task &&
+        idle_task->next_run == prev)
+        return;
+#endif
+
     clr_irq();
     if (prev->state == TASK_INTERRUPTIBLE) {
         if (prev->signal || (prev->timeout && (prev->timeout <= jiffies))) {

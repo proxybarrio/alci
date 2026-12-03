@@ -48,6 +48,20 @@ void do_bottom_half(void)
     if (intr_count != 2) printk("{B%d}", intr_count);
 #endif
 
+#ifndef CONFIG_EXEC_LOWMEM
+    /* (ALCI) the flags taken all at once, then shifted out: at every timer
+     * tick, about half the time of the loop below on an 8088. A handler
+     * marked again meanwhile stays flagged for the next call. */
+    (void)mask; (void)left;
+    clr_irq();
+    active = bh_active;
+    bh_active = 0;
+    set_irq();
+    for (bh = bh_base; active; bh++, active >>= 1) {
+        if ((active & 1) && *bh)
+            (*bh)();
+    }
+#else
     bh = bh_base;
     active = bh_active;
     for (mask = 1, left = ~0; left & active; bh++, mask <<= 1, left <<= 1) {
@@ -59,5 +73,6 @@ void do_bottom_half(void)
                 (*bh)();
         }
     }
+#endif
     in_bottom_half = 0;
 }

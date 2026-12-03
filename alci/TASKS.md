@@ -1473,6 +1473,15 @@ compatible with it.
   The canvas of Alci Write (a bitmap widget in rows) goes to the CGA
   screen a pixel row at a time straight from far memory, no cell composed
   (`ctk-gfx.c`): the desktop's share of a typed letter 10.6 -> 8.8 ms.
+- [x] B10 `DONE` 2026-12-03 Tick and scheduler, second pass. `do_bottom_half`
+  takes all the flags at once and shifts them out (a timer tick's bottom
+  halves cost a third less); `schedule` returns at once when the running
+  task is alone on the run queue with the idle task (each tick that
+  interrupts a busy program went through it). A desktop at rest 8.6% ->
+  8.3%; a program that only computes runs 1.7% faster (8281 -> 8141 ms
+  for the same loop). Not in the 256 KB kernel (its size stays).
+  HZ itself stays 100: lowering it would save about 4% more but timings
+  in drivers, the BIOS tick (every fifth) and the precise timer assume it.
 - [ ] G1 `FROZEN` Standalone USB stick for modern PCs: MINIX system
   partition used as a hard disk, FAT data partition shared with the
   modern OS; same contents as the CF/XT-IDE image for old machines.
