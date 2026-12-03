@@ -220,7 +220,19 @@ doirq:
 
         push    %bx             // Register base
         push    %ax             // IRQ number
+#ifndef CONFIG_EXEC_LOWMEM
+        mov     %ax,%di         // (ALCI) the handler called directly, do_IRQ
+        shl     $1,%di          // only for an unexpected interrupt
+        mov     irq_action(%di),%di
+        test    %di,%di
+        jz      4f
+        call    *%di
+        jmp     5f
+4:      call    do_IRQ
+5:
+#else
         call    do_IRQ          // Do the work
+#endif
         pop     %ax             // Clean parameters
         pop     %bx
 

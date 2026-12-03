@@ -26,12 +26,22 @@ int spin_graph;         /* console held for graphics, don't draw wheel */
 static int delaytick;
 
 #ifdef CONFIG_CPU_USAGE
+#ifndef CONFIG_EXEC_LOWMEM
+static int cpu_count = SAMP_FREQ;
+#endif
+
 static void FARPROC calc_cpu_usage(void)
 {
+#ifdef CONFIG_EXEC_LOWMEM
     static int count = SAMP_FREQ;
+#else
+#define count cpu_count
+#endif
     struct task_struct *p;
 
+#ifdef CONFIG_EXEC_LOWMEM
     current->ticks++;
+#endif
     if (--count <= 0) {
         count = SAMP_FREQ;
         //unsigned int total = 0;
@@ -54,6 +64,7 @@ static void FARPROC calc_cpu_usage(void)
         //printk("total %d ticks\n", total);
         return;
     }
+#undef count
 }
 #endif
 
@@ -92,8 +103,20 @@ void timer_tick(int irq, struct pt_regs *regs)
 /* timer tick bottom half, always runs at intr_count == 1 */
 void timer_bh(void)
 {
+#ifndef CONFIG_EXEC_LOWMEM
+    /* (ALCI) at every tick, call only what has work to do: on an 8088 each
+     * call and its tests cost about as much as the work itself */
+    extern struct timer_list *next_timer;
+    extern char wpending;
+
+    if (next_timer && next_timer->tl_expires <= jiffies)
+        run_timer_list();
+    if (wpending)
+        write_deadline();       /* (ALCI, B2) dirty blocks past their deadline */
+#else
     run_timer_list();
     write_deadline();           /* (ALCI, B2) dirty blocks past their deadline */
+#endif
 
 #ifdef CHECK_ISTACK
     if (tracing & TRACE_ISTACK) {
@@ -109,7 +132,15 @@ void timer_bh(void)
 #if (defined(CONFIG_CHAR_DEV_RS) && defined(CONFIG_ARCH_IBMPC)) \
     || defined(CONFIG_FAST_IRQ1_NECV25)
     /* call serial bottom half every 10ms instead of after every byte received */
+#ifndef CONFIG_EXEC_LOWMEM
+    {
+        extern unsigned char serial_rx;
+        if (serial_rx)
+            serial_bh();        /* process serial input and call wake_up */
+    }
+#else
     serial_bh();        /* process serial input and call wake_up */
+#endif
 #endif
 
 #if defined(CONFIG_BLK_DEV_SSD_TEST) && defined(CONFIG_ASYNCIO)
@@ -118,7 +149,14 @@ void timer_bh(void)
 #endif
 
 #ifdef CONFIG_CPU_USAGE
+#ifndef CONFIG_EXEC_LOWMEM
+    current->ticks++;
+    if (cpu_count <= 1)
+        calc_cpu_usage();
+    else cpu_count--;
+#else
     calc_cpu_usage();
+#endif
 #endif
 
 #if defined(CONFIG_CONSOLE_DIRECT) && !defined(CONFIG_ARCH_SWAN)

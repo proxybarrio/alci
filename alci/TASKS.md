@@ -1496,6 +1496,13 @@ compatible with it.
   typed to the desktop drawn: 8.95 s -> about 7.6 s (kernel CPU 2.77 ->
   2.12 s). The 256 KB kernel keeps the small decoder and its frozen size.
   New test: `lzsa1-unit.c` (each decoder path, damaged blocks).
+- [x] B12 `DONE` 2026-12-03 A lighter timer tick. `timer_bh` calls the timer
+  list, the write deadline, the serial bottom half and the CPU usage
+  sampler only when they have work; the IRQ entry calls the handler from
+  `irq_action` directly (`do_IRQ` only for an unexpected interrupt). On
+  the 86Box XT, typing in Alci Write: kernel CPU 2.99 -> 2.62 s over
+  18.5 s, about 2% of the processor given back to programs at all times.
+  Not in the 256 KB kernel.
 - [ ] G1 `FROZEN` Standalone USB stick for modern PCs: MINIX system
   partition used as a hard disk, FAT data partition shared with the
   modern OS; same contents as the CF/XT-IDE image for old machines.

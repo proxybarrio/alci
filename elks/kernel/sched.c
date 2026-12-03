@@ -138,7 +138,7 @@ void schedule(void)
         debug_sched("resched: %P prevstate %d\n", prev->state);
 }
 
-static struct timer_list *next_timer;
+struct timer_list *next_timer;  /* tested by timer_bh (ALCI) */
 
 void add_timer(struct timer_list * timer)
 {

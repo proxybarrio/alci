@@ -42,7 +42,7 @@ struct int_handler {
 } __attribute__ ((packed));
 
 static struct int_handler trampoline[NR_IRQS];
-static irq_handler irq_action[NR_IRQS];
+irq_handler irq_action[NR_IRQS];        /* called directly by irqtab.S (ALCI) */
 
 /* called by _irqit assembler hook after saving registers */
 void do_IRQ(int i, struct pt_regs *regs)

@@ -418,7 +418,8 @@ void invalidate_buffers(kdev_t dev)
 }
 
 /* (ALCI, B2) see mark_buffer_dirty */
-static char wpending, wsignalled;
+static char wsignalled;
+char wpending;                  /* tested by timer_bh (ALCI) */
 #ifdef CONFIG_BLK_DEV_BFD
 static void FARPROC sync_grouped(kdev_t dev);
 #endif
