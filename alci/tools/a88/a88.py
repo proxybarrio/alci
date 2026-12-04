@@ -152,6 +152,7 @@ class A88:
         self.pieces = []        # (routine name, its lines)
         self.t = toks
         self.i = 0
+        self.expanding = []             # the macros being expanded, innermost last
         self.fname = fname
         self.cpu = cpu
         self.consts = {}
@@ -168,13 +169,16 @@ class A88:
 
     # -- token helpers
     def peek(self, k=0):
-        return self.t[self.i + k]
+        return self.t[min(self.i + k, len(self.t) - 1)]
 
     def at(self, v, k=0):
-        return self.t[self.i + k][1] == v and self.t[self.i + k][0] in ('op', 'id')
+        tok = self.peek(k)
+        return tok[1] == v and tok[0] in ('op', 'id')
 
     def take(self, v=None):
-        tok = self.t[self.i]
+        tok = self.peek()
+        if tok[0] == 'eof':
+            self.err('the source ends too early' + (', %r expected' % v if v is not None else ''))
         if v is not None and not (tok[1] == v and tok[0] in ('op', 'id')):
             self.err('expected %r, found %r' % (v, tok[1]))
         self.i += 1
@@ -187,7 +191,7 @@ class A88:
         return tok[1]
 
     def err(self, msg):
-        raise Err('%s:%d: %s' % (self.fname, self.t[self.i][2], msg))
+        raise Err('%s:%d: %s' % (self.fname, self.peek()[2], msg))
 
     def label(self):
         self.n += 1
@@ -270,6 +274,8 @@ class A88:
                 self.take('[')
                 k = expr()
                 self.take(']')
+                if not 0 <= k < len(self.carrays[tok[1]]):
+                    self.err('%s[%d] is outside the table (%d values)' % (tok[1], k, len(self.carrays[tok[1]])))
                 return self.carrays[tok[1]][k]
             if tok[1] == '(':
                 v = expr()
@@ -290,8 +296,12 @@ class A88:
             while self.peek()[0] == 'op' and self.peek()[1] in ops[level] and self.const_at(1):
                 o = self.take()[1]
                 w = expr(level + 1)
-                v = {'|': v | w, '^': v ^ w, '&': v & w, '<<': v << w, '>>': v >> w,
-                     '+': v + w, '-': v - w, '*': v * w}[o]
+                if o in ('<<', '>>') and not 0 <= w <= 31:
+                    self.err('a constant shifted by %d' % w)
+                v = {'|': lambda: v | w, '^': lambda: v ^ w, '&': lambda: v & w, '<<': lambda: v << w,
+                     '>>': lambda: v >> w, '+': lambda: v + w, '-': lambda: v - w, '*': lambda: v * w}[o]()
+                if not -(1 << 32) < v < 1 << 32:
+                    self.err('a constant out of range: %d' % v)
             return v
         return expr()
 
@@ -542,13 +552,17 @@ class A88:
             self.take(';')
             return
         if w in self.macros and self.at(';', 1):
+            if w in self.expanding:
+                self.err('macro %s uses itself' % w)
             self.take()
             self.take(';')
             save = self.t, self.i
             self.t = self.macros[w] + [('eof', None, tok[2])]
             self.i = 0
+            self.expanding.append(w)
             while self.peek()[0] != 'eof':
                 self.stmt()
+            self.expanding.pop()
             self.t, self.i = save
             return
         if w == 'if':
@@ -778,6 +792,7 @@ class A88:
                 ops.append(self.operand())
             self.take(')')
             self.take(';')
+            self.intrinsic_args(w, ops)
             if w == 'push':
                 if ops[0].kind == 'imm' and self.cpu != '186':
                     self.err('push of a constant needs -m186')
@@ -806,6 +821,40 @@ class A88:
             return True
         return False
 
+    def intrinsic_args(self, w, ops):
+        """the operands an instruction takes: refused here with a88's own
+        message, before the assembler would refuse them or (worse) take
+        them in another sense"""
+        want = {'push': (1, 1), 'pop': (1, 1), 'les': (2, 2), 'lds': (2, 2), 'swap': (2, 2),
+                'neg': (1, 1), 'not': (1, 1)}.get(w, (1, 2))
+        if not want[0] <= len(ops) <= want[1]:
+            self.err('%s takes %s' % (w, {(1, 1): 'one operand', (2, 2): 'two operands'}.get(want, 'one or two operands')))
+
+        def reg16(o):
+            return o.kind == 'reg' and o.reg in R16
+        x = ops[0]
+        if w == 'push':
+            if x.kind == 'reg' and x.reg in R8:
+                self.err('push takes a 16-bit register')
+        elif w == 'pop':
+            if x.kind == 'imm' or (x.kind == 'reg' and x.reg in R8) or (x.kind == 'reg' and x.reg == 'cs'):
+                self.err('pop takes a 16-bit register (not cs) or a memory word')
+        elif w in ('les', 'lds'):
+            if not reg16(x) or x.reg == 'sp' or ops[1].kind != 'mem':
+                self.err('%s takes a 16-bit register and a far pointer in memory' % w)
+        elif w == 'swap':
+            a, b = ops
+            if 'imm' in (a.kind, b.kind) or any(o.kind == 'reg' and o.reg in SEG for o in ops):
+                self.err('swap takes registers or memory, not constants or segment registers')
+            if a.kind == 'mem' and b.kind == 'mem':
+                self.err('swap of two memory operands')
+            ra = [o for o in ops if o.kind == 'reg']
+            if len(ra) == 2 and (a.reg in R8) != (b.reg in R8):
+                self.err('swap of an 8-bit and a 16-bit register')
+        else:                           # neg, not, the rotations
+            if x.kind == 'imm' or (x.kind == 'reg' and x.reg in SEG):
+                self.err('%s takes a register or memory' % w)
+
     def shift(self, m, x, n):
         if x.kind == 'reg':
             self.wrote([x.reg])
@@ -814,7 +863,14 @@ class A88:
                 self.err('a shift by a register counts in cl')
             self.ins(m, n, x, width=x.width)
             return
-        k = int(n.text, 0)
+        if n.kind != 'imm':
+            self.err('a shift counts by a constant or by cl')
+        try:
+            k = int(n.text, 0)
+        except ValueError:
+            self.err('a shift counts by a number, not by %s' % n.text)
+        if not 0 <= k <= 31:
+            self.err('a shift by %d' % k)
         if k == 0:
             return
         if self.cpu == '186' and k > 1:
@@ -1282,7 +1338,7 @@ def near_jumps(text, assembler):
     import tempfile
     lines = text.split('\n')
     n = 0
-    for _ in range(50):
+    for _ in range(2000):
         with tempfile.TemporaryDirectory() as d:
             s = os.path.join(d, 'a.s')
             open(s, 'w').write('\n'.join(lines))
@@ -1300,7 +1356,10 @@ def near_jumps(text, assembler):
                 if fixed:
                     continue
                 raise Err('assembler: ' + r.stderr)
+            # a jump with no stone in reach keeps the assembler's long form;
+            # it is marked '# far' and the others are still tried
             far = [int(m.group(1)) - 1 for m in re.finditer(r'a\.s:(\d+): Warning: long jump required', r.stderr)]
+            far = [k for k in far if not lines[k].endswith('# far')]
             if not far:
                 return '\n'.join(lines)
             addr = {}
@@ -1321,7 +1380,8 @@ def near_jumps(text, assembler):
         j = far[0]
         m = re.match(r'\s*(j\w+)\s+(\S+)\s*$', lines[j])
         if not m or m.group(1) == 'jmp':
-            return '\n'.join(lines)
+            lines[j] += '\t# far'
+            continue
         target = m.group(2)
         here = addr.get(j)
         # a stepping stone to the same target already within reach
@@ -1359,7 +1419,8 @@ def near_jumps(text, assembler):
             if -120 <= dist <= 120 and (best is None or abs(dist) < abs(best[1])):
                 best = (k, dist)
         if best is None:
-            return '\n'.join(lines)
+            lines[j] += '\t# far'
+            continue
         n += 1
         lab = '.Lnear%d' % n
         lines[j] = '\t%s\t%s' % (m.group(1), lab)
@@ -1405,6 +1466,7 @@ def main():
     if not src or not out:
         sys.exit('usage: a88.py [-m8088 | -m186 | -mauto] [-msmall | -mmedium] [-DNAME=value] '
                  '[--as ia16-elf-as] in.a88 -o out.s\n       a88.py --runtime [-mmedium] -o a88rt.s')
+    sys.setrecursionlimit(4000)
     try:
         text = open(src).read()
         builds = []
@@ -1421,6 +1483,8 @@ def main():
             text = near_jumps(text, assembler)
     except Err as e:
         sys.exit(str(e))
+    except RecursionError:
+        sys.exit('%s: nested too deeply for a88 (blocks, parentheses or macros)' % src)
     open(out, 'w').write(text)
 
 

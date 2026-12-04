@@ -22,6 +22,10 @@ MUT = [
     ('auto-stub-inverted', "'\\tje\\t%s%s' % (name, builds[0].suffix)", "'\\tjne\\t%s%s' % (name, builds[0].suffix)"),
     ('runtime-nec-test', "\\tjne\\t1f\\t\\t\\t// NEC V20, V30", "\\tje\\t1f\\t\\t\\t// NEC V20, V30"),
     ('stones-any-section', "            sect.append(cur)", "            sect.append(0)"),
+    ('sext-as-zero', "            self.emit('cbw')", "            self.emit('xorb\\t%ah,\\t%ah')"),
+    ('les-as-lds', "self.emit('%s\\t%s,\\t%%%s' % (w, m.att(), r.reg))", "self.emit('%s\\t%s,\\t%%%s' % ('lds' if w == 'les' else 'les', m.att(), r.reg))"),
+    ('table-shifted', "                tab.append('\\t.word\\t%s' % p.labels[ent.get(k, d)])", "                tab.append('\\t.word\\t%s' % p.labels[ent.get((k + 1) % 256, d)])"),
+    ('lahf-as-zero', "            self.emit('lahf')\n            return\n        if self.at('sext'):", "            self.emit('movb\\t$2,\\t%ah')\n            return\n        if self.at('sext'):"),
     ('test-zero-cmp', "self.ins('test', a, a)\n            else:\n                self.ins('cmp', b, a)", "self.ins('cmp', Op('imm', text='1'), a)\n            else:\n                self.ins('cmp', b, a)"),
 ]
 

@@ -531,4 +531,14 @@
 - a88 test programs on QEMU (486, Pentium) and 86Box (IBM XT, Toshiba
   T1200, Amstrad PC1512, XT with NEC V20, IBM AT, 386), `tools/a88/emurun.sh`:
   87 runs clean, `-mauto` choosing right on every machine.
-
+- a88 stress tests (`tools/a88`): broken sources (`tfuzz.py`, 10,000
+  clean after fixes), routines up to 4700 lines and ten levels deep,
+  50 fuzz seeds on 86Box's XT and XT with V20 one at a time and three at
+  once beside a disk copy (650 of 650 runs clean), the XT with 320 KB,
+  20 planted mistakes. Translator fixes: clean messages for broken
+  sources (sources ending early, shifts counted by memory, constant
+  tables indexed outside, negative shift counts, macros using
+  themselves, wrong operands to `les`, `push`, `swap` and the rest, deep
+  nesting); far jumps keep looking for stepping stones after one has
+  none nearby. Found in ELKS's ash: every background job keeps some
+  heap, so a shell runs out after about 140 of them.

@@ -3,7 +3,8 @@
 # 186, auto: both with the choice at run time, and auto in the medium
 # model), run on MartyPC's 8088 (all but the 186 build) and its V20 (all);
 # prints the programs' verdict lines. ONLY8088=1: the 8088 build on the
-# 8088 only.
+# 8088 only. BUILDONLY=1: build the four programs and stop (volrun.sh).
+# FZDEPTH, FZBLOCK, FZBUDGET, FZSTMTS: sizes for fuzz.py (see there).
 set -e
 ROOT=${ALCI_ROOT:-/home/claude}
 TREE=${ELKS_TREE:-$ROOT/elks}
@@ -33,20 +34,26 @@ for b in $B; do
   fi
   ia16-elf-gcc $F -o $W/fz$b $objs
 done
-IMG=$W/fz.img
-cp $TREE/image/fd720-minix.img $IMG
-for b in $B; do mfs $IMG cp $W/fz$b /bin/fz$b > /dev/null; done
+[ -n "$BUILDONLY" ] && exit 0
+# one boot floppy a program (they no longer fit together on a 720K disk)
+BASE=${FZBASE:-$ROOT/work/scr-fd720.img}
+[ -f $BASE ] || bash $D/screenimg.sh $BASE
+for b in $B; do
+  cp $BASE $W/fz-$b.img
+  mfs $W/fz-$b.img cp $W/fz$b /bin/fz$b > /dev/null
+done
 cd $MPC
 run() {
-  ELKS_FD=$IMG ELKS_MAXSEC=1500 ELKS_CMDS="$2" ELKS_SCREEN=1 \
+  ELKS_FD=$W/fz-$2.img ELKS_MAXSEC=1500 ELKS_CMDS="fz$2" ELKS_SCREEN=1 \
     timeout 3000 $ROOT/martypc/target/release/martypc_headless --config_file $1 --base_dir . --benchmark-mode 2>&1 \
     | grep -E 'SCR\|(fuzz|FAIL)' | sed "s/^SCR|/$3 /"
 }
 if [ -n "$ONLY8088" ]; then
-  out=$(run martypc.toml "fz8088" "8088:")
+  out=$(run martypc.toml 8088 "8088:")
   want=1
 else
-  out=$(run martypc.toml "fz8088|||fzauto|||fzautomed" "8088:"; run martypc-v20.toml "fz8088|||fz186|||fzauto|||fzautomed" "V20: ")
+  out=$(for b in 8088 auto automed; do run martypc.toml $b "8088:"; done
+        for b in 8088 186 auto automed; do run martypc-v20.toml $b "V20: "; done)
   want=7
 fi
 echo "$out"

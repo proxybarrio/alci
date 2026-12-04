@@ -235,22 +235,28 @@ def effects(line):
 
 
 class State:
-    def __init__(self, undef, depth, ds_data, es_set, bp_frame, df):
+    """tags: what each pushed word is known to hold: ('ds', ds pointed at
+    the data then) for a push of ds, likewise for es, None otherwise; a pop
+    into ds or es gives back what was known"""
+
+    def __init__(self, undef, depth, ds_data, es_set, bp_frame, df, tags=()):
         self.undef, self.depth, self.ds_data = undef, depth, ds_data
         self.es_set, self.bp_frame, self.df = es_set, bp_frame, df
+        self.tags = tuple(tags)
 
     def key(self):
-        return (frozenset(self.undef), self.depth, self.ds_data, self.es_set, self.bp_frame, self.df)
+        return (frozenset(self.undef), self.depth, self.ds_data, self.es_set, self.bp_frame, self.df, self.tags)
 
     def copy(self):
-        return State(set(self.undef), self.depth, self.ds_data, self.es_set, self.bp_frame, self.df)
+        return State(set(self.undef), self.depth, self.ds_data, self.es_set, self.bp_frame, self.df, self.tags)
 
 
 def merge(a, b, where):
     if a.depth != b.depth:
         raise FlowErr('%s: paths arrive with %d and %d words pushed' % (where, a.depth, b.depth))
+    tags = tuple(x if x == y else None for x, y in zip(a.tags, b.tags))
     return State(a.undef | b.undef, a.depth, a.ds_data and b.ds_data, a.es_set and b.es_set,
-                 a.bp_frame and b.bp_frame, max(a.df, b.df))
+                 a.bp_frame and b.bp_frame, max(a.df, b.df), tags)
 
 
 def check(body, src_lines, raw, tables, ret_label, name):
@@ -346,6 +352,19 @@ def check(body, src_lines, raw, tables, ret_label, name):
                 nst.depth += dstack
                 if nst.depth < 0:
                     raise FlowErr('%s: pop with nothing pushed (%s)' % (loc, line.strip()))
+                p = line.split()
+                if dstack == 1:
+                    what = p[1] if len(p) > 1 else ''
+                    tag = ('ds', st.ds_data) if what == '%ds' else ('es', st.es_set) if what == '%es' else None
+                    nst.tags = st.tags + (tag,)
+                elif dstack == -1:
+                    top = st.tags[-1] if st.tags else None
+                    nst.tags = st.tags[:-1]
+                    what = p[1] if len(p) > 1 else ''
+                    if what == '%ds' and top and top[0] == 'ds':
+                        nst.ds_data = top[1]        # ds back as it was when pushed
+                    if what == '%es' and top and top[0] == 'es':
+                        nst.es_set = top[1]
                 # pop(ds) / pop(es) after push of the same: still unknown, kept as written
         for s in succ(i):
             if s in states:

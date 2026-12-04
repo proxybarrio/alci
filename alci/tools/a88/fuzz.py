@@ -19,6 +19,7 @@ with every kind of comparison, && and ||; carry, zero and sign after an
 operation; loop (with cx 0 too), do ... while(--r), while, repeat;
 lodsb, stosb, movsb and rep movsb with si and di pointing into the array.
 """
+import os
 import random
 import sys
 
@@ -35,9 +36,11 @@ BUF = 64
 class M:
     """the machine as the routines see it"""
 
-    def __init__(self, a, b, buf):
+    def __init__(self, a, b, buf, buf2=bytes(64)):
         self.r = {k: 0 for k in W16}
         self.buf = bytearray(buf)
+        self.buf2 = bytearray(buf2)     # far memory, reached through fp
+        self.af = self.pf = None
         self.a, self.b = a, b
         self.cf = self.zf = self.sf = 0
         self.stack = []
@@ -105,14 +108,15 @@ class Gen:
     def stmt(self, locked, budget):
         g = self.g
         kinds = ['assign', 'assign', 'op', 'op', 'op', 'chain', 'unary', 'incdec', 'shift', 'shiftcl',
-                 'store', 'storeop', 'index', 'swap', 'pushpop', 'flagif']
-        if budget > 1 and self.depth < 3:
+                 'store', 'storeop', 'index', 'swap', 'pushpop', 'flagif',
+                 'lahf', 'sext', 'far', 'far', 'macro', 'repeat2', 'table']
+        if budget > 1 and self.depth < DEPTH:
             kinds += ['if', 'if', 'loop', 'dowhile', 'while', 'repeat', 'strings', 'edge', 'edge', 'edge']
         k = g.choice(kinds)
         return getattr(self, 's_' + k)(locked, budget)
 
     def block(self, locked, budget):
-        n = self.g.randint(1, 3)
+        n = self.g.randint(1, BLOCK)
         fs = []
         for _ in range(n):
             fs.append(self.stmt(locked, budget // n))
@@ -152,6 +156,8 @@ class Gen:
         r &= mask
         m.zf = int(r == 0)
         m.sf = r >> (w - 1)
+        m.pf = int(bin(r & 0xff).count('1') % 2 == 0)
+        m.af = ((x ^ y ^ r) >> 4) & 1 if op in '+-' else None   # undefined after a logic operation
         return r
 
     def s_op(self, locked, budget):
@@ -466,6 +472,128 @@ class Gen:
                 no(m)
         return run
 
+    def s_lahf(self, locked, budget):
+        """an addition or subtraction, then ah = flags (LAHF): S, Z, A, P, C"""
+        if UNITS['ah'] & locked:
+            return lambda m: None
+        w = self.g.choice([8, 16])
+        d = self.dst(w, locked | {'ah', 'al'})
+        if not d:
+            return lambda m: None
+        op = self.g.choice(['+', '-'])
+        s = self.src(w, locked)
+        self.emit('%s %s= %s;' % (d, op, s[0]))
+        self.emit('ah = flags;')
+
+        def run(m, d=d, s=s, op=op, w=w):
+            m.set(d, self.arith(m, op, m.get(d), s[1](m), w))
+            m.set('ah', m.sf << 7 | m.zf << 6 | m.af << 4 | m.pf << 2 | 2 | m.cf)
+        return run
+
+    def s_sext(self, locked, budget):
+        if UNITS['ax'] & locked:
+            return lambda m: None
+        self.emit('ax = sext(al);')
+        return lambda m: m.set('ah', 0xff if m.get('al') & 0x80 else 0)
+
+    def s_far(self, locked, budget):
+        """the far memory through fp: les and es:, or lds with ds kept"""
+        g = self.g
+        w = g.choice([8, 16])
+        k = g.randrange(BUF - 1)
+        if g.random() < 0.6:
+            d = self.dst(w, locked | UNITS['di'])
+            if not d or UNITS['di'] & locked:
+                return lambda m: None
+            store = g.random() < 0.5
+            self.emit('push(di);')
+            self.emit('les(di, fp);')
+            if store:
+                self.emit('es:%sbyte[di + %d] = %s;' % ('', k, d) if w == 8 else 'es:word[di + %d] = %s;' % (k, d))
+            else:
+                self.emit('%s = es:%s[di + %d];' % (d, 'byte' if w == 8 else 'word', k))
+            self.emit('pop(di);')
+
+            def run(m, d=d, k=k, w=w, store=store):
+                if store:
+                    v = m.get(d)
+                    m.buf2[k] = v & 0xff
+                    if w == 16:
+                        m.buf2[k + 1] = v >> 8
+                else:
+                    m.set(d, m.buf2[k] | ((m.buf2[k + 1] << 8) if w == 16 else 0))
+            return run
+        d = self.dst(w, locked | UNITS['si'])
+        if not d or UNITS['si'] & locked:
+            return lambda m: None
+        self.emit('push(ds);')
+        self.emit('push(si);')
+        self.emit('lds(si, fp);')
+        self.emit('%s = %s[si + %d];' % (d, 'byte' if w == 8 else 'word', k))
+        self.emit('pop(si);')
+        self.emit('pop(ds);')
+        return lambda m, d=d, k=k, w=w: m.set(d, m.buf2[k] | ((m.buf2[k + 1] << 8) if w == 16 else 0))
+
+    def s_table(self, locked, budget):
+        """four ways through a jump table, chosen by two bits of a register"""
+        if UNITS['bx'] & locked or self.depth > 1:
+            return lambda m: None
+        g = self.g
+        self.n = getattr(self, 'n', 0) + 1
+        t = 'T%d' % self.n
+        r = g.choice(W16)
+        self.emit('bx = %s & 3;' % r)
+        self.emit('bx <<= 1;')
+        self.emit('goto %s[bx];' % t)
+        ways = []
+        for k in 'abcd':
+            self.emit('%s%s:' % (t, k))
+            self.depth += 1
+            ways.append(self.stmt(locked | UNITS['bx'], 1))
+            self.emit('goto %sj;' % t)
+            self.depth -= 1
+        self.emit('%sj:' % t)
+        self.emit('table %s default %sa { 0: %sa, 1: %sb, 2: %sc, 3: %sd }' % (t, t, t, t, t, t))
+
+        def run(m, r=r, ways=ways):
+            m.set('bx', (m.get(r) & 3) << 1)
+            ways[m.get('bx') >> 1](m)
+        return run
+
+    MACROS = {'MA': ('al += 3;', {'al'}), 'MB': ('bx ^= 0x5a5a;', {'bl', 'bh'}), 'MC': ('swap(cl, ch);', {'cl', 'ch'})}
+
+    def s_macro(self, locked, budget):
+        n = self.g.choice(sorted(self.MACROS))
+        text, units = self.MACROS[n]
+        if units & locked:
+            return lambda m: None
+        self.emit('%s;' % n)
+
+        def run(m, n=n):
+            if n == 'MA':
+                m.set('al', self.arith(m, '+', m.get('al'), 3, 8))
+            elif n == 'MB':
+                m.set('bx', self.arith(m, '^', m.get('bx'), 0x5a5a, 16))
+            else:
+                c, h = m.get('cl'), m.get('ch')
+                m.set('cl', h)
+                m.set('ch', c)
+        return run
+
+    def s_repeat2(self, locked, budget):
+        d = self.dst(8, locked)
+        if not d:
+            return lambda m: None
+        a, b = self.g.randint(1, 3), self.g.randint(1, 3)
+        k = self.g.randrange(BUF - 30)
+        self.emit('repeat %d as i { repeat %d as j { %s += buf[i * 8 + j + %d]; } }' % (a, b, d, k))
+
+        def run(m, d=d, a=a, b=b, k=k):
+            for i in range(a):
+                for j in range(b):
+                    m.set(d, self.arith(m, '+', m.get(d), m.buf[i * 8 + j + k], 8))
+        return run
+
     def s_loop(self, locked, budget):
         if UNITS['cx'] & locked:
             return lambda m: None
@@ -526,7 +654,7 @@ class Gen:
         return run
 
     def s_repeat(self, locked, budget):
-        n = self.g.randint(1, 3)
+        n = self.g.randint(1, BLOCK)
         self.emit('repeat %d as i {' % n)
         self.depth += 1
         w = self.g.choice([8, 16])
@@ -585,7 +713,8 @@ def rnd_stream(seed):
 def make(seed, nprocs, cases, out, cpu):
     rng = random.Random(seed)
     src = ['// generated by fuzz.py, seed %d' % seed,
-           'extern byte buf[];', 'extern word res[];', '']
+           'extern byte buf[];', 'extern word res[];', 'extern far fp;', '']
+    src += ['macro %s { %s }' % (n, t) for n, (t, u) in sorted(Gen.MACROS.items())] + ['']
     procs = []
     for i in range(nprocs):
         g = Gen(rng)
@@ -598,19 +727,19 @@ def make(seed, nprocs, cases, out, cpu):
         g.emit('di = 0x%x;' % consts[3])
         g.emit('push(ds);')
         g.emit('pop(es);')
-        fs = [g.stmt(set(), 6) for _ in range(rng.randint(3, 8))]
+        fs = [g.stmt(set(), BUDGET) for _ in range(rng.randint(*STMTS))]
         for k, r in enumerate(W16):
             g.emit('word res[%d] = %s;' % (2 * k, r))
         src.append('proc f%d(word a, word b)\n{' % i)
         src += g.lines
         src.append('}\n')
 
-        def run(a, b, buf, fs=fs, consts=consts):
-            m = M(a, b, buf)
+        def run(a, b, buf, buf2, fs=fs, consts=consts):
+            m = M(a, b, buf, buf2)
             m.r.update(ax=a, bx=b, cx=consts[0], dx=consts[1], si=consts[2], di=consts[3])
             for f in fs:
                 f(m)
-            return [m.r[r] for r in W16], m.buf
+            return [m.r[r] for r in W16], m.buf + m.buf2
         procs.append(run)
     # expected hashes, as fzmain.c computes them
     want = []
@@ -621,7 +750,8 @@ def make(seed, nprocs, cases, out, cpu):
             a = next(r)
             b = next(r)
             buf = bytes(next(r) >> 8 for _ in range(BUF))
-            regs, mem = run(a, b, buf)
+            buf2 = bytes(next(r) >> 8 for _ in range(BUF))
+            regs, mem = run(a, b, buf, buf2)
             for v in regs:
                 h = ((h << 1 | h >> 15) & 0xffff) ^ v
             for v in mem:
@@ -630,7 +760,8 @@ def make(seed, nprocs, cases, out, cpu):
     open(out + '/fz.a88', 'w').write('\n'.join(src) + '\n')
     c = ['/* generated by fuzz.py, seed %d */' % seed, '#include <stdio.h>',
          '#ifdef A88_AUTO', 'extern unsigned char a88_cpu186;', 'unsigned a88_init(void);', '#endif',
-         'unsigned char buf[%d];' % BUF, 'unsigned short res[6];']
+         'unsigned char buf[%d];' % BUF, 'unsigned char buf2[%d];' % BUF,
+         'unsigned char __far *fp;', 'unsigned short res[6];']
     c += ['void f%d(unsigned short, unsigned short);' % i for i in range(nprocs)]
     c.append('static void (*const fs[])(unsigned short, unsigned short) = {%s};' %
              ', '.join('f%d' % i for i in range(nprocs)))
@@ -642,6 +773,9 @@ int main(void)
   unsigned i, k, j, bad = 0, kept = 0;
   unsigned short h, s1, d1, e1, s2, d2, e2;
   unsigned cpu = 0;
+  unsigned short ds;
+  __asm__ ("mov %%%%ds,%%0" : "=r" (ds));
+  fp = (unsigned char __far *)(((unsigned long)ds << 16) | (unsigned short)buf2);
 #ifdef A88_AUTO
   cpu = a88_init() ? 186 : 8088;
 #endif
@@ -651,6 +785,7 @@ int main(void)
     for(k = 0; k < %d; ++k) {
       unsigned short a = rnd(), b = rnd();
       for(j = 0; j < %d; ++j) buf[j] = rnd() >> 8;
+      for(j = 0; j < %d; ++j) buf2[j] = rnd() >> 8;
       for(j = 0; j < 6; ++j) res[j] = 0;
       __asm__ volatile ("mov %%%%si,%%0\\n\\tmov %%%%di,%%1\\n\\tmov %%%%es,%%2" : "=m" (s1), "=m" (d1), "=m" (e1));
       fs[i](a, b);
@@ -658,6 +793,7 @@ int main(void)
       if(s1 != s2 || d1 != d2 || e1 != e2) ++kept;
       for(j = 0; j < 6; ++j) h = (h << 1 | h >> 15) ^ res[j];
       for(j = 0; j < %d; ++j) h = (h << 1 | h >> 15) ^ buf[j];
+      for(j = 0; j < %d; ++j) h = (h << 1 | h >> 15) ^ buf2[j];
     }
     if(h != want[i]) {
       printf("FAIL f%%u %%04x want %%04x\\n", i, h, want[i]);
@@ -666,9 +802,15 @@ int main(void)
   }
   printf("fuzz %s seed %d: %%u x %d, %%u wrong, %%u kept faults, chose %%u\\n", %d, bad, kept, cpu);
   return 0;
-}''' % (nprocs, cases, BUF, BUF, cpu, seed, cases, nprocs))
+}''' % (nprocs, cases, BUF, BUF, BUF, BUF, cpu, seed, cases, nprocs))
     open(out + '/fzmain.c', 'w').write('\n'.join(c) + '\n')
 
+
+# the size knobs, for the extreme runs (fuzzrun.sh passes them through)
+DEPTH = int(os.environ.get('FZDEPTH', 3))
+BLOCK = int(os.environ.get('FZBLOCK', 3))
+BUDGET = int(os.environ.get('FZBUDGET', 6))
+STMTS = tuple(int(x) for x in os.environ.get('FZSTMTS', '3,8').split(','))
 
 if __name__ == '__main__':
     seed, n, cases, out = int(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3]), sys.argv[4]

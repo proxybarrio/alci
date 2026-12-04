@@ -17,7 +17,7 @@ NPRE = 7                        # the instructions PRE becomes
 def setup(src):
     """registers given a value first, so that each test reads only what
     it means to (the flow checks refuse reading a register never set)"""
-    k = src.index('{') + 1
+    k = src.index('{', src.index('proc')) + 1
     return src[:k] + ' ' + PRE + src[k:]
 
 
@@ -49,6 +49,7 @@ def fails(src, words, pre=True):
 
 SAME = [
     # (source, instructions)
+    ('const K = 5 + (0 - 1); proc t() { ax = K; }', ['movw $4 %ax']),
     ('proc t() { al = 0; }', ['xorb %al %al']),
     ('proc t() { ax = bx + 1; }', ['movw %bx %ax', 'addw $1 %ax']),
     ('proc t() { ++ax; }', ['incw %ax']),
@@ -77,6 +78,25 @@ SAME_186 = [
 ]
 
 WRONG = [
+    ('extern far fp; proc t() { les(di); }', ['two operands']),
+    ('extern far fp; proc t() { les(fp, di); }', ['far pointer in memory']),
+    ('proc t() { push(ax, bx); }', ['one operand']),
+    ('proc t() { pop(5); }', ['16-bit register']),
+    ('proc t() { pop(cs); }', ['not cs']),
+    ('proc t() { push(al); }', ['16-bit register']),
+    ('proc t() { swap(ax, 3); }', ['not constants']),
+    ('proc t() { swap(ax, es); }', ['segment registers']),
+    ('proc t() { swap(al, bx); }', ['8-bit and a 16-bit']),
+    ('proc t() { neg(5); }', ['register or memory']),
+    ('proc t() { rcl(ax, 1, 2); }', ['one or two']),
+    ('macro M { M; } proc t() { M; }', ['uses itself']),
+    ('macro A { B; } macro B { A; } proc t() { A; }', ['uses itself']),
+    ('const K = 1 << (0 - 1); proc t() { ax = K; }', ['shifted by -1']),
+    ('const K = 1 << 40; proc t() { ax = K; }', ['shifted by 40']),
+    ('proc t() { ax = 1', ['ends too early']),
+    ('extern word w[]; proc t() { ax >>= w[2]; }', ['constant or by cl']),
+    ('extern byte buf[]; const R[] = { 1, 2 }; proc t() { al = buf[R[2]]; }', ['outside the table']),
+    ('extern byte buf[]; const R[] = { 1, 2 }; proc t() { al = buf[R[0 - 1]]; }', ['outside the table']),
     ('proc t() { var a: al; lodsb; }', ['lodsb', 'al', 'variable a']),
     ('proc t() { var a: ax, b: ah; }', ['share']),
     ('proc t(word n) { bp = ax; ax = n; }', ['argument n read after bp was changed']),
@@ -110,12 +130,15 @@ WRONG_FLOW = [
     ('proc t() { ax = 1; bx = ax; if(carry) { al = 0; } }', ['does not set the flags']),
     ('proc t() { ax = 1; if(al) { ax = 2; } if(zero) { al = 0; } }', ['several places']),
     ('proc t() { cx = 3; ax = 0; ds = ax; loop { al = tab[0]; } }', ['C variable']),
+    ('proc t() { ax = 0; ds = ax; push(ds); pop(ds); al = tab[1]; }', ['C variable']),
+    ('proc t() { ax = 0; push(ax); ds = ax; pop(ds); al = tab[1]; }', ['C variable']),
 ]
 # right code that the flow checks must accept
 RIGHT_FLOW = [
     'proc t() { cld; std; cld; }',
     'proc t() { ax = 0; push(ax); if(al) { bl = 1; } else { bl = 2; } pop(ax); cl = bl; }',
     'proc t() { ax = 0; ds = ax; al = byte[si + 0] ; }',
+    'proc t() { push(ds); ax = 0; ds = ax; pop(ds); al = tab[1]; }',
     'proc t(word n) { cx = n; ax = 0; loop { ++al; } dl = al; }',
     'proc t() { bx = 0; al = 1; al += 1; if(carry) { bl = 1; } }',
 ]

@@ -37,7 +37,9 @@ for b in 8088 186 auto automed; do
   ia16-elf-gcc $F -o $OUT/lbr$b $objs
 done
 IMG=$OUT/lbr.img
-cp $TREE/image/fd720-minix.img $IMG
+BASE=${FZBASE:-$ROOT/work/scr-fd720.img}
+[ -f $BASE ] || bash $D/../../tools/a88/screenimg.sh $BASE
+cp $BASE $IMG
 for b in 8088 186 auto automed; do mfs $IMG cp $OUT/lbr$b /bin/lbr$b > /dev/null; done
 cd $ROOT/mpc
 run() {

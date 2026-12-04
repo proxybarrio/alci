@@ -149,30 +149,66 @@ Lines written with `asm "..."` are not checked, and a warning says so.
 
 ## How it is tested
 
-- `test.py`: 56 small programs and the exact instructions each must
+- `test.py`: 79 small programs and the exact instructions each must
   become, the mistakes the translator must refuse, and right code the
   flow checks must accept.
-- `fuzz.py` and `fuzzrun.sh`: random routines (every statement and
-  condition above, loops with zero turns, string instructions, edges of
-  comparisons) with results worked out by a model of the 8086 written
-  apart from the translator; built four ways (8088, 186, auto, auto in
-  the medium model) and run on MartyPC's 8088 and NEC V20, each routine
-  with 24 random arguments and memories. A run also checks that `si`,
-  `di` and `es` come back as they were, and that `-mauto` chose the 8088
-  build on the 8088 and the 186 build on the V20.
+- `fuzz.py` and `fuzzrun.sh`: random routines with results worked out by
+  a model of the 8086 written apart from the translator. The routines use
+  every statement and condition above: loops with zero turns, string
+  instructions, edges of comparisons, `flags`, `sext`, far pointers
+  (`les`, `lds`, `es:` addresses), jump tables, macros and nested
+  `repeat`. Each batch is built four ways (8088, 186, auto, auto in the
+  medium model) and run on MartyPC's 8088 and NEC V20, each routine with
+  24 random arguments and memories. A run also checks that `si`, `di` and
+  `es` come back as they were, and that `-mauto` chose the 8088 build on
+  the 8088 and the 186 build on the V20. FZDEPTH, FZBLOCK, FZBUDGET and
+  FZSTMTS make the routines larger and deeper.
 - `mutants.py` and `mutate.sh`: copies of the translator with one planted
-  mistake each (16: comparisons, shifts, chains, loops, saved registers,
+  mistake each (20: comparisons, shifts, chains, loops, saved registers,
   the medium model, the choice at run time, the CPU test, stepping
-  stones); every one must be found by `test.py`, by translating the
-  langbench kernels, or by a fuzz run.
+  stones, `sext`, `les`, jump tables, `flags`); every one must be found
+  by `test.py`, by translating the langbench kernels, or by a fuzz run.
+- `tfuzz.py`: broken sources. Valid programs with tokens deleted,
+  doubled, swapped, replaced or inserted, and strings of random tokens;
+  the translator must refuse each with its own message, or write
+  assembly that the assembler takes. A Python exception, a hang or
+  assembly the assembler refuses counts as a failure.
+- `volrun.sh`: many fuzz seeds in one boot of 86Box, on the IBM XT and
+  the XT with a NEC V20, one program at a time and then three at once
+  with a disk copy beside them, so that timer and disk interrupts and
+  task switches fall inside a88 code. MEMKB sets the XT's memory.
+- `emurun.sh`: the same test programs on QEMU and on six 86Box machines,
+  from the IBM XT to the 386.
+- `tests/langbench/rndrun.sh`: the three langbench kernels in a88 against
+  the same kernels in C (gcc-ia16) on random inputs, compared after every
+  call; the Z80 interpreters stepped side by side through memories of
+  random bytes.
 
-Results with the translator as it is (4 Dec 2026): `test.py` 56 of 56;
-fuzz seeds 5 to 12, 800 routines x 24 cases in each of 7 runs (8088,
-auto and auto-medium builds on the 8088; 8088, 186, auto and auto-medium
-on the V20), no difference, no register left changed, the right build
-chosen every time; `rndrun.sh 20` in the same 7 runs, each 4000 cells,
-3000 letters and 30000 Z80 steps, no difference; the 16 planted mistakes
-all found.
+Results with the translator as it is (5 Dec 2026):
+
+- `test.py`: 79 of 79.
+- Fuzz seeds 5 to 12 and 21 (800 and more routines x 24 cases in each of
+  7 runs: 8088, auto and auto-medium builds on the 8088; 8088, 186, auto
+  and auto-medium on the V20): no difference, no register left changed,
+  the right build chosen every time.
+- Large routines (seeds 31 to 34: up to 4700 lines of a88, ten levels of
+  nesting, up to 45 stepping stones and 11 LOOPs turned into DEC/JNZ in
+  a program, and jumps left to the assembler's long form): 7 of 7 runs
+  clean for each.
+- 50 seeds (102 to 151, 40 routines x 40 cases) on 86Box's IBM XT and
+  XT with a NEC V20: 350 runs one at a time and 300 three at a time
+  beside a disk copy, 650 of 650 with no difference and the right build
+  chosen every time.
+- The XT with 320 KB: every program that loaded gave the right results;
+  with three at once ELKS refuses the third ("Cannot fork: not enough
+  memory"). With 256 KB this kernel does not boot.
+- `tfuzz.py`: about 38,000 broken sources while the mistakes below were
+  found and fixed; with the translator as it is, 10,000 more (seeds 41
+  and 42), all refused with a88's message or translated into assembly
+  the assembler takes.
+- `rndrun.sh 20` in the same 7 runs, each 4000 cells, 3000 letters and
+  30000 Z80 steps: no difference.
+- The 20 planted mistakes: all found.
 
 On other emulators (`emurun.sh`, 4 Dec 2026): QEMU with a 486 and a
 Pentium, and 86Box as an IBM XT (8088), a Toshiba T1200 (8086), an Amstrad
@@ -183,18 +219,32 @@ QEMU, 63 on 86Box): no difference, no register left changed, and
 build on all the others. The 186 builds were not run on the 8088 and
 8086 machines.
 
-Mistakes the testing found in a88 on the way, and fixed: a
-constant written after an operator was read as a sum of the rest of the
-chain (`y | 1 + 2`); `x += 1` was an INC, which leaves the carry, so a
-`carry` test after it read an older flag; a flag test after a word
-shifted by 8 read the flags of a byte move; in the medium model, a jump
-could be given a stepping stone in another routine's segment.
-- `emurun.sh`: the same test programs on QEMU and on six 86Box machines,
-  from the IBM XT to the 386.
-- `tests/langbench/rndrun.sh`: the three langbench kernels in a88 against
-  the same kernels in C (gcc-ia16) on random inputs, compared after every
-  call; the Z80 interpreters stepped side by side through memories of
-  random bytes.
+Mistakes the testing found in a88 on the way, and fixed:
+
+- A constant written after an operator was read as a sum of the rest of
+  the chain (`y | 1 + 2`).
+- `x += 1` was an INC, which leaves the carry, so a `carry` test after it
+  read an older flag.
+- A flag test after a word shifted by 8 read the flags of a byte move.
+- In the medium model, a jump could be given a stepping stone in another
+  routine's segment.
+- `pop(ds)` after `push(ds)` was not seen as giving ds back.
+- Broken sources could stop the translator with a Python error instead
+  of a message: a source ending inside a statement; a shift counted by a
+  memory operand; an index outside a constant table (a negative one was
+  even taken, from the end); a constant shifted by a negative count,
+  which also broke sums such as `5 + (0 - 1)`; a macro that uses itself;
+  `les`, `push`, `swap` and the rest given the wrong number or kind of
+  operands; blocks or parentheses nested hundreds deep.
+- When one far jump had no place for a stepping stone nearby, the
+  translator gave up on all the others too, leaving them to the
+  assembler's slower long form.
+
+Found in ELKS, not in a88: ash, ELKS's shell, keeps some of its heap for
+every job put in the background, so a shell that starts about 140 of
+them runs out ("SBRK FAIL, OUT OF HEAP SPACE"), with any programs
+(`sleep` shows it too). `volrun.sh` runs each line of background jobs in
+a shell of its own.
 
 ## What can still go wrong
 
@@ -204,8 +254,9 @@ limits of what was tested:
 - Everything ran on emulators (MartyPC, 86Box, QEMU), not yet on a real
   machine.
 - The fuzz runs cover the statements and conditions listed in `fuzz.py`;
-  far pointers (`les`, `lds`), `es:` addresses, `flags`, `sext`, jump
-  tables and macros are covered by the langbench kernels instead.
+  what they do not generate (`asm` lines, `lds` with other registers than
+  `si`, segment overrides other than `es:`) is covered only by `test.py`
+  and the langbench kernels.
 - The model in `fuzz.py` is written from the same reading of the 8086 as
   the translator; where both read it wrong alike, MartyPC (which runs
   the real instruction set) and the comparison with gcc-ia16's code in
