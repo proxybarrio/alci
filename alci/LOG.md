@@ -508,4 +508,8 @@
   `ctk -G` and a three-way trial (C, C for the 8088, assembly): menu
   660 to 495 ms, whole screen 430 to 400 ms, run -6.2%, +6 bytes, the
   screen identical. In "Desktop hot spots" of `RESULTS.md`.
+- Opening Alci Write measured: reading `wp.prg` through the BIOS floppy
+  driver is most of it (about 24 ms a KB), packing saves in proportion
+  (greedy packer here: 5550 to 4980 ms); a closed Alci Write is never kept
+  (53 KB of code, over the 24 KB limit). In `RESULTS.md`.
 

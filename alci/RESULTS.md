@@ -2025,8 +2025,10 @@ in assembly.
 | C loop (before) | 3.2% | 430 ms | 400 ms |
 | REP MOVSB | 1.5% | 400 ms | 367 ms |
 
-Kept: both in assembly. The whole `ctk -G` run, loading included:
-81,474,393 cycles before, 76,414,710 after (-6.2%). Other operations
+Kept: both in assembly. The whole `ctk -G` run, loading included, desktop
+built by `make` (heap 32 KB), without the profiler: 81,474,009 cycles
+before, 76,412,359 after (-6.2%); the menu and screen times above are the
+same without the profiler. Other operations
 unchanged (open 157-160 ms, move 187 ms, line 22 ms, full window
 210-212 ms). `ctk-gfx.o` text +6 bytes. The CGA screen after start
 (16 KB of video memory) identical byte for byte before and after.
@@ -2038,6 +2040,29 @@ assembly on it), `ctk_draw_clear` 5.7% (fills already by REP STOSB),
 dominant routine of its own: `glyph1` 4.2% (its common path already in
 assembly), then `get_set`, `flip_cursor`, `row_of` at about 2% each;
 most of its time is reading `wp.prg` from the floppy.
+
+## Opening Alci Write: what the time is (MartyPC, 2026-12-04)
+
+`ctk -Bw` (CGA), the desktop built by `make`, one 720K test disk with
+`wp.prg` and the CGA icons in `any.lib`, the cache empty. The packed
+library was made with a simple greedy LZSA1 compressor (the `lzsa` tool
+was not available here), which packs less than `lzsa`'s optimal parse:
+`wp.prg` 67,515 bytes plain, 53,346 packed.
+
+| `wp.prg` | read and started | opened and drawn | key | Enter |
+| --- | ---: | ---: | ---: | ---: |
+| plain | 4460 ms | 5550 ms | 44 ms | 50 ms |
+| packed (greedy) | 4130 ms | 4980 ms | 44 ms | 50 ms |
+
+The profile of the plain case: 27.5% of all samples in the BIOS at
+F000:EF70, the diskette wait for IRQ 6 (HLT in a loop); the reading goes
+through the BIOS floppy driver, about 24 ms a kilobyte. Decoding LZSA1
+costs less than the reading it saves, so a better packer gains in
+proportion: each kilobyte less is about 24 ms less. The CPU is not what
+holds the opening back; the floppy driver and the size of `wp.prg` are.
+
+`wp.prg` has 53 KB of code, more than the 24 KB of closed programs the
+desktop keeps in memory, so a closed Alci Write is always read again.
 
 ## Emulator updates
 
