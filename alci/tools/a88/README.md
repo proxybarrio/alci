@@ -177,8 +177,8 @@ all found.
 On other emulators (`emurun.sh`, 4 Dec 2026): QEMU with a 486 and a
 Pentium, and 86Box as an IBM XT (8088), a Toshiba T1200 (8086), an Amstrad
 PC1512 (8086), an IBM XT with a NEC V20, an IBM AT (286) and a 386. Two
-fuzz seeds in all four builds and `rndrun` (10 rounds) in all four builds,
-75 runs: no difference, no register left changed, and `-mauto` chose the
+fuzz seeds and `rndrun` (10 rounds), each in all four builds (24 runs on
+QEMU, 63 on 86Box): no difference, no register left changed, and `-mauto` chose the
 8088 build on the 8088 and 8086 machines and the 186 build on all the
 others. The 186 builds were not run on the 8088 and 8086 machines. Mistakes the testing found in a88 on the way, and fixed: a
 constant written after an operator was read as a sum of the rest of the

@@ -30,9 +30,9 @@ echo "$out"
 got=$(echo "$out" | grep -c -E "fuzz|lbr:" || true)
 bad=$(echo "$out" | grep -E "fuzz|lbr:" | grep -v -E " 0 wrong, 0 kept|/0, letters [0-9]+/0, z80 [0-9]+/0" | wc -l)
 wrong=$(echo "$out" | grep -c -E "(xt|t1200|pc1512): .*(chose|cpu) 186|(QEMU|xtv20|at|386).*(auto.*chose 8088|cpu 8088)|TIMEOUT|BOOT" || true)
-if [ "$got" = 75 ] && [ "$bad" = 0 ] && [ "$wrong" = 0 ]; then
-  echo "emurun: clean (75 of 75 runs)"
+if [ "$got" = 87 ] && [ "$bad" = 0 ] && [ "$wrong" = 0 ]; then
+  echo "emurun: clean (87 of 87 runs)"
 else
-  echo "emurun: PROBLEM ($got of 75 runs, $bad with differences, $wrong wrong choices or stops)"
+  echo "emurun: PROBLEM ($got of 87 runs, $bad with differences, $wrong wrong choices or stops)"
   exit 1
 fi
