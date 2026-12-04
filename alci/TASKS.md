@@ -1512,7 +1512,9 @@ compatible with it.
   the last ended, the next cylinder is read ahead by DMA into a second 9K
   buffer while the caller works, starting where the head lands after the
   seek and reading the sectors before it last: a cylinder in about 440 ms
-  instead of 600. The kernel loads 9K higher (DEF_SYSSEG 0x1640). On the
+  instead of 600. The second buffer comes from main memory only while df
+  is open (not across a 64K boundary), so with the BIOS driver nothing is
+  reserved and the kernel loads where it did. On the
   86Box XT with root=df0 and disk 2 on /dev/df1: desktop start about 6.9 s
   (BIOS 7.3 s), Alci Write about 7.3 s (BIOS 8.2 s). Not the default yet:
   the release still boots with the BIOS driver. Not in the 256 KB kernel

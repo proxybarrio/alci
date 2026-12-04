@@ -313,7 +313,7 @@ static void DFPROC delay_loop(int cnt)
     while (cnt-- > 0) asm("nop");
 }
 
-#if defined(CONFIG_TRACK_CACHE) && defined(DFPFSZ)
+#if defined(CONFIG_TRACK_CACHE) && !defined(CONFIG_EXEC_LOWMEM)
 /*
  * Cylinder read-ahead (ALCI). When a read ends at the end of a cylinder and
  * continues the previous one, the next cylinder is read at once into a second
@@ -323,11 +323,12 @@ static void DFPROC delay_loop(int cnt)
  * runs to the end of the cylinder and then reads the sectors before it as
  * they pass, so a cylinder takes about 2.2 turns instead of 3. Only for
  * formats whose cylinder fits the 9K buffer (360K, 720K), and only with the
- * track cache in low memory. The cache before the last read-ahead stays
- * valid in the other half until the next one.
+ * track cache in low memory. The second buffer is taken from main memory
+ * while the driver is open; the two take turns as cache and read-ahead, and
+ * the cache before the last read-ahead stays valid until the next one.
  */
 #define PREFETCH        1
-#define PF_OFF          0x2400          /* second buffer in TRACKSEG */
+#define PF_PARAS        (TRACKSEGSZ >> 4) /* the second buffer, as big as the cache */
 #define PF_SKIP         2               /* sectors passed during the seek */
 static unsigned char pf_busy;           /* 1 seek, 2 first part, 3 second part */
 static unsigned char pf_track;          /* its logical track */
@@ -340,10 +341,8 @@ static unsigned char pf_first;          /* head 0 sector it starts at, 1-based *
 static unsigned char old_drive = 255;   /* the cache before the last read-ahead, */
 static unsigned int old_start;          /* still valid in the other half until */
 static unsigned int old_numsectors;     /* the next read-ahead */
-static unsigned int cache_off;          /* the cache is at TRACKSEG:cache_off, */
-#define pf_off (cache_off ^ PF_OFF)     /* the read-ahead in the other half */
-#undef CACHE_OFF
-#define CACHE_OFF cache_off
+static seg_t pf_seg;                    /* the other buffer, 0 if none */
+static segment_s *pf_mem;               /* the one from main memory */
 #else
 #define PREFETCH        0
 #endif
@@ -726,6 +725,31 @@ static void DFPROC tell_sector(int nr)
 }
 
 #if PREFETCH
+/* the second buffer, from main memory, where DMA can reach all of it: not
+ * across a 64K boundary; a second try if the first one is */
+static void DFPROC pf_alloc(void)
+{
+    segment_s *m, *n = NULL;
+    int i;
+
+    if (pf_mem || (df_cache_seg >> 16))
+        return;
+    for (i = 0; i < 2; i++) {
+        m = seg_alloc(PF_PARAS, SEG_FLAG_EXTBUF);
+        if (n)
+            seg_free(n);
+        if (!m)
+            return;
+        if ((m->base >> 12) == ((m->base + PF_PARAS - 1) >> 12)) {
+            pf_mem = m;
+            pf_seg = m->base;
+            return;
+        }
+        n = m;
+    }
+    seg_free(n);
+}
+
 /* serve a read from the previous cache; a write there drops it */
 static int DFPROC old_hit(struct request *req, unsigned int start, int drive)
 {
@@ -737,14 +761,14 @@ static int DFPROC old_hit(struct request *req, unsigned int start, int drive)
         return 0;
     }
     xms_fmemcpyw(req->rq_buffer, req->rq_seg,
-        (char *)(((start - old_start) << 9) + pf_off), df_cache_seg, BLOCK_SIZE/2);
+        (char *)(((start - old_start) << 9) + CACHE_OFF), pf_seg, BLOCK_SIZE/2);
     request_done(1);
     return 1;
 }
 
 static void DFPROC pf_dma(unsigned int off, unsigned int count)
 {
-    unsigned long dma_addr = LINADDR(TRACKSEG, pf_off + off);
+    unsigned long dma_addr = LINADDR(pf_seg, off);
 
     clr_irq();
     outb(FLOPPY_DMA | 4, DMA_INIT);
@@ -787,10 +811,12 @@ static void DFPROC pf_done(int ok)
     del_timer(&fd_timeout);
     if (ok) {
         debug_cache("PF%d %u ", current_drive, pf_start >> 1);
+        seg_t s = df_cache_seg;
         old_drive = cache_drive;
         old_start = cache_start;
         old_numsectors = cache_numsectors;
-        cache_off = pf_off;
+        df_cache_seg = pf_seg;          /* the buffers change roles */
+        pf_seg = s;
         cache_drive = current_drive;
         cache_start = pf_start;
         cache_numsectors = pf_numsectors;
@@ -845,7 +871,7 @@ static void DFPROC pf_begin(unsigned char pos)
 
     if (cache_numsectors != (floppy->sect << 1) - (sector + head*floppy->sect))
         return;                         /* did not reach the cylinder end */
-    if ((floppy->sect << 1) > (PF_OFF >> 9) || floppy->sect <= PF_SKIP + 1 ||
+    if (!pf_seg || (floppy->sect << 1) > CACHE_SIZE || floppy->sect <= PF_SKIP + 1 ||
             (df_cache_seg >> 16) || probing)
         return;
     next = cache_start + cache_numsectors;
@@ -1713,6 +1739,16 @@ static __u32 old_floppy_vec;
 
 static void DFPROC floppy_deregister(void)
 {
+#if PREFETCH
+    if (pf_mem) {               /* the cache back in TRACKSEG, the buffer freed */
+        invalidate_cache();
+        if (!(df_cache_seg >> 16))
+            df_cache_seg = CACHE_SEG;
+        pf_seg = 0;
+        seg_free(pf_mem);
+        pf_mem = NULL;
+    }
+#endif
     outb(0x0c, FD_DOR);         /* all motors off, enable IRQ and DMA */
     clr_irq();
     free_irq(FLOPPY_IRQ);
@@ -1780,6 +1816,9 @@ static int DFPROC floppy_register(void)
 
     get_fdc_version();
     if (!fdc_version) return -EIO;
+#if PREFETCH
+    pf_alloc();
+#endif
     return 0;
 }
 

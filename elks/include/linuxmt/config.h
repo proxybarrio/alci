@@ -195,11 +195,7 @@
 
 /* Don't touch these, unless you really know what you are doing. */
 #define DEF_INITSEG     0x0100  /* initial Image load address by boot code */
-#if defined(CONFIG_BLK_DEV_FD) && defined(CONFIG_TRACK_CACHE) && !defined(CONFIG_EXEC_LOWMEM)
-#define DEF_SYSSEG      0x1640  /* above the DF read-ahead buffer (DFPFSZ, ALCI) */
-#else
 #define DEF_SYSSEG      0x1400  /* address setup then copies kernel to, then SEG_SYSSEG */
-#endif
 #define DEF_SETUPSEG    DEF_INITSEG + 0x20
 #define DEF_SYSMAX      0x2F00  /* maximum system size (=.text+.fartext+.data) */
 
@@ -228,9 +224,6 @@
 #if defined(CONFIG_BLK_DEV_BFD) || defined(CONFIG_BLK_DEV_BHD) || defined(CONFIG_BLK_DEV_FD)
 #ifdef CONFIG_TRACK_CACHE           /* floppy track buffer in low mem */
 #   define TRACKSEGSZ   0x2400      /* SECTOR_SIZE * 18 (9216) */
-#  if defined(CONFIG_BLK_DEV_FD) && !defined(CONFIG_EXEC_LOWMEM)
-#   define DFPFSZ       0x2400      /* DF cylinder read-ahead after TRACKSEG (ALCI) */
-#  endif
 #else
 #  ifdef CONFIG_BLK_DEV_FD
 #  define TRACKSEGSZ    0x0400      /* DF driver requires DMASEG internal to TRACKSEG */
@@ -239,11 +232,7 @@
 #  endif
 #endif
 #define SEG_TRACK       (SEG_DMASEG+(DMASEGSZ>>4))
-#ifdef DFPFSZ
-#define DMASEGEND       (SEG_DMASEG+(DMASEGSZ>>4)+(TRACKSEGSZ>>4)+(DFPFSZ>>4))
-#else
 #define DMASEGEND       (SEG_DMASEG+(DMASEGSZ>>4)+(TRACKSEGSZ>>4))
-#endif
 #else
 #define DMASEGEND       (SEG_DMASEG+(DMASEGSZ>>4))
 #endif
