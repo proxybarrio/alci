@@ -1757,6 +1757,19 @@ static void DFPROC floppy_deregister(void)
 #endif
     enable_irq(FLOPPY_IRQ);
     set_irq();
+#ifndef CONFIG_EXEC_LOWMEM
+    /* (ALCI) back to the power-on state for the BIOS, which may take over
+     * (root floppy fallback): a reset clears the FIFO and modes set here,
+     * a zero BIOS recalibrate status makes it recalibrate first */
+    outb(0x08, FD_DOR);
+    delay_loop(1000);
+    outb(0x0c, FD_DOR);
+    *(unsigned char __far *)_MK_FP(0x40, 0x3E) = 0;
+    if (sys_caps & CAP_PC_AT) {         /* and finds the data rate again */
+        *(unsigned char __far *)_MK_FP(0x40, 0x90) = 0;
+        *(unsigned char __far *)_MK_FP(0x40, 0x91) = 0;
+    }
+#endif
 }
 
 /* Try to determine the floppy controller type; sets fdc_version global */
