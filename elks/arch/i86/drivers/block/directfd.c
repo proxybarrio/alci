@@ -327,8 +327,8 @@ static void DFPROC delay_loop(int cnt)
  * while the driver is open, at the first request of a process after init
  * (the kernel's init code, freed to main memory before the root floppy is
  * mounted, still runs until then); the two take turns as cache and
- * read-ahead, and
- * the cache before the last read-ahead stays valid until the next one.
+ * read-ahead, and the cache before the last read-ahead stays valid until
+ * the next one.
  */
 #define PREFETCH        1
 #define PF_PARAS        (TRACKSEGSZ >> 4) /* the second buffer, as big as the cache */
