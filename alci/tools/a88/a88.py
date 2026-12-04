@@ -15,8 +15,12 @@ silently overwriting a variable's register, and one source for two CPUs:
 -m186 (NEC V20/V30, 80186, 80286) uses their shifts by a count and their
 other instructions where they are shorter.
 """
+import os
 import re
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import flow  # noqa: E402
 
 R16 = ['ax', 'bx', 'cx', 'dx', 'si', 'di', 'bp', 'sp']
 R8 = ['al', 'ah', 'bl', 'bh', 'cl', 'ch', 'dl', 'dh']
@@ -136,10 +140,16 @@ class Proc:
         self.written = set()    # registers written
         self.bp_written = False
         self.tables = []
+        self.src = []           # the a88 line of each body line
+        self.raw = set()        # body lines from asm "..."
+        self.defined = set()    # labels placed
+        self.flags_from = -1    # body length after a statement whose flags mislead
 
 
 class A88:
-    def __init__(self, toks, fname, cpu):
+    def __init__(self, toks, fname, cpu, model='small', suffix='', tag=''):
+        self.model, self.suffix, self.tag = model, suffix, tag
+        self.pieces = []        # (routine name, its lines)
         self.t = toks
         self.i = 0
         self.fname = fname
@@ -153,6 +163,8 @@ class A88:
         self.n = 0
         self.p = None
         self.loops = []         # (continue label, break label)
+        self.line0 = 0          # lines added in front of the source (tests)
+        self.warnings = []
 
     # -- token helpers
     def peek(self, k=0):
@@ -179,13 +191,15 @@ class A88:
 
     def label(self):
         self.n += 1
-        return '.La%d' % self.n
+        return '.La%s%d' % (self.tag, self.n)
 
     def emit(self, s):
         self.p.body.append('\t' + s)
+        self.p.src.append(self.t[max(self.i - 1, 0)][2] - self.line0)
 
     def put(self, lab):
         self.p.body.append(lab + ':')
+        self.p.src.append(self.t[max(self.i - 1, 0)][2] - self.line0)
 
     # -- top level
     def program(self):
@@ -281,6 +295,41 @@ class A88:
             return v
         return expr()
 
+    def cprim(self):
+        tok = self.take()
+        if tok[0] == 'num':
+            return tok[1]
+        if tok[0] == 'id' and tok[1] in self.consts:
+            return self.consts[tok[1]]
+        if tok[0] == 'id' and tok[1] in self.carrays:
+            self.take('[')
+            k = self.cexpr()
+            self.take(']')
+            return self.carrays[tok[1]][k]
+        if tok[0] == 'op' and tok[1] == '-':
+            return -self.cprim()
+        if tok[0] == 'op' and tok[1] == '~':
+            return ~self.cprim()
+        self.i -= 1
+        self.err('not a constant: %r' % (tok[1],))
+
+    def const_paren(self, k=0):
+        """do the brackets starting k tokens ahead hold a constant only"""
+        depth = 0
+        while True:
+            tok = self.peek(k)
+            if tok[0] == 'eof':
+                return False
+            if tok[0] == 'op' and tok[1] == '(':
+                depth += 1
+            elif tok[0] == 'op' and tok[1] == ')':
+                depth -= 1
+                if depth == 0:
+                    return True
+            elif tok[0] == 'id' and tok[1] not in self.consts and tok[1] not in self.carrays:
+                return False
+            k += 1
+
     def const_at(self, k):
         """does a constant start k tokens ahead (so that 8 - dl stops at 8)"""
         tok = self.peek(k)
@@ -300,9 +349,10 @@ class A88:
     # -- procedures
     def proc(self):
         name = self.ident()
-        p = self.p = Proc(name)
+        p = self.p = Proc(name + self.suffix)
+        p.base = name
         self.take('(')
-        off = 4
+        off = 6 if self.model == 'medium' else 4      # a far call pushes cs too
         while not self.at(')'):
             ty = self.ident()
             width = {'byte': 8, 'word': 16}.get(ty)
@@ -354,7 +404,15 @@ class A88:
                 parts.append(self.cexpr())
             return Op('imm', width, text=const_text(parts))
         if self.is_const_start() and seg is None:
-            v = self.cexpr()
+            # one value only: in x = y | 1 + 2 the operators apply left to
+            # right, so a constant worked out from others is written in
+            # brackets, (WC * 2), which cannot be read two ways
+            if self.at('('):
+                if not self.const_paren():
+                    self.err('brackets here hold a constant only')
+                v = self.cexpr()
+            else:
+                v = self.cprim()
             return Op('imm', width, text=str(v))
         n = self.ident()
         ty = None
@@ -571,6 +629,8 @@ class A88:
             for v, vr in p.vars.items():
                 if units(vr) & units('cx') and vr != 'cx':
                     self.err('loop counts in cx, where variable %s lives' % v)
+            self.emit('testw\t%cx,\t%cx')      # cx = 0: no turn at all, not 65536
+            self.emit('jz\t' + out)
             self.put(top)
             self.loops.append((test, out))
             self.body_or_stmt()
@@ -617,7 +677,8 @@ class A88:
                 self.take(']')
                 if r not in ('bx', 'si', 'di'):
                     self.err('a jump table is indexed by bx, si or di')
-                self.emit('jmp\t*%s(%%%s)' % (self.tlabel(n), r))
+                # medium model: the table sits in the routine's own code segment
+                self.emit('jmp\t*%s%s(%%%s)' % ('%cs:' if self.model == 'medium' else '', self.tlabel(n), r))
             else:
                 self.emit('jmp\t' + self.plabel(n))
             self.take(';')
@@ -651,10 +712,14 @@ class A88:
             self.take(';')
             for line in s[1][1:-1].split('\\n'):
                 self.emit(line.replace('\\t', '\t'))
+                self.p.raw.add(len(self.p.body) - 1)
             return
         if self.peek(1)[0] == 'op' and self.peek(1)[1] == ':' and w not in SEG:
             self.take()
             self.take(':')
+            if w in self.p.defined:
+                self.err('label %s placed twice' % w)
+            self.p.defined.add(w)
             self.put(self.plabel(w))
             return
         if self.intrinsic():
@@ -834,7 +899,7 @@ class A88:
                                                      self.peek(1)[1] in self.consts or
                                                      self.peek(1)[1] in self.carrays)):
             un.append(self.take()[1])
-        if self.at('('):
+        if self.at('(') and not self.const_paren():
             self.take('(')
             self.rhs(x)
             self.take(')')
@@ -869,11 +934,6 @@ class A88:
             self.shift_word(m, x, z)
             return
         self.check2(x, z)
-        if m in ('add', 'sub') and z.kind == 'imm' and z.text in ('1', '-1'):
-            # by one: INC and DEC, shorter (they leave the carry alone)
-            up = (m == 'add') == (z.text == '1')
-            self.ins('inc' if up else 'dec', x)
-            return
         self.ins(m, z, x)
 
     def check2(self, x, y):
@@ -892,6 +952,7 @@ class A88:
             else:
                 self.emit('movb\t%%%s,\t%%%s' % (hi, lo))
                 self.emit('xorb\t%%%s,\t%%%s' % (hi, hi))
+            self.p.flags_from = len(self.p.body)     # these flags are not the shift's
             return
         self.shift(m, x, y)
 
@@ -1004,6 +1065,28 @@ class A88:
                 return
             self.take()
 
+    SETS = {'add', 'sub', 'and', 'or', 'xor', 'cmp', 'test', 'neg', 'shl', 'shr', 'sar', 'sal',
+            'rol', 'ror', 'rcl', 'rcr', 'inc', 'dec', 'adc', 'sbb', 'sahf'}
+
+    def flag_source(self, w):
+        """carry, zero, sign, overflow read the flags the statement just
+        before left: refuse when that statement does not set them as its
+        meaning says"""
+        body = self.p.body
+        last = body[-1] if body else ''
+        if not last.startswith('\t'):
+            self.err('%s: the flags come from several places here (a label is just before)' % w)
+        m = last.split()[0]
+        m = m if m in ('sahf',) else re.sub(r'[bw]$', '', m) if m not in ('sub', 'sbb') else m
+        if m not in self.SETS:
+            self.err('%s: the statement just before (%s) does not set the flags' % (w, last.strip()))
+        if self.p.flags_from == len(body):
+            self.err('%s: a shift by 8 is a byte move here, its flags do not tell about the shift' % w)
+        if w == 'carry' and m in ('inc', 'dec'):
+            self.err('carry: ++ and -- (INC, DEC) leave the carry as it was; write += 1 or -= 1')
+        if w == 'overflow' and m in ('and', 'or', 'xor', 'test'):
+            self.err('overflow: a logic operation always clears it')
+
     def cond_term(self, when, target):
         neg = False
         while self.at('!'):
@@ -1014,6 +1097,7 @@ class A88:
         w = self.peek()[1]
         if self.peek()[0] == 'id' and w in self.FLAG:
             self.take()
+            self.flag_source(w)
             self.emit('%s\t%s' % (self.FLAG[w][0 if when else 1], target))
             return
         if self.at('('):
@@ -1066,8 +1150,23 @@ class A88:
     # -- output
     def finish_proc(self):
         p = self.p
+        for lab in p.labels:
+            if lab not in p.defined:
+                raise Err('%s: %s: goto %s, a label that is never placed' % (self.fname, p.name, lab))
+        tabs = {self.tlabel(n): [p.labels[ent.get(k, d)] for k in range(256) if ent.get(k, d) in p.labels]
+                for n, d, ent in p.tables}
+        for n, d, ent in p.tables:
+            for lab in set(ent.values()) | {d}:
+                if lab not in p.labels:
+                    raise Err('%s: table %s names label %s, which %s does not have' % (self.fname, n, lab, p.name))
+        try:
+            self.warnings += ['%s: %s' % (self.fname, w) for w in
+                              flow.check(p.body, p.src, p.raw, tabs, '.Lret_' + p.name, p.name)]
+        except flow.FlowErr as e:
+            raise Err('%s: %s: %s' % (self.fname, p.name, e))
         save = [r for r in KEPT if r in p.written]
-        o = self.out
+        o = []
+        o.append('\t.arch\t%s' % ('i8086,nojumps' if self.cpu == '8088' else 'i186,nojumps'))
         o.append('\t.global\t%s' % p.name)
         o.append('\t.type\t%s, @function' % p.name)
         o.append('%s:' % p.name)
@@ -1080,21 +1179,96 @@ class A88:
         for r in reversed(save):
             o.append('\tpopw\t%%%s' % r)
         o.append('\tpopw\t%bp')
-        o.append('\tret')
+        o.append('\tlret' if self.model == 'medium' else '\tret')
         o.append('\t.size\t%s, .-%s' % (p.name, p.name))
+        tab = []
         for n, d, ent in p.tables:
-            self.data.append('\t.p2align\t1')
-            self.data.append('%s:' % self.tlabel(n))
+            tab.append('\t.p2align\t1')
+            tab.append('%s:' % self.tlabel(n))
             for k in range(256):
-                lab = ent.get(k, d)
-                if lab not in p.labels:
-                    raise Err('%s: table %s names label %s, which %s does not have' % (self.fname, n, lab, p.name))
-                self.data.append('\t.word\t%s' % p.labels[lab])
+                tab.append('\t.word\t%s' % p.labels[ent.get(k, d)])
+        if self.model == 'medium':
+            o += tab                    # read through cs, in the routine's segment
+        else:
+            self.data += tab
+        self.pieces.append((p.base, o))
 
     def finish(self):
-        head = ['\t.arch\t%s' % ('i8086,nojumps' if self.cpu == '8088' else 'i186,nojumps'), '\t.code16', '\t.text']
-        tail = (['\t.data'] + self.data) if self.data else []
-        return '\n'.join(head + self.out + tail) + '\n'
+        return assemble([self], self.model)
+
+
+def section(model, name):
+    if model == 'medium':
+        return '\t.section\t.fartext.a88.%s$,"ax",@progbits' % name
+    return '\t.text'
+
+
+def assemble(builds, model):
+    """the routines of one or two builds of the same source; with two
+    (-mauto), each name leads to a stub choosing the 8088 or the 186 build
+    by a88_cpu186, set by a88_init (see runtime()); without a88_init the
+    8088 build runs, which works on every CPU"""
+    out = ['\t.code16']
+    data = []
+    for k, (name, lines) in enumerate(builds[0].pieces):
+        out.append(section(model, name))
+        if len(builds) == 2:
+            out += ['\t.arch\ti8086,nojumps', '\t.global\t%s' % name, '\t.type\t%s, @function' % name,
+                    '%s:' % name, '\tcmpb\t$0,\ta88_cpu186', '\tje\t%s%s' % (name, builds[0].suffix),
+                    '\tjmp\t%s%s' % (name, builds[1].suffix), '\t.size\t%s, .-%s' % (name, name)]
+            out += lines
+            out += builds[1].pieces[k][1]
+        else:
+            out += lines
+    for b in builds:
+        data += b.data
+    if data:
+        out += ['\t.data'] + data
+    return '\n'.join(out) + '\n'
+
+
+def runtime(model):
+    """a88_init: finds whether the CPU runs the 186 instructions (NEC V20,
+    V30, 80186, 80188, 80286 and later) as Alci's kernel does
+    (arch/i86/boot/cputype.S), keeps the answer in a88_cpu186 and returns
+    it in ax. Safe on every CPU."""
+    ret = 'lret' if model == 'medium' else 'ret'
+    return '''\t.arch\ti8086,nojumps
+\t.code16
+%s
+\t.global\ta88_init
+\t.type\ta88_init, @function
+a88_init:
+\tpushf
+\txorw\t%%ax,\t%%ax
+\tpushw\t%%ax
+\tpopf
+\tpushf
+\tpopw\t%%ax
+\tpopf
+\tandw\t$0xf000,\t%%ax
+\tcmpw\t$0xf000,\t%%ax
+\tjne\t1f\t\t\t// 80286 and later: flags 12-15 not stuck at 1
+\tmovw\t$0x0102,\t%%ax
+\t.byte\t0xd5,0x10\t\t// AAD 16: Intel 1 * 16 + 2, NEC always 1 * 10 + 2
+\tcmpb\t$0x12,\t%%al
+\tjne\t1f\t\t\t// NEC V20, V30
+\tmovb\t$1,\t%%al
+\tmovb\t$32,\t%%cl
+\tshlb\t%%cl,\t%%al\t\t// 80186 and 80188 count shifts modulo 32: 1 stays
+\ttestb\t%%al,\t%%al
+\tjnz\t1f
+\txorw\t%%ax,\t%%ax\t\t// 8086, 8088
+\tjmp\t2f
+1:\tmovw\t$1,\t%%ax
+2:\tmovb\t%%al,\ta88_cpu186
+\t%s
+\t.size\ta88_init, .-a88_init
+\t.data
+\t.global\ta88_cpu186
+a88_cpu186:
+\t.byte\t0
+''' % (section(model, 'a88_init'), ret)
 
 
 def near_jumps(text, assembler):
@@ -1115,6 +1289,16 @@ def near_jumps(text, assembler):
             r = subprocess.run([assembler, '--32-segelf', '-al=' + os.path.join(d, 'a.lst'),
                                 '-o', os.path.join(d, 'a.o'), s], capture_output=True, text=True)
             if r.returncode:
+                fixed = False
+                for mm in re.finditer(r'a\.s:(\d+): Error: (.*)', r.stderr):
+                    k = int(mm.group(1)) - 1
+                    p = lines[k].split()
+                    if p and p[0] == 'loop':        # a LOOP out of reach: DEC and JNZ instead
+                        lines[k:k + 1] = ['\tdecw\t%cx', '\tjnz\t' + p[1]]
+                        fixed = True
+                        break
+                if fixed:
+                    continue
                 raise Err('assembler: ' + r.stderr)
             far = [int(m.group(1)) - 1 for m in re.finditer(r'a\.s:(\d+): Warning: long jump required', r.stderr)]
             if not far:
@@ -1124,7 +1308,16 @@ def near_jumps(text, assembler):
                 m = re.match(r'^\s*(\d+)\s([0-9a-fA-F]{4})\s', l)
                 if m:
                     addr.setdefault(int(m.group(1)) - 1, int(m.group(2), 16))
-        end_text = next((k for k, l in enumerate(lines) if l.strip() == '.data'), len(lines))
+        # the section of each line: stepping stones stay in the jump's own
+        # section (in the medium model each routine has a segment of its own)
+        sect, cur, sid = [], 0, 0
+        for l in lines:
+            t = l.strip()
+            if t.startswith(('.section', '.text', '.data')):
+                sid += 1
+                cur = -1 if t.startswith('.data') else sid
+            sect.append(cur)
+        end_text = len(lines)
         j = far[0]
         m = re.match(r'\s*(j\w+)\s+(\S+)\s*$', lines[j])
         if not m or m.group(1) == 'jmp':
@@ -1134,6 +1327,8 @@ def near_jumps(text, assembler):
         # a stepping stone to the same target already within reach
         reuse = None
         for k in range(end_text - 1):
+            if sect[k] != sect[j]:
+                continue
             if re.match(r'\.Lnear\d+:$', lines[k]) and lines[k + 1].split() == ['jmp', target]:
                 a = addr.get(k + 1)
                 if a is not None and here is not None and -120 <= a - (here + 2) <= 120:
@@ -1145,12 +1340,16 @@ def near_jumps(text, assembler):
         # places never run into: the line after an unconditional jump
         best = None
         for k in range(1, end_text):
+            if sect[k] != sect[j] or sect[k - 1] != sect[j]:
+                continue
             prev = lines[k - 1].strip().split()
             if not prev or prev[0] not in ('jmp', 'ret', 'lret', 'iret'):
                 continue
             a = addr.get(k)
             if a is None:
                 for kk in range(k, end_text):
+                    if sect[kk] != sect[j]:
+                        break
                     if kk in addr:
                         a = addr[kk]
                         break
@@ -1175,12 +1374,22 @@ def main():
     src = None
     assembler = None
     defs = {}
+    model = 'small'
+    want_runtime = False
     while args:
         a = args.pop(0)
         if a in ('-m8088', '-m8086'):
             cpu = '8088'
         elif a in ('-m186', '-mv20', '-m286'):
             cpu = '186'
+        elif a == '-mauto':
+            cpu = 'auto'
+        elif a == '-mmedium':
+            model = 'medium'
+        elif a == '-msmall':
+            model = 'small'
+        elif a == '--runtime':
+            want_runtime = True
         elif a == '-o':
             out = args.pop(0)
         elif a == '--as':
@@ -1190,12 +1399,24 @@ def main():
             defs[n] = int(v or '1', 0)
         else:
             src = a
+    if want_runtime and out:
+        open(out, 'w').write(runtime(model))
+        return
     if not src or not out:
-        sys.exit('usage: a88.py [-m8088 | -m186] [-DNAME=value] [--as ia16-elf-as] in.a88 -o out.s')
+        sys.exit('usage: a88.py [-m8088 | -m186 | -mauto] [-msmall | -mmedium] [-DNAME=value] '
+                 '[--as ia16-elf-as] in.a88 -o out.s\n       a88.py --runtime [-mmedium] -o a88rt.s')
     try:
-        c = A88(lex(open(src).read(), src), src, cpu)
-        c.consts.update(defs)
-        text = c.program()
+        text = open(src).read()
+        builds = []
+        for c, suffix, tag in ((('8088', '__8088', 'e'), ('186', '__186', 'v')) if cpu == 'auto'
+                               else ((cpu, '', ''),)):
+            b = A88(lex(text, src), src, c, model, suffix, tag)
+            b.consts.update(defs)
+            b.program()
+            builds.append(b)
+        for w in builds[0].warnings:
+            print('warning: ' + w, file=sys.stderr)
+        text = assemble(builds, model)
         if assembler:
             text = near_jumps(text, assembler)
     except Err as e:

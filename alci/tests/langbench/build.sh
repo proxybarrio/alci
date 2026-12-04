@@ -25,10 +25,16 @@ for spec in $VARIANTS; do
   fl=${fl//,/ }
   cg=$(echo " $fl" | sed 's/ -O[0-9s]//g')       # flags without the -O level
   case $v in a88*) cg= ;; esac                  # a88's flags are its own
+  case " $fl " in *" -mauto "*) cg=-DA88_AUTO ;; esac
   ia16-elf-gcc $F $cg -Os -c -o $OUT/main-$v.o $D/main.c
   if [ "${v#a88}" != "$v" ]; then
     python3 $D/../../tools/a88/a88.py $fl --as $(command -v ia16-elf-as) $D/kern.a88 -o $OUT/kern-$v.s
     ia16-elf-as --32-segelf -o $OUT/kern-$v.o $OUT/kern-$v.s
+    if [ "$cg" = -DA88_AUTO ]; then              # the run-time choice: a88_init
+      python3 $D/../../tools/a88/a88.py --runtime -o $OUT/rt-$v.s
+      ia16-elf-as --32-segelf -o $OUT/rt-$v.o $OUT/rt-$v.s
+      ia16-elf-ld -r -o $OUT/kern-$v.o.2 $OUT/kern-$v.o $OUT/rt-$v.o && mv $OUT/kern-$v.o.2 $OUT/kern-$v.o
+    fi
   elif [ $v = asm ]; then
     ia16-elf-gcc $F -c -o $OUT/kern-asm.o $D/kern_asm.S
   else

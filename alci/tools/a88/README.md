@@ -5,8 +5,23 @@ emulation. It is translated to 8086 assembly (GNU as, AT&T syntax) that
 links with the gcc-ia16 programs of Alci (small model, arguments on the
 stack, results in `ax`).
 
-    python3 alci/tools/a88/a88.py [-m8088 | -m186] [-DNAME=value] [--as ia16-elf-as] in.a88 -o out.s
+    python3 alci/tools/a88/a88.py [-m8088 | -m186 | -mauto] [-msmall | -mmedium] \
+        [-DNAME=value] [--as ia16-elf-as] in.a88 -o out.s
     ia16-elf-as --32-segelf -o out.o out.s
+    python3 alci/tools/a88/a88.py --runtime [-mmedium] -o a88rt.s     # for -mauto
+
+`-m8088` (the default) runs on every PC. `-m186` uses the instructions
+of the NEC V20/V30, 80186 and 80286 and must never run on an 8088.
+`-mauto` builds each routine both ways behind a two-instruction choice:
+the program calls `a88_init()` once (from `a88rt.s`), which tells the
+CPU apart as Alci's kernel does; until then, or on an 8088, the 8088
+build runs. `-mmedium` makes far routines for programs built with
+`-mcmodel=medium`.
+
+`-mauto` has a price: twice the code and the jump tables, and the choice
+at every call (on the langbench kernels, 3% on the text cells, which are
+called once a cell, 1% or less on the others). Where one CPU is known
+beforehand, `-m8088` or `-m186` alone is smaller and faster.
 
 In `elkscmd`, a program's `.a88` file builds like a `.c` file (rule in
 `elkscmd/Makefile-rules`; `A88FLAGS=-m186` for a V20/80186/80286 build).
@@ -29,7 +44,9 @@ chores that make assembly long and easy to get wrong:
 - conditional jumps that would be out of reach (127 bytes) get a stepping
   stone nearby, instead of the assembler's slower jump over a jump;
 - one source, two CPUs: `-m186` (NEC V20/V30, 80186, 80286) uses their
-  shifts by a count and `push` of a constant.
+  shifts by a count and `push` of a constant; `-mauto` carries both and
+  picks at run time;
+- flow checks, following every jump (see below).
 
 Nothing is hidden: no temporary registers, no calls, no stack variables
 the source does not name. When something cannot be one instruction the
@@ -74,8 +91,10 @@ Operands:
 
 - a register (`ax` ... `dh`, `si`, `di`, `bp`, `es`, `ds`), a variable,
   an argument;
-- a constant (`12`, `0x3ff`, `'?'`, `WC * 2`, `ROW[3]`) or an address
-  `&sym`, `&sym[bx + 4]` (into a register: `MOV` or `LEA`);
+- a constant (`12`, `0x3ff`, `'?'`, `WC`, `ROW[3]`, and in brackets
+  `(WC * 2)`) or an address `&sym`, `&sym[bx + 4]` (into a register: `MOV`
+  or `LEA`). Outside brackets a constant is one value: `x = y | 1 + 2`
+  is `(y | 1) + 2`, as every chain goes left to right;
 - memory: `sym[index]`, `byte[index]`, `word[index]`, with a segment in
   front if needed: `es:byte[di + 0x2000]`. The index is a sum of at most
   one of `bx`/`bp`, one of `si`/`di`, and constants, counted in bytes.
@@ -90,21 +109,98 @@ Statements:
     swap(a, b);  push(x);  pop(x);  les(di, far_ptr);  rcl(x, 1);
     lodsb; lodsw; stosb; stosw; movsb; movsw; rep_movsb; rep_stosw; cld; ...
     if(c) { } else { }      while(c) { }      do { } while(c);
-    loop { }                forever { }       repeat 8 as r { }
+    loop { }   (cx times; none when cx is 0)    forever { }    repeat 8 as r { }
     break;  continue;  return;  goto label;  goto table[bx];  label:
     table ops default other { 0x01: op01, 0x20: op20 }
     asm "raw assembly";
 
 Shifts by a constant become that many shifts by one on the 8088 (a
 shift of a word register by 8 becomes a byte move); `x <<= cl` shifts by
-`cl`. Adding or subtracting 1 becomes `INC` or `DEC`, which leave the
-carry alone. `x = 0` becomes `XOR`, which changes the flags.
+`cl`. `++x` and `--x` are `INC` and `DEC`, which leave the carry alone;
+`x += 1` is a real addition. `x = 0` becomes `XOR`, which changes the
+flags.
 
 Conditions: `a == b`, `!=`, `<`, `>`, `<=`, `>=` (unsigned), `s<`, `s>`,
 `s<=`, `s>=` (signed), `a & b` (any bit in common), `a` (not zero),
 `!c`, `(--x)` / `(++x)` (the step, then not zero), `carry`, `zero`,
-`sign`, `overflow` (the flags as the last statement left them), joined
-by `&&` and `||`.
+`sign`, `overflow` (the flags as the statement just before left them),
+joined by `&&` and `||`. A flag condition is refused when the statement
+before does not set that flag as its meaning says: after a label, after
+a move, `carry` after `++`/`--`, `overflow` after a logic operation, any
+flag after a word shifted by 8 (a byte move).
+
+## Flow checks
+
+Every routine is followed along all its jumps before it is written out.
+It is refused when, on some path:
+
+- a register, or a byte of one, is read before anything was put in it;
+- a conditional jump looks at flags no instruction set;
+- `push` and `pop` do not balance, or paths meet with different amounts
+  pushed;
+- a C variable is read or written through `ds` while `ds` may point
+  elsewhere;
+- `es` is used (`es:`, `stosb`, `movsb`) before the routine set it;
+- an argument is read after `bp` may have changed;
+- the direction flag may still be set at the return (C expects it clear);
+- a `goto` names a label never placed.
+
+Lines written with `asm "..."` are not checked, and a warning says so.
+
+## How it is tested
+
+- `test.py`: 56 small programs and the exact instructions each must
+  become, the mistakes the translator must refuse, and right code the
+  flow checks must accept.
+- `fuzz.py` and `fuzzrun.sh`: random routines (every statement and
+  condition above, loops with zero turns, string instructions, edges of
+  comparisons) with results worked out by a model of the 8086 written
+  apart from the translator; built four ways (8088, 186, auto, auto in
+  the medium model) and run on MartyPC's 8088 and NEC V20, each routine
+  with 24 random arguments and memories. A run also checks that `si`,
+  `di` and `es` come back as they were, and that `-mauto` chose the 8088
+  build on the 8088 and the 186 build on the V20.
+- `mutants.py` and `mutate.sh`: copies of the translator with one planted
+  mistake each (16: comparisons, shifts, chains, loops, saved registers,
+  the medium model, the choice at run time, the CPU test, stepping
+  stones); every one must be found by `test.py`, by translating the
+  langbench kernels, or by a fuzz run.
+
+Results with the translator as it is (4 Dec 2026): `test.py` 56 of 56;
+fuzz seeds 5 to 12, 800 routines x 24 cases in each of 7 runs (8088,
+auto and auto-medium builds on the 8088; 8088, 186, auto and auto-medium
+on the V20), no difference, no register left changed, the right build
+chosen every time; `rndrun.sh 20` in the same 7 runs, each 4000 cells,
+3000 letters and 30000 Z80 steps, no difference; the 16 planted mistakes
+all found. Mistakes the testing found in a88 on the way, and fixed: a
+constant written after an operator was read as a sum of the rest of the
+chain (`y | 1 + 2`); `x += 1` was an INC, which leaves the carry, so a
+`carry` test after it read an older flag; a flag test after a word
+shifted by 8 read the flags of a byte move; in the medium model, a jump
+could be given a stepping stone in another routine's segment.
+- `tests/langbench/rndrun.sh`: the three langbench kernels in a88 against
+  the same kernels in C (gcc-ia16) on random inputs, compared after every
+  call; the Z80 interpreters stepped side by side through memories of
+  random bytes.
+
+## What can still go wrong
+
+No translator can be proved free of mistakes by testing; these are the
+limits of what was tested:
+
+- Everything ran on MartyPC's models of the 8088 and the V20, not yet on
+  a real machine.
+- The fuzz runs cover the statements and conditions listed in `fuzz.py`;
+  far pointers (`les`, `lds`), `es:` addresses, `flags`, `sext`, jump
+  tables and macros are covered by the langbench kernels instead.
+- The model in `fuzz.py` is written from the same reading of the 8086 as
+  the translator; where both read it wrong alike, MartyPC (which runs
+  the real instruction set) and the comparison with gcc-ia16's code in
+  `rndrun.sh` are what would show it.
+- `asm "..."` lines are not checked.
+- a88 depends on Python 3 and on gcc-ia16's assembler and conventions
+  (small and medium models, arguments on the stack).
+
 
 ## Tests
 

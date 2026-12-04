@@ -519,4 +519,13 @@
   the three `tests/langbench` kernels it matches hand-written assembly
   (1.85x, 3.28x, 3.55x against C -Os; assembly 1.83x, 3.27x, 3.52x) with
   half the source lines; 30 translator tests.
+- a88 hardened: flow checks along every jump (registers read before set,
+  flags, push/pop, ds and es, bp, direction flag, labels); `loop` with
+  cx 0 makes no turn; `x += 1` is a real addition; constants in a chain
+  are single values (`(A * B)` in brackets); flag tests refused where the
+  flags would mislead; `-mauto` (8088 and 186 builds, chosen at run time
+  by `a88_init`, as the kernel tells CPUs apart) and `-mmedium`. Tested
+  by `test.py` (56), random routines run on MartyPC's 8088 and V20
+  against a separate model (`fuzzrun.sh`), the langbench kernels against
+  C on random inputs (`rndrun.sh`), and 16 planted mistakes, all found.
 

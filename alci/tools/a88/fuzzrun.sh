@@ -1,0 +1,60 @@
+#!/bin/bash
+# fuzzrun.sh SEED [NPROCS CASES]: one fuzz.py batch built four ways (8088,
+# 186, auto: both with the choice at run time, and auto in the medium
+# model), run on MartyPC's 8088 (all but the 186 build) and its V20 (all);
+# prints the programs' verdict lines. ONLY8088=1: the 8088 build on the
+# 8088 only.
+set -e
+ROOT=${ALCI_ROOT:-/home/claude}
+TREE=${ELKS_TREE:-$ROOT/elks}
+MPC=$ROOT/mpc
+D=$(cd "$(dirname "$0")" && pwd)
+SEED=$1; N=${2:-100}; CASES=${3:-24}
+W=${OUT:-$ROOT/work/fuzz}/$SEED
+mkdir -p $W
+export PATH=$TREE/cross/bin:$TREE/elks/tools/bin:$PATH
+AS=$(command -v ia16-elf-as)
+B="8088 186 auto automed"
+[ -n "$ONLY8088" ] && B=8088
+for b in $B; do
+  model=small; cpu=$b; def=
+  [ $b = automed ] && { model=medium; cpu=auto; }
+  [ $cpu = auto ] && def=-DA88_AUTO
+  F="-mcmodel=$model -melks-libc -mtune=i8086 -Os $def -I$TREE/include -I$TREE/libc/include -I$TREE/elks/include"
+  python3 $D/fuzz.py $SEED $N $CASES $W -m$cpu
+  python3 $D/a88.py -m$cpu -m$model --as $AS $W/fz.a88 -o $W/fz-$b.s
+  ia16-elf-as --32-segelf -o $W/fz-$b.o $W/fz-$b.s
+  ia16-elf-gcc $F -c -o $W/fzmain-$b.o $W/fzmain.c
+  objs="$W/fzmain-$b.o $W/fz-$b.o"
+  if [ $cpu = auto ]; then
+    python3 $D/a88.py --runtime -m$model -o $W/rt-$b.s
+    ia16-elf-as --32-segelf -o $W/rt-$b.o $W/rt-$b.s
+    objs="$objs $W/rt-$b.o"
+  fi
+  ia16-elf-gcc $F -o $W/fz$b $objs
+done
+IMG=$W/fz.img
+cp $TREE/image/fd720-minix.img $IMG
+for b in $B; do mfs $IMG cp $W/fz$b /bin/fz$b > /dev/null; done
+cd $MPC
+run() {
+  ELKS_FD=$IMG ELKS_MAXSEC=1500 ELKS_CMDS="$2" ELKS_SCREEN=1 \
+    timeout 3000 $ROOT/martypc/target/release/martypc_headless --config_file $1 --base_dir . --benchmark-mode 2>&1 \
+    | grep -E 'SCR\|(fuzz|FAIL)' | sed "s/^SCR|/$3 /"
+}
+if [ -n "$ONLY8088" ]; then
+  out=$(run martypc.toml "fz8088" "8088:")
+  want=1
+else
+  out=$(run martypc.toml "fz8088|||fzauto|||fzautomed" "8088:"; run martypc-v20.toml "fz8088|||fz186|||fzauto|||fzautomed" "V20: ")
+  want=7
+fi
+echo "$out"
+# the verdict: every program printed its line, nothing wrong, the right choice
+got=$(echo "$out" | grep -c "fuzz [a-z0-9]* seed" || true)
+if [ "$got" = "$want" ] && ! echo "$out" | grep -q -E "[1-9][0-9]* wrong|[1-9][0-9]* kept|8088: fuzz auto.*chose 186|V20: +fuzz auto.*chose 8088"; then
+  echo "fuzzrun $SEED: clean ($got of $want runs)"
+else
+  echo "fuzzrun $SEED: PROBLEM ($got of $want runs reported)"
+  exit 1
+fi

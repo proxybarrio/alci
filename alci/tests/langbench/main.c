@@ -16,6 +16,9 @@
 #include <stdio.h>
 #include <string.h>
 #include "lb.h"
+#ifdef A88_AUTO
+unsigned a88_init(void);
+#endif
 
 unsigned char font8[128 * 8];
 unsigned char rowbg[8];
@@ -69,6 +72,9 @@ int
 main(int argc, char **argv)
 {
   char k = argc > 1 ? argv[1][0] : '0';
+#ifdef A88_AUTO
+  a88_init();                           /* -mauto: the 186 build where it can run */
+#endif
   unsigned short i, sum = 0;
   unsigned long ds;
   __asm__ ("mov %%ds,%0" : "=r" (i));

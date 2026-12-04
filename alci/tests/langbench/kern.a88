@@ -16,7 +16,8 @@ const ROW[] = { 0, 0x2000, 80, 0x2050, 160, 0x20a0, 240, 0x20f0 };
 proc k1_cell(byte c, byte fg, byte col, byte row)
 {
   var p: di;
-  ah = row - 1;                 // p = (row - 1) * 320 + col
+  ah = row;                     // p = (row - 1) * 320 + col
+  --ah;
   al = 0;
   p = ax;
   ax >>= 2;
@@ -71,7 +72,8 @@ proc k2_glyph(word x, word y, byte c)
   free xb, w;
   var nb: dh, rows: dl, lm: bh, left: bl;
   nb = al = (dl + 7) >> 3;      // bytes a row: (w + 7) / 8
-  al = (al - 1) << 3;           // bits in the last byte: w - 8 * (nb - 1)
+  --al;                         // bits in the last byte: w - 8 * (nb - 1)
+  al <<= 3;
   dl -= al;
   push(cx);
   cl = 8 - dl;
@@ -124,7 +126,8 @@ macro NEXT {
 proc z80_run(word n)
 {
   var count: di, pc: si, a: al, f: ah, bc: cx, de: dx, hl: bp;
-  count = n + 1;
+  count = n;
+  ++count;
   pc = word z[8] + &zm;
   ax = word z[0];
   bc = word z[2];

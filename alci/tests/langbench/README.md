@@ -136,6 +136,13 @@ the `-m186` build (`a88v20`, shifts by a count) against the 8088 build:
 1.01x, 1.01x, 1.00x, 948 bytes of code. MartyPC appears to time its V20
 like the 8088, so a real V20 may gain more.
 
+Correctness on random inputs, against the C kernels (`rnd.c`, every call
+compared; the two Z80 interpreters stepped side by side through memories
+of random bytes), for the a88 builds 8088, 186, auto and auto in the
+medium model, on MartyPC's 8088 and V20:
+
+    bash alci/tests/langbench/rndrun.sh 20
+
     VARIANTS="asm::0 a88::0 a88v20:-m186:0" bash alci/tests/langbench/build.sh
     V="asm a88" bash alci/tests/langbench/run.sh
     V="asm a88 a88v20" MPC_CONFIG=martypc-v20.toml bash alci/tests/langbench/run.sh

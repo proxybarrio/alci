@@ -10,8 +10,20 @@ import a88  # noqa: E402
 HEAD = 'extern byte tab[]; extern word w[];\n'
 
 
+PRE = 'ax = 0; bx = 0; cx = 0; dx = 0; si = 0; di = 0; es = ax; '
+NPRE = 7                        # the instructions PRE becomes
+
+
+def setup(src):
+    """registers given a value first, so that each test reads only what
+    it means to (the flow checks refuse reading a register never set)"""
+    k = src.index('{') + 1
+    return src[:k] + ' ' + PRE + src[k:]
+
+
 def code(src, cpu='8088'):
-    c = a88.A88(a88.lex(HEAD + src, 't'), 't', cpu)
+    c = a88.A88(a88.lex(HEAD + setup(src), 't'), 't', cpu)
+    c.line0 = 1
     text = c.program()
     body = []
     on = False
@@ -23,12 +35,13 @@ def code(src, cpu='8088'):
             break
         if on and line.strip() not in ('pushw\t%bp', 'movw\t%sp,\t%bp'):
             body.append(' '.join(line.replace(',', ' ').split()))
-    return body
+    rest = [b for b in body if b not in ('pushw %si', 'pushw %di', 'pushw %es')]
+    return rest[NPRE:]
 
 
-def fails(src, words):
+def fails(src, words, pre=True):
     try:
-        a88.A88(a88.lex(HEAD + src, 't'), 't', '8088').program()
+        a88.A88(a88.lex(HEAD + (setup(src) if pre else src), 't'), 't', '8088').program()
     except a88.Err as e:
         return all(w in str(e) for w in words), str(e)
     return False, 'accepted'
@@ -37,7 +50,11 @@ def fails(src, words):
 SAME = [
     # (source, instructions)
     ('proc t() { al = 0; }', ['xorb %al %al']),
-    ('proc t() { ax = bx + 1; }', ['movw %bx %ax', 'incw %ax']),
+    ('proc t() { ax = bx + 1; }', ['movw %bx %ax', 'addw $1 %ax']),
+    ('proc t() { ++ax; }', ['incw %ax']),
+    ('proc t() { ax = bx | 0xffff + 0x80; }', ['movw %bx %ax', 'orw $65535 %ax', 'addw $128 %ax']),
+    ('proc t() { ax = bx | (0xff00 + 0x80); }', ['movw %bx %ax', 'orw $65408 %ax']),
+    ('proc t() { al = (3 * 4); }', ['movb $12 %al']),
     ('proc t() { al = ~-tab[3]; }', ['movb tab+3 %al', 'negb %al', 'notb %al']),
     ('proc t() { al = ~(al | ah); }', ['orb %ah %al', 'notb %al']),
     ('proc t() { ax <<= 8; }', ['movb %al %ah', 'xorb %al %al']),
@@ -53,7 +70,7 @@ SAME = [
      ['cmpb $1 %al', 'je .La2', 'cmpb $2 %bl', 'jne .La1', '.La2:', 'movb $1 %cl', '.La1:']),
     ('proc t() { repeat 2 as i { tab[i] = al; } }', ['movb %al tab', 'movb %al tab+1']),
     ('proc t(word n) { ax = n; }', ['movw 4(%bp) %ax']),
-    ('proc t() { var p: si; lodsb; p += 2; }', ['pushw %si', 'lodsb', 'addw $2 %si']),
+    ('proc t() { var p: si; lodsb; p += 2; }', ['lodsb', 'addw $2 %si']),
 ]
 SAME_186 = [
     ('proc t() { ax <<= 3; }', ['shlw $3 %ax']),
@@ -73,6 +90,34 @@ WRONG = [
     ('proc t() { push(3); }', ['-m186']),
     ('proc t() { al = cl; al = 9 + ; }', ['expected']),
     ('proc t() { ax = bx - ax; }', ['ax is overwritten before it is used']),
+    ('proc t() { goto nowhere; }', ['never placed']),
+    ('proc t() { push(ax); }', ['still pushed']),
+    ('proc t() { pop(ax); }', ['nothing pushed']),
+    ('proc t() { if(al) { push(ax); } }', ['paths arrive']),
+    ('proc t() { ds = ax; al = tab[1]; }', ['C variable', 'ds']),
+    ('proc t() { std; }', ['direction flag']),
+    ('proc t(word n) { bp = ax; if(al) { bp = n; } }', ['read after bp was changed']),
+]
+# mistakes found by following the jumps, on code that sets nothing first
+WRONG_FLOW = [
+    ('proc t() { ax = bx; }', ['bh, bl may be read before it is set']),
+    ('proc t() { al = 0; if(al) { bl = 1; } cl = bl; }', ['bl may be read before it is set']),
+    ('proc t() { ax = 0; di = 0; stosb; }', ['es used before the routine set it']),
+    ('proc t() { ax = 0; es:byte[bx] = al; }', ['bh, bl may be read before it is set']),
+    ('proc t() { bx = 0; ax = 0; es:byte[bx] = al; }', ['es used before']),
+    ('proc t() { al = 1; ++al; if(carry) { al = 0; } }', ['INC, DEC', 'write += 1']),
+    ('proc t() { ax = 1; ax <<= 8; if(zero) { al = 0; } }', ['shift by 8']),
+    ('proc t() { ax = 1; bx = ax; if(carry) { al = 0; } }', ['does not set the flags']),
+    ('proc t() { ax = 1; if(al) { ax = 2; } if(zero) { al = 0; } }', ['several places']),
+    ('proc t() { cx = 3; ax = 0; ds = ax; loop { al = tab[0]; } }', ['C variable']),
+]
+# right code that the flow checks must accept
+RIGHT_FLOW = [
+    'proc t() { cld; std; cld; }',
+    'proc t() { ax = 0; push(ax); if(al) { bl = 1; } else { bl = 2; } pop(ax); cl = bl; }',
+    'proc t() { ax = 0; ds = ax; al = byte[si + 0] ; }',
+    'proc t(word n) { cx = n; ax = 0; loop { ++al; } dl = al; }',
+    'proc t() { bx = 0; al = 1; al += 1; if(carry) { bl = 1; } }',
 ]
 
 
@@ -84,9 +129,7 @@ def main():
                 got = code(src, cpu)
             except a88.Err as e:
                 got = ['error: ' + str(e)]
-            # entry and exit pushes and pops are checked where listed
-            core = [g for g in got if g not in ('pushw %si', 'popw %si') or 'pushw %si' in want]
-            if core != want:
+            if got != want:
                 bad += 1
                 print('FAIL', src, '\n  want', want, '\n  got ', got)
     for src, words in WRONG:
@@ -94,7 +137,19 @@ def main():
         if not ok:
             bad += 1
             print('FAIL (should refuse)', src, '->', msg)
-    n = len(SAME) + len(SAME_186) + len(WRONG)
+    for src, words in WRONG_FLOW:
+        ok, msg = fails(src, words, pre=False)
+        if not ok:
+            bad += 1
+            print('FAIL (should refuse)', src, '->', msg)
+    for src in RIGHT_FLOW:
+        src2 = src.replace('al = byte[si + 0]', 'si = 0; al = byte[si]')
+        try:
+            a88.A88(a88.lex(HEAD + src2, 't'), 't', '8088').program()
+        except a88.Err as e:
+            bad += 1
+            print('FAIL (should accept)', src2, '->', e)
+    n = len(SAME) + len(SAME_186) + len(WRONG) + len(WRONG_FLOW) + len(RIGHT_FLOW)
     print('%d of %d tests passed' % (n - bad, n))
     sys.exit(1 if bad else 0)
 
