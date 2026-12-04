@@ -512,4 +512,11 @@
   driver is most of it (about 24 ms a KB), packing saves in proportion
   (greedy packer here: 5550 to 4980 ms); a closed Alci Write is never kept
   (53 KB of code, over the 24 KB limit). In `RESULTS.md`.
+- `tools/a88`: a small language for the 8088 (registers as named
+  variables, structured control flow, unrolling, jump tables, checks
+  against overwritten registers, an 8088 and a 186 build from one
+  source), translated to assembly that links with gcc-ia16 programs. On
+  the three `tests/langbench` kernels it matches hand-written assembly
+  (1.85x, 3.28x, 3.55x against C -Os; assembly 1.83x, 3.27x, 3.52x) with
+  half the source lines; 30 translator tests.
 

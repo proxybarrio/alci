@@ -2,6 +2,7 @@
 # langbench: time the four builds on MartyPC (8088 4.77 MHz, CGA) and check
 # that they compute the same thing. Run build.sh first.
 #   run.sh            -> $OUT/results.txt
+# MPC_CONFIG: another emulator configuration (martypc-v20.toml: a NEC V20).
 # Each kernel's time is its run minus the baseline run of the same program
 # (lb 0, or lb m for the CGA kernel), both after a first run that brings the
 # program into the buffer cache.
@@ -23,7 +24,7 @@ done
 cd $MPC
 run() {
   ELKS_FD=$IMG ELKS_MAXSEC=900 ELKS_CMDS="$1" ELKS_SCREEN=1 \
-    timeout 3600 $ROOT/martypc/target/release/martypc_headless --config_file martypc.toml --base_dir . --benchmark-mode 2>&1
+    timeout 3600 $ROOT/martypc/target/release/martypc_headless --config_file ${MPC_CONFIG:-martypc.toml} --base_dir . --benchmark-mode 2>&1
 }
 : > $OUT/raw.txt
 for k in 1 2 3; do

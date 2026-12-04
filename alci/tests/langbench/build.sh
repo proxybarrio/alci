@@ -3,7 +3,8 @@
 # VARIANTS: a list of name:flags:peep[:source], flags with commas for spaces,
 # peep 1 to run peep.py on the kernels' assembly, source kern.c by default
 # (kern88.c: the same kernels written with the 8088 in mind). The name asm is special: the
-# kernels in hand-written assembly. Default:
+# kernels in hand-written assembly; a name starting with a88: the kernels
+# in kern.a88, flags for a88.py (-m186 for the V20, 80186, 80286). Default:
 #   O2   kernels in C, -O2
 #   Os   kernels in C, -Os (what elkscmd uses)
 #   Osp  kernels in C, -Os, then peep.py on the compiler's assembly
@@ -23,8 +24,12 @@ for spec in $VARIANTS; do
   IFS=: read -r v fl pp src <<< "$spec"
   fl=${fl//,/ }
   cg=$(echo " $fl" | sed 's/ -O[0-9s]//g')       # flags without the -O level
+  case $v in a88*) cg= ;; esac                  # a88's flags are its own
   ia16-elf-gcc $F $cg -Os -c -o $OUT/main-$v.o $D/main.c
-  if [ $v = asm ]; then
+  if [ "${v#a88}" != "$v" ]; then
+    python3 $D/../../tools/a88/a88.py $fl --as $(command -v ia16-elf-as) $D/kern.a88 -o $OUT/kern-$v.s
+    ia16-elf-as --32-segelf -o $OUT/kern-$v.o $OUT/kern-$v.s
+  elif [ $v = asm ]; then
     ia16-elf-gcc $F -c -o $OUT/kern-asm.o $D/kern_asm.S
   else
     ia16-elf-gcc $F $fl -S -o $OUT/kern-$v.s $D/${src:-kern.c}

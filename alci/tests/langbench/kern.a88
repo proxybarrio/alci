@@ -1,0 +1,168 @@
+// langbench: the three kernels in a88 (alci/tools/a88), with the same
+// results as kern.c and kern_asm.S.
+
+const STRIDE = 90;              // font strip: bytes a pixel row
+const WC = 62;                  // canvas: bytes a pixel row
+const FH = 12;                  // letter height
+
+extern byte font8[], rowbg[], zm[], z[];
+extern word offs[];
+extern far strip, bm;
+
+// K1: a text cell on CGA 640x200, two colours; the eight pixel rows
+// unrolled, each at its place in the interleaved screen
+const ROW[] = { 0, 0x2000, 80, 0x2050, 160, 0x20a0, 240, 0x20f0 };
+
+proc k1_cell(byte c, byte fg, byte col, byte row)
+{
+  var p: di;
+  ah = row - 1;                 // p = (row - 1) * 320 + col
+  al = 0;
+  p = ax;
+  ax >>= 2;
+  p += ax;
+  ah = 0;
+  al = col;
+  p += ax;
+  es = ax = 0xb800;
+  bl = c;
+  if(bl == ' ') {
+    repeat 8 as r { es:byte[p + ROW[r]] = al = ~-rowbg[r]; }
+    return;
+  }
+  al = bl - 32;
+  if(al > 95) { bl = '?'; }
+  bh = 0;
+  bx <<= 3;
+  si = &font8[bx];
+  cld;
+  if(fg == 1) {
+    repeat 8 as r { ah = -rowbg[r]; lodsb; es:byte[p + ROW[r]] = al = ~(al | ah); }
+  } else {
+    repeat 8 as r { ah = -rowbg[r]; lodsb; es:byte[p + ROW[r]] = al = ~(~al & ah); }
+  }
+}
+
+// K2: a proportional letter ORed into the canvas: each source byte read
+// as a word at the letter's bit offset, moved to the canvas's, ORed in.
+// The caller keeps the letter whole inside the row.
+proc k2_glyph(word x, word y, byte c)
+{
+  var o: ax, w: dx, src: si, dst: di;
+  bl = c;
+  bh = 0;
+  bx <<= 1;
+  o = offs[bx - 64];
+  w = offs[bx - 62] - o;
+  if(w == 0) { return; }
+  cl = al & 7;                  // cl: the letter's bit offset, o & 7
+  src = o >> 3;
+  src += strip;
+  free o;
+  var xb: ax;
+  xb = x;
+  ch = al & 7;                  // ch: the canvas's, x & 7
+  xb >>= 3;
+  xb += bm;
+  bx = y << 1;                  // y * 62 = y * 64 - y * 2
+  dst = y << 6;
+  dst -= bx;
+  dst += xb;
+  free xb, w;
+  var nb: dh, rows: dl, lm: bh, left: bl;
+  nb = al = (dl + 7) >> 3;      // bytes a row: (w + 7) / 8
+  al = (al - 1) << 3;           // bits in the last byte: w - 8 * (nb - 1)
+  dl -= al;
+  push(cx);
+  cl = 8 - dl;
+  lm = 0xff << cl;
+  pop(cx);
+  ah = 0;
+  al = nb;
+  bp = ax;                      // to step back at the end of each row
+  rows = FH;
+  ax = strip[2];
+  es = bm[2];
+  ds = ax;
+  cld;
+  do {
+    left = nb;
+    do {
+      lodsw;
+      --src;
+      swap(al, ah);
+      ax <<= cl;
+      if(left == 1) { ah &= lm; }
+      if(ah) {
+        al = 0;
+        swap(cl, ch);
+        ax >>= cl;
+        swap(cl, ch);
+        es:byte[dst] |= ah;
+        es:byte[dst + 1] |= al;
+      }
+      ++dst;
+    } while(--left);
+    src -= bp;
+    src += STRIDE;
+    dst -= bp;
+    dst += WC;
+  } while(--rows);
+}
+
+// K3: the Z80 interpreter. The Z80's registers live in the 8086's; each
+// handler ends with the dispatch of the next opcode through a table.
+macro NEXT {
+  if(!--count) goto done;
+  bl = byte[pc];
+  ++pc;
+  bh = 0;
+  bx <<= 1;
+  goto ops[bx];
+}
+
+proc z80_run(word n)
+{
+  var count: di, pc: si, a: al, f: ah, bc: cx, de: dx, hl: bp;
+  count = n + 1;
+  pc = word z[8] + &zm;
+  ax = word z[0];
+  bc = word z[2];
+  de = word z[4];
+  hl = word z[6];
+  NEXT;
+op01: bc = word[pc]; pc += 2; NEXT;                     // LD BC,nn
+op11: de = word[pc]; pc += 2; NEXT;                     // LD DE,nn
+op21: hl = word[pc]; pc += 2; NEXT;                     // LD HL,nn
+op7e: bx = hl & 0x3ff; a = zm[bx]; NEXT;                // LD A,(HL)
+op81: a += cl; f = flags; f &= 0xc1; NEXT;              // ADD A,C
+op12: bx = de & 0x3ff; zm[bx] = a; NEXT;                // LD (DE),A
+op23: ++hl; NEXT;                                       // INC HL
+op13: ++de; NEXT;                                       // INC DE
+op0b: --bc; NEXT;                                       // DEC BC
+op78: a = ch; NEXT;                                     // LD A,B
+opb1: a |= cl; f = flags; f &= 0xc0; NEXT;              // OR C
+op20:                                                   // JR NZ,e
+  if(!(f & 0x40)) {
+    swap(ax, bx);
+    al = byte[pc];
+    ax = sext(al);
+    swap(ax, bx);
+    pc += bx;
+  }
+  ++pc;
+  NEXT;
+opc3: pc = word[pc] + &zm;                              // JP nn
+opnop: NEXT;
+done:
+  word z[8] = pc - &zm;
+  word z[0] = ax;
+  word z[2] = bc;
+  word z[4] = de;
+  word z[6] = hl;
+  table ops default opnop {
+    0x01: op01, 0x11: op11, 0x21: op21, 0x7e: op7e, 0x81: op81, 0x12: op12,
+    0x23: op23, 0x13: op13, 0x0b: op0b, 0x78: op78, 0xb1: opb1, 0x20: op20,
+    0xc3: opc3
+  }
+}

@@ -115,6 +115,31 @@ Size of the kernels' code: `Os` 946 bytes, `Osp` 921, `C88` 1413 and
 - Indirect jumps (`jmp *%ax`) make the liveness analysis assume every
   register is live, so some rewrites stop there.
 
+## Third round (4 Dec 2026): a88
+
+`kern.a88` holds the kernels in a88 (`alci/tools/a88`), a small language
+for the 8088 whose statements each become the instructions they read as.
+Same checksums in every build.
+
+| kernel                  | Os    | C88p  | asm   | a88   |
+|-------------------------|------:|------:|------:|------:|
+| K1 desktop text cells   | 1.00x | 1.89x | 1.83x | 1.85x |
+| K2 proportional letters | 1.00x | 1.39x | 3.27x | 3.28x |
+| K3 Z80 interpreter      | 1.00x | 1.82x | 3.52x | 3.55x |
+
+Code of the kernels: `a88` 973 bytes, `asm` 970 (both with the Z80's
+512-byte table). Source lines without comments: `kern.a88` 152,
+`kern_asm.S` 308, `kern.c` 102, `kern88.c` 117.
+
+On a NEC V20 (`MPC_CONFIG=martypc-v20.toml`, MartyPC's `cpu_v20` overlay),
+the `-m186` build (`a88v20`, shifts by a count) against the 8088 build:
+1.01x, 1.01x, 1.00x, 948 bytes of code. MartyPC appears to time its V20
+like the 8088, so a real V20 may gain more.
+
+    VARIANTS="asm::0 a88::0 a88v20:-m186:0" bash alci/tests/langbench/build.sh
+    V="asm a88" bash alci/tests/langbench/run.sh
+    V="asm a88 a88v20" MPC_CONFIG=martypc-v20.toml bash alci/tests/langbench/run.sh
+
 ## Next steps
 
 - `peep.py`: reallocate registers within a loop (free a register used
