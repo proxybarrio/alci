@@ -498,3 +498,14 @@
   and an answering server, 4.2 s, no date question, RTC written; 86Box XT
   and AT the same. `ktcp` +384 bytes, `clock` +80, kernel unchanged,
   suites 34/34 and benchmarks identical. Test server `tests/ntpsrv.py`.
+
+## 2026-12-04
+
+- `tests/langbench`: C at -O2 and -Os, a peephole pass (`peep.py`), C
+  written for the 8088 and assembly, timed on three hot routines with
+  matching checksums; results in its README.
+- Desktop: `pack` and `icon_bytes` in assembly after a profile of
+  `ctk -G` and a three-way trial (C, C for the 8088, assembly): menu
+  660 to 495 ms, whole screen 430 to 400 ms, run -6.2%, +6 bytes, the
+  screen identical. In "Desktop hot spots" of `RESULTS.md`.
+

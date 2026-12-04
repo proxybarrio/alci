@@ -2006,6 +2006,39 @@ system and a network configured, the wait for the network time (at most
 two tries of 2 s per silent server, 30 s in all, Enter skips), which
 replaces the 60 s question when a server answers.
 
+## Desktop hot spots: C, C for the 8088 or assembly (MartyPC, 2026-12-04)
+
+`ctk -G` (CGA 640x200) profiled on MartyPC (8088 4.77 MHz, sample every 97
+cycles), the programs and icons on the test disk not packed. The two
+heaviest routines of the desktop's own code, each tried three ways:
+as it was, in C written for the 8088 (unrolled, bytes tested one by one),
+in assembly.
+
+| `pack` (pixels of a cell to bytes) | share of samples | menu opened |
+| --- | --- | --- |
+| C loop (before) | 5.8% | 660 ms |
+| C for the 8088 | 2.4% | 527 ms |
+| assembly (NEG, RCL) | 1.7% | 495 ms |
+
+| `icon_bytes` (icon rows from far memory) | share of samples | whole screen | window closed |
+| --- | --- | --- | --- |
+| C loop (before) | 3.2% | 430 ms | 400 ms |
+| REP MOVSB | 1.5% | 400 ms | 367 ms |
+
+Kept: both in assembly. The whole `ctk -G` run, loading included:
+81,474,393 cycles before, 76,414,710 after (-6.2%). Other operations
+unchanged (open 157-160 ms, move 187 ms, line 22 ms, full window
+210-212 ms). `ctk-gfx.o` text +6 bytes. The CGA screen after start
+(16 KB of video memory) identical byte for byte before and after.
+
+Other routines in the profile, not changed: `blit_bytes` 5.4% (already
+straight-line C; in `tests/langbench` the C for the 8088 matches
+assembly on it), `ctk_draw_clear` 5.7% (fills already by REP STOSB),
+`pix_glyph`, `text_run`, `keep_runs`. Alci Write (`ctk -Bw`) has no
+dominant routine of its own: `glyph1` 4.2% (its common path already in
+assembly), then `get_set`, `flip_cursor`, `row_of` at about 2% each;
+most of its time is reading `wp.prg` from the floppy.
+
 ## Emulator updates
 
 Merges of upstream MartyPC (`dbalsom/martypc` into `elks-bench`) and 86Box
