@@ -1174,6 +1174,7 @@ def main():
     out = None
     src = None
     assembler = None
+    defs = {}
     while args:
         a = args.pop(0)
         if a in ('-m8088', '-m8086'):
@@ -1184,12 +1185,16 @@ def main():
             out = args.pop(0)
         elif a == '--as':
             assembler = args.pop(0)
+        elif a.startswith('-D'):            # -DNAME=value: a constant
+            n, _, v = a[2:].partition('=')
+            defs[n] = int(v or '1', 0)
         else:
             src = a
     if not src or not out:
-        sys.exit('usage: a88.py [-m8088 | -m186] [--as ia16-elf-as] in.a88 -o out.s')
+        sys.exit('usage: a88.py [-m8088 | -m186] [-DNAME=value] [--as ia16-elf-as] in.a88 -o out.s')
     try:
         c = A88(lex(open(src).read(), src), src, cpu)
+        c.consts.update(defs)
         text = c.program()
         if assembler:
             text = near_jumps(text, assembler)

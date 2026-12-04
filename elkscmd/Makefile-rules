@@ -117,6 +117,13 @@ TINYPRINTF=$(ELKSCMD_DIR)/lib/tiny_vfprintf.o
 .s.o:
 	$(AS) $(ASFLAGS) -o $*.o $<
 
+# (ALCI) a88 sources (alci/tools/a88); A88FLAGS=-m186 for the V20, 80186, 80286
+A88 = python3 $(TOPDIR)/alci/tools/a88/a88.py
+%.o: %.a88
+	$(A88) $(A88FLAGS) --as $(AS) -o $*.a88.s $<
+	$(AS) $(ASFLAGS) -o $@ $*.a88.s
+	$(RM) $*.a88.s
+
 .c.o:
 	$(CC) $(CFLAGS) -c -o $*.o $<
 

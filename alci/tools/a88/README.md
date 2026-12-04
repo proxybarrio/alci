@@ -5,8 +5,12 @@ emulation. It is translated to 8086 assembly (GNU as, AT&T syntax) that
 links with the gcc-ia16 programs of Alci (small model, arguments on the
 stack, results in `ax`).
 
-    python3 alci/tools/a88/a88.py [-m8088 | -m186] [--as ia16-elf-as] in.a88 -o out.s
+    python3 alci/tools/a88/a88.py [-m8088 | -m186] [-DNAME=value] [--as ia16-elf-as] in.a88 -o out.s
     ia16-elf-as --32-segelf -o out.o out.s
+
+In `elkscmd`, a program's `.a88` file builds like a `.c` file (rule in
+`elkscmd/Makefile-rules`; `A88FLAGS=-m186` for a V20/80186/80286 build).
+`-DNAME=value` sets a constant, as `const NAME = value;` would.
 
 The idea: every statement becomes the instructions it reads as, so the
 code is as fast as hand-written assembly, while the language does the
