@@ -528,4 +528,7 @@
   by `test.py` (56), random routines run on MartyPC's 8088 and V20
   against a separate model (`fuzzrun.sh`), the langbench kernels against
   C on random inputs (`rndrun.sh`), and 16 planted mistakes, all found.
+- a88 test programs on QEMU (486, Pentium) and 86Box (IBM XT, Toshiba
+  T1200, Amstrad PC1512, XT with NEC V20, IBM AT, 386), `tools/a88/emurun.sh`:
+  75 runs clean, `-mauto` choosing right on every machine.
 

@@ -172,12 +172,22 @@ auto and auto-medium builds on the 8088; 8088, 186, auto and auto-medium
 on the V20), no difference, no register left changed, the right build
 chosen every time; `rndrun.sh 20` in the same 7 runs, each 4000 cells,
 3000 letters and 30000 Z80 steps, no difference; the 16 planted mistakes
-all found. Mistakes the testing found in a88 on the way, and fixed: a
+all found.
+
+On other emulators (`emurun.sh`, 4 Dec 2026): QEMU with a 486 and a
+Pentium, and 86Box as an IBM XT (8088), a Toshiba T1200 (8086), an Amstrad
+PC1512 (8086), an IBM XT with a NEC V20, an IBM AT (286) and a 386. Two
+fuzz seeds in all four builds and `rndrun` (10 rounds) in all four builds,
+75 runs: no difference, no register left changed, and `-mauto` chose the
+8088 build on the 8088 and 8086 machines and the 186 build on all the
+others. The 186 builds were not run on the 8088 and 8086 machines. Mistakes the testing found in a88 on the way, and fixed: a
 constant written after an operator was read as a sum of the rest of the
 chain (`y | 1 + 2`); `x += 1` was an INC, which leaves the carry, so a
 `carry` test after it read an older flag; a flag test after a word
 shifted by 8 read the flags of a byte move; in the medium model, a jump
 could be given a stepping stone in another routine's segment.
+- `emurun.sh`: the same test programs on QEMU and on six 86Box machines,
+  from the IBM XT to the 386.
 - `tests/langbench/rndrun.sh`: the three langbench kernels in a88 against
   the same kernels in C (gcc-ia16) on random inputs, compared after every
   call; the Z80 interpreters stepped side by side through memories of
@@ -188,8 +198,8 @@ could be given a stepping stone in another routine's segment.
 No translator can be proved free of mistakes by testing; these are the
 limits of what was tested:
 
-- Everything ran on MartyPC's models of the 8088 and the V20, not yet on
-  a real machine.
+- Everything ran on emulators (MartyPC, 86Box, QEMU), not yet on a real
+  machine.
 - The fuzz runs cover the statements and conditions listed in `fuzz.py`;
   far pointers (`les`, `lds`), `es:` addresses, `flags`, `sext`, jump
   tables and macros are covered by the langbench kernels instead.
