@@ -17,6 +17,10 @@ none, so it never makes a change it cannot prove. The rewrites:
   copy     movb x,%dl ; movb %dl,%cl        ->  movb x,%cl      (DL dead)
   deadreg  a move into a register that nothing reads afterwards
   deadslot a store into a stack slot (n(%bp)) that the function never reads
+  constreg a register set once to a constant on entry: its reads become the
+           constant, and the register is free again
+  constslot the same for a stack slot stored once on entry
+  promote  a stack slot moved into a register the function leaves free
 """
 import re
 import sys
@@ -28,9 +32,13 @@ W = {'ax': ['al', 'ah'], 'bx': ['bl', 'bh'], 'cx': ['cl', 'ch'], 'dx': ['dl', 'd
 for r in R8:
     W[r] = [r]
 ALL = set(sum(W.values(), [])) | {'flags'}
-SCRATCH = {'al', 'ah', 'bl', 'bh', 'cl', 'ch', 'dl', 'dh', 'es', 'flags'}
-# what the caller may read when the function returns: all but flags
-AT_RET = ALL - {'flags'}
+# what a call is taken to change: nothing but the flags, the safe side
+# for liveness (a register thought kept is never thought free)
+SCRATCH = {'flags'}
+# what the caller may read when the function returns: the registers a
+# function must keep (si, di, bp, the segments) and ax, dx (the result);
+# bx and cx are free for the callee in gcc-ia16's conventions
+AT_RET = ALL - {'flags', 'bl', 'bh', 'cl', 'ch'}
 
 JCC = re.compile(r'^j(n?[abcegloszp]|n?[abgl]e|cxz|n?[op]e?|ae|nae|be|nbe|ge|nge|le|nle|c|nc)$')
 FLAGW = {'add', 'sub', 'and', 'or', 'xor', 'cmp', 'test', 'inc', 'dec', 'neg',
@@ -362,6 +370,211 @@ def dead_slots(body, log, fname):
     return bool(dead)
 
 
+IMM_OPS = ('mov', 'add', 'sub', 'and', 'or', 'xor', 'cmp', 'test', 'adc', 'sbb')
+BYTE_OF = {'al': ('ax', 0), 'ah': ('ax', 1), 'bl': ('bx', 0), 'bh': ('bx', 1),
+           'cl': ('cx', 0), 'ch': ('cx', 1), 'dl': ('dx', 0), 'dh': ('dx', 1)}
+
+
+def const_regs(body, log, fname):
+    """a register set once, to a constant, before the first label, and never
+    written again: its reads as a source operand become the constant"""
+    ins = [(i, x) for i, (k, x) in enumerate(body) if k == 'ins']
+    if any(x.use_def() is None and x.op not in ('ret', 'jmp') and not JCC.match(x.op) for i, x in ins):
+        return False
+    first_label = next((i for i, (k, x) in enumerate(body) if k == 'label' and x != fname), len(body))
+    # the entry block ends at the first jump too: what follows may be skipped
+    first_label = min(first_label, next((i for i, (k, x) in enumerate(body) if k == 'ins' and
+                                         (x.op in ('jmp', 'ret', 'call') or JCC.match(x.op) or x.op.startswith('loop'))),
+                                        len(body)))
+    done = False
+    for i, x in ins:
+        if i >= first_label or x.op not in ('movb', 'movw') or len(x.args) != 2 \
+                or not re.fullmatch(r'\$-?\d+', x.args[0]) or not is_reg(x.args[1]):
+            continue
+        r = x.args[1][1:]
+        if r not in W or r in ('sp', 'bp', 'ds', 'es', 'ss', 'cs'):
+            continue
+        u = set(W[r])
+        writers = [j for j, y in ins if (y.use_def() or (set(), set()))[1] & u]
+        if writers != [i]:
+            continue
+        for j, y in ins:
+            if j == i or y.base() not in IMM_OPS or len(y.args) != 2 or y.args[0] != '%' + r \
+                    or r in y.args[1] or y.width() != x.width():
+                continue
+            if y.base() == 'mov' and y.args[1][1:] in ('ds', 'es', 'ss', 'cs'):
+                continue
+            y.args[0] = x.args[0]
+            y.text = '\t%s\t%s' % (y.op, ',\t'.join(y.args))
+            log.append('%s: constreg %%%s = %s in %s' % (fname, r, x.args[0], y.text.strip()))
+            done = True
+    return done
+
+
+SLOT = re.compile(r'(-\d+)\(%bp\)')
+
+
+def frame_ok(body):
+    """the frame is used only through n(%bp): no lea, no copy of bp"""
+    for k, x in body:
+        if k != 'ins':
+            continue
+        t = x.text
+        if x.base() == 'lea' and '%bp' in t:
+            return False
+        for a in x.args:
+            if '%bp' in a and is_mem(a) and not re.fullmatch(r'-?\d+\(%bp\)', a):
+                return False
+        if '%bp' in x.args and x.op not in ('pushw', 'popw') and x.args not in (['%sp', '%bp'], ['%bp', '%sp']):
+            return False
+    return True
+
+
+def const_slots(body, log, fname):
+    """a slot stored once, before the first label, from a constant or from a
+    register just set to one, and never stored again: reads become it"""
+    if not frame_ok(body):
+        return False
+    first_label = next((i for i, (k, x) in enumerate(body) if k == 'label' and x != fname), len(body))
+    # the entry block ends at the first jump too: what follows may be skipped
+    first_label = min(first_label, next((i for i, (k, x) in enumerate(body) if k == 'ins' and
+                                         (x.op in ('jmp', 'ret', 'call') or JCC.match(x.op) or x.op.startswith('loop'))),
+                                        len(body)))
+    done = False
+    known = {}
+    for i in range(first_label):
+        k, x = body[i]
+        if k != 'ins':
+            continue
+        if x.op in ('movb', 'movw') and len(x.args) == 2 and is_reg(x.args[1]) and x.args[0].startswith('$'):
+            known[x.args[1]] = x.args[0]
+            continue
+        ud = x.use_def()
+        if ud:
+            for r in list(known):
+                if set(W.get(r[1:], [])) & ud[1]:
+                    del known[r]
+        if x.base() == 'mov' and len(x.args) == 2 and SLOT.fullmatch(x.args[1]) and x.args[0] in known:
+            off = int(SLOT.fullmatch(x.args[1]).group(1))
+            size = 1 if x.width() == 8 else 2
+            span = set(range(off, off + size))
+            stores = []
+            ok = True
+            for j, (kk, y) in enumerate(body):
+                if kk != 'ins':
+                    continue
+                for n, a in enumerate(y.args):
+                    m = SLOT.fullmatch(a)
+                    if not m:
+                        continue
+                    o = int(m.group(1))
+                    sz = 1 if y.width() == 8 else 2
+                    sp = set(range(o, o + sz))
+                    if not sp & span:
+                        continue
+                    if sp != span:
+                        ok = False
+                    elif n == len(y.args) - 1 and y.base() not in ('cmp', 'test', 'push'):
+                        stores.append(j)
+            if not ok or stores != [i]:
+                continue
+            for j, (kk, y) in enumerate(body):
+                if kk == 'ins' and j != i and y.base() in IMM_OPS and len(y.args) == 2 \
+                        and y.args[0] == x.args[1] and is_reg(y.args[1]) \
+                        and y.args[1][1:] not in ('ds', 'es', 'ss', 'cs'):
+                    y.args[0] = known[x.args[0]]
+                    y.text = '\t%s\t%s' % (y.op, ',\t'.join(y.args))
+                    log.append('%s: constslot %s = %s in %s' % (fname, x.args[1], known[x.args[0]], y.text.strip()))
+                    done = True
+    return done
+
+
+def promote_slots(body, log, fname):
+    """stack slots into registers the function leaves free: the ones it
+    already saves on entry (si, di), or bx, cx, dx when it calls nothing"""
+    if not frame_ok(body):
+        return False
+    used = set()
+    calls = False
+    for k, x in body:
+        if k != 'ins':
+            continue
+        if x.op == 'call':
+            calls = True
+        ud = x.use_def()
+        if ud is None:
+            if x.op in ('ret', 'jmp') or JCC.match(x.op):
+                continue
+            return False
+        u, d = ud
+        if x.op in ('pushw', 'popw') and x.args and x.args[0] in ('%si', '%di'):
+            continue                    # the save and restore of the entry
+        used |= u | d
+    saved = {x.args[0][1:] for k, x in body if k == 'ins' and x.op == 'pushw' and x.args}
+    free16 = [r for r in ('si', 'di') if r in saved and r not in used]
+    if not calls:
+        free16 += [r for r in ('bx', 'dx', 'cx') if not set(W[r]) & used]
+    free8 = [] if calls else [b for b in ('bl', 'bh', 'dl', 'dh', 'cl', 'ch') if b not in used
+                              and BYTE_OF[b][0] not in free16]
+    # the accesses of each slot: offset -> list of (index, operand, width)
+    acc = {}
+    for i, (k, x) in enumerate(body):
+        if k != 'ins':
+            continue
+        for n, a in enumerate(x.args):
+            m = SLOT.fullmatch(a)
+            if m:
+                acc.setdefault(int(m.group(1)), []).append((i, n, 8 if x.width() == 8 else 16))
+    offs = sorted(acc)
+    # clusters of overlapping bytes
+    clusters = []
+    for o in offs:
+        span = set()
+        for i, n, w in acc[o]:
+            span |= set(range(o, o + w // 8))
+        for c in clusters:
+            if c[0] & span:
+                c[0].update(span); c[1].append(o)
+                break
+        else:
+            clusters.append([span, [o]])
+    changed = False
+    clusters.sort(key=lambda c: -sum(len(acc[o]) for o in c[1]))
+    for span, os_ in clusters:
+        lo = min(span)
+        words = [(i, n) for o in os_ for i, n, w in acc[o] if w == 16]
+        bytes_ = [(o, i, n) for o in os_ for i, n, w in acc[o] if w == 8]
+        if len(span) == 2 and all(o == lo for o in os_ if any(w == 16 for _, _, w in acc[o])) \
+                and all(o in (lo, lo + 1) for o, _, _ in bytes_) and words:
+            cand = [r for r in free16 if not bytes_ or r in ('bx', 'dx', 'cx')]
+            if not cand:
+                continue
+            r = cand[0]
+            free16.remove(r)
+            for b in W[r]:
+                if b in free8:
+                    free8.remove(b)
+            for i, n in words:
+                rep(body, i, n, '%' + r)
+            for o, i, n in bytes_:
+                rep(body, i, n, '%' + W[r][o - lo])
+            log.append('%s: promote slot %d (%d uses) to %%%s' % (fname, lo, len(words) + len(bytes_), r))
+            changed = True
+        elif len(span) == 1 and not words and free8:
+            r = free8.pop(0)
+            for o, i, n in bytes_:
+                rep(body, i, n, '%' + r)
+            log.append('%s: promote slot %d (%d uses) to %%%s' % (fname, lo, len(bytes_), r))
+            changed = True
+    return changed
+
+
+def rep(body, i, n, r):
+    x = body[i][1]
+    x.args[n] = r
+    x.text = '\t%s\t%s' % (x.op, ',\t'.join(x.args))
+
+
 def main():
     lines = open(sys.argv[1]).read().split('\n')
     items = parse(lines)
@@ -386,6 +599,12 @@ def main():
                     out.append(ll)
                 i = j
                 continue
+            const_regs(body, log, fname)
+            for _ in range(200):
+                if not one_pass(body, log, fname):
+                    break
+            const_slots(body, log, fname)
+            promote_slots(body, log, fname)
             for _ in range(200):
                 if not one_pass(body, log, fname):
                     break

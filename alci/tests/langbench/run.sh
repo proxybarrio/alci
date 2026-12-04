@@ -10,7 +10,7 @@ ROOT=${ALCI_ROOT:-/home/claude}
 TREE=${ELKS_TREE:-$ROOT/elks}
 OUT=${OUT:-$ROOT/work/langbench}
 MPC=$ROOT/mpc
-V="O2 Os Osp asm"
+V=${V:-"O2 Os Osp asm"}
 cd $TREE && source ./env.sh > /dev/null
 sed -i 's/^#init=\/bin\/sh/init=\/bin\/sh/' elkscmd/rootfs_template/bootopts
 make -C image fd720-minix > $OUT/img.log 2>&1 || { git checkout -- elkscmd/rootfs_template/bootopts; echo IMAGE FAILED; exit 1; }
@@ -39,7 +39,7 @@ done
 c=""
 for k in 1 2 3; do for v in $V; do c="$c|||lb-$v $k >> /r"; done; done
 run "${c#|||}|||cat /r" | grep "^SCR|lb" > $OUT/sums.txt
-python3 - $OUT <<'EOF'
+python3 - $OUT "$V" <<'EOF'
 import re, sys
 out = sys.argv[1]
 t = {}
@@ -53,19 +53,19 @@ for l in open(out + '/sums.txt'):
     if m:
         sums.setdefault(m.group(1), []).append(m.group(2))
 names = {'1': 'K1 desktop text cells (CGA)', '2': 'K2 proportional letters', '3': 'K3 Z80 interpreter'}
-vs = ['O2', 'Os', 'Osp', 'asm']
-lines = ['kernel                         ' + ''.join('%14s' % v for v in vs) + '   checksums']
+vs = sys.argv[2].split()
+lines = ['kernel                         ' + ''.join('%11s' % v for v in vs) + '   checksums']
 for k in '123':
     b = 'm' if k == '1' else '0'
     row = []
     for v in vs:
         row.append(t[(v, k)] - t[(v, b)] if (v, k) in t and (v, b) in t else None)
     s = sums.get(k, [])
-    ok = 'same' if len(s) == 4 and len(set(s)) == 1 else 'DIFFER ' + ' '.join(s)
-    lines.append('%-31s' % names[k] + ''.join('%14s' % ('%d' % x if x is not None else '-') for x in row) + '   ' + ok)
-    base = row[1]
+    ok = 'same' if len(s) == len(vs) and len(set(s)) == 1 else 'DIFFER ' + ' '.join(s)
+    lines.append('%-31s' % names[k] + ''.join('%11s' % ('%d' % x if x is not None else '-') for x in row) + '   ' + ok)
+    base = row[vs.index('Os')] if 'Os' in vs else row[0]
     if base:
-        lines.append('%-31s' % '  vs -Os' + ''.join('%14s' % ('%.2fx' % (base / x) if x else '-') for x in row))
+        lines.append('%-31s' % ('  vs ' + ('Os' if 'Os' in vs else vs[0])) + ''.join('%11s' % ('%.2fx' % (base / x) if x else '-') for x in row))
 open(out + '/results.txt', 'w').write('\n'.join(lines) + '\n')
 print('\n'.join(lines))
 EOF

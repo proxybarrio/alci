@@ -27,6 +27,13 @@ must agree.
     bash alci/tests/langbench/build.sh
     bash alci/tests/langbench/run.sh      # -> work/langbench/results.txt
 
+Other builds: `VARIANTS` for `build.sh` (name:flags:peep[:source]) and `V`
+for `run.sh` (the names), for example the second round below:
+
+    VARIANTS="Os:-Os:0 Osp:-Os:1 C88:-Os:0:kern88.c C88p:-Os:1:kern88.c C88O2:-O2:0:kern88.c asm::0" \
+      bash alci/tests/langbench/build.sh
+    V="Os Osp C88 C88p C88O2 asm" bash alci/tests/langbench/run.sh
+
 ## Results (3 Dec 2026)
 
 Cycles of the 8088 at 4.77 MHz, kernel only; the line below is the speed
@@ -67,10 +74,55 @@ the programs (the timings of the kernels do not depend on it).
   rewrite is proved by a liveness analysis over the function's jumps; an
   instruction it does not know stops it.
 
+## Second round (3 Dec 2026): options, a wider peephole, C for the 8088
+
+Compiler options, all four builds with C kernels (speed against `-Os`):
+
+| kernel                  | Os    | O2    | Os -mregparmcall | O2 -mregparmcall |
+|-------------------------|------:|------:|-----------------:|-----------------:|
+| K1 desktop text cells   | 1.00x | 1.08x | 1.01x            | 1.07x            |
+| K2 proportional letters | 1.00x | 0.95x | 0.99x            | 0.94x            |
+| K3 Z80 interpreter      | 1.00x | 1.26x | 0.90x            | 1.18x            |
+
+`-march=i8088` gives the same code as `-mtune=i8086`. No option wins
+everywhere: the gains have to come from the code.
+
+`peep.py` gained three rules (`constreg`, `constslot`, `promote`: see its
+header), and `kern88.c` holds the same kernels written in C with the 8088
+in mind: work hoisted out of the loops as the assembly does it, bytes
+reached as bytes, pixel rows unrolled, the Z80 opcodes dispatched through
+a table of labels (GNU C). Same checksums in every build.
+
+| kernel                  | Os    | Osp   | C88   | C88p  | C88 -O2 | asm   |
+|-------------------------|------:|------:|------:|------:|--------:|------:|
+| K1 desktop text cells   | 1.00x | 1.10x | 1.86x | 1.89x | 1.82x   | 1.84x |
+| K2 proportional letters | 1.00x | 1.09x | 1.23x | 1.39x | 1.52x   | 3.25x |
+| K3 Z80 interpreter      | 1.00x | 1.03x | 1.75x | 1.82x | 1.63x   | 3.52x |
+
+Size of the kernels' code: `Os` 946 bytes, `Osp` 921, `C88` 1413 and
+`C88p` 1416 (plus the 512-byte table of the Z80), `C88 -O2` 1821, `asm` 970
+(plus its table).
+
+- Writing the C for the 8088 is worth more than any option or peephole
+  rule so far: K1 in C now matches the hand-written assembly, K3 gets
+  half of the way.
+- The peephole adds to it (K2 from 1.23x to 1.39x): gcc turns the byte
+  accesses of a union back into shifts by 8, which `shift8` removes.
+- The gap left in K2 and K3 is register pressure: the 8086 has seven
+  usable registers and gcc keeps the Z80 registers and the letter's loop
+  values on the stack. `promote` moves a slot only where a register is
+  free, which here is seldom.
+- Indirect jumps (`jmp *%ax`) make the liveness analysis assume every
+  register is live, so some rewrites stop there.
+
 ## Next steps
 
-- `peep.py`: keep values in registers across loops (the main loss in
-  K2 and K3), shifts by small constants without CL, and a pass over the
-  whole of `elkscmd` and the desktop with the same checksums and timings.
+- `peep.py`: reallocate registers within a loop (free a register used
+  only outside the loop, give it the loop's busiest slot); know the
+  targets of a table of labels so that indirect jumps do not stop the
+  analysis; then a pass over the whole of `elkscmd` and the desktop with
+  the same checksums and timings.
+- Rewrite the desktop's and Alci Write's hot paths in the `kern88.c` style
+  where they are still plain C.
 - A cycle counter for compiler output: each instruction annotated with its
   8088 cost, instruction fetch included, to find what to rewrite next.
