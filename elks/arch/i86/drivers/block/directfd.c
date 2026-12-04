@@ -324,7 +324,10 @@ static void DFPROC delay_loop(int cnt)
  * they pass, so a cylinder takes about 2.2 turns instead of 3. Only for
  * formats whose cylinder fits the 9K buffer (360K, 720K), and only with the
  * track cache in low memory. The second buffer is taken from main memory
- * while the driver is open; the two take turns as cache and read-ahead, and
+ * while the driver is open, at the first request of a process after init
+ * (the kernel's init code, freed to main memory before the root floppy is
+ * mounted, still runs until then); the two take turns as cache and
+ * read-ahead, and
  * the cache before the last read-ahead stays valid until the next one.
  */
 #define PREFETCH        1
@@ -551,6 +554,20 @@ static void DFPROC setup_DMA(void)
              dma_addr = XMSADDR(req->rq_seg, req->rq_buffer);
         else dma_addr = LINADDR(req->rq_seg, req->rq_buffer);
     } else {
+#if PREFETCH
+        /* (ALCI) two cache buffers, least recently used first: the cache
+         * moves to the old slot and the read goes to the other buffer, so
+         * reading two files in turn (diff, cp) keeps a cylinder of each */
+        if (pf_seg && cache_drive != 255 && !(df_cache_seg >> 16)) {
+            seg_t s = df_cache_seg;
+            old_drive = cache_drive;
+            old_start = cache_start;
+            old_numsectors = cache_numsectors;
+            df_cache_seg = pf_seg;
+            pf_seg = s;
+        }
+#endif
+        cache_drive = 255;              /* (ALCI) the buffer is being read into */
         if (df_cache_seg >> 16)          /* XMS cache */
             dma_addr = df_cache_seg;
         else dma_addr = LINADDR(df_cache_seg, CACHE_OFF);
@@ -762,6 +779,19 @@ static int DFPROC old_hit(struct request *req, unsigned int start, int drive)
     }
     xms_fmemcpyw(req->rq_buffer, req->rq_seg,
         (char *)(((start - old_start) << 9) + CACHE_OFF), pf_seg, BLOCK_SIZE/2);
+    if (!pf_busy) {                     /* now the most recently used one */
+        seg_t s = df_cache_seg;
+        unsigned char d = cache_drive;
+        unsigned int st = cache_start, n = cache_numsectors;
+        df_cache_seg = pf_seg;
+        pf_seg = s;
+        cache_drive = old_drive;
+        cache_start = old_start;
+        cache_numsectors = old_numsectors;
+        old_drive = d;
+        old_start = st;
+        old_numsectors = n;
+    }
     request_done(1);
     return 1;
 }
@@ -1557,6 +1587,16 @@ static void DFPROC redo_fd_request(void)
 
 void do_fd_request(void)
 {
+#if PREFETCH
+    /* the second buffer, taken in process context once the kernel's init
+     * code is no longer running: it is freed memory then, and may be given */
+    static unsigned char tries;
+
+    if (!pf_mem && current->pid > 1 && tries < 16) {
+        tries++;
+        pf_alloc();
+    }
+#endif
     redo_fd_request();
 }
 
@@ -1829,9 +1869,6 @@ static int DFPROC floppy_register(void)
 
     get_fdc_version();
     if (!fdc_version) return -EIO;
-#if PREFETCH
-    pf_alloc();
-#endif
     return 0;
 }
 
