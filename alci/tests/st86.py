@@ -11,6 +11,22 @@ MACHINES = {
   'xt':    ('machine = ibmxt86\ncpu_family = 8088\ncpu_speed = 4772728\nmem_size = 640\n', 'cga', '35_2dd'),
   't1200': ('machine = t1200\ncpu_family = 8086\ncpu_speed = 9545456\nmem_size = 1024\n', 'internal', '35_2dd'),
   'pc1512':('machine = pc1512\ncpu_family = 8086\ncpu_speed = 8000000\nmem_size = 640\n', 'internal', '35_2dd'),
+  # more 8088/8086 machines and laptops, for the floppy drivers (ALCI)
+  't1000': ('machine = t1000\ncpu_family = 8088\ncpu_speed = 4772728\nmem_size = 640\n', 'internal', '35_2dd'),
+  '5140':  ('machine = ibm5140\ncpu_family = 8088\ncpu_speed = 4772728\nmem_size = 640\n', 'internal', '35_2dd'),
+  'ppc512':('machine = ppc512\ncpu_family = 8086\ncpu_speed = 8000000\nmem_size = 640\n', 'internal', '35_2dd'),
+  'elt':   ('machine = elt\ncpu_family = 8086\ncpu_speed = 8000000\nmem_size = 640\n', 'internal', '35_2dd'),
+  'z184':  ('machine = zdsupers\ncpu_family = 8088\ncpu_speed = 4772728\nmem_size = 640\n', 'internal', '35_2dd'),
+  'v86p':  ('machine = v86p\ncpu_family = 8086\ncpu_speed = 8000000\nmem_size = 640\n', 'internal', '35_2dd'),
+  'pc1640':('machine = pc1640\ncpu_family = 8086\ncpu_speed = 8000000\nmem_size = 640\n', 'internal', '525_2dd'),
+  'm24':   ('machine = m24\ncpu_family = 8086\ncpu_speed = 8000000\nmem_size = 640\n', 'internal', '525_2dd'),
+  'europc':('machine = europc\ncpu_family = 8088\ncpu_speed = 4772728\nmem_size = 640\n', 'internal', '35_2dd'),
+  'ps2m30':('machine = ibmps2_m30\ncpu_family = 8086\ncpu_speed = 8000000\nmem_size = 640\n', 'internal', '35_2dd'),
+  'ltxt':  ('machine = ltxt\ncpu_family = 8088\ncpu_speed = 4772728\nmem_size = 640\n', 'cga', '525_2dd'),
+  'genxt': ('machine = genxt\ncpu_family = 8088\ncpu_speed = 4772728\nmem_size = 640\n', 'cga', '35_2dd'),
+  'glabios':('machine = glabios\ncpu_family = 8088\ncpu_speed = 4772728\nmem_size = 640\n', 'cga', '35_2dd'),
+  'tandyhx':('machine = tandy1000hx\ncpu_family = 8088\ncpu_speed = 7159092\nmem_size = 640\n', 'internal', '35_2dd'),
+  'portable':('machine = portable\ncpu_family = 8088\ncpu_speed = 4772728\nmem_size = 640\n', 'internal', '525_2dd'),
   'xtv20': ('machine = ibmxt86\ncpu_family = necv20\ncpu_speed = 4772728\nmem_size = 640\n', 'cga', '35_2dd'),
   '386':   ('machine = ecs386\ncpu_family = i386dx\ncpu_speed = 16000000\nmem_size = 1024\n', 'ega', '35_2dd'),
   'at':    ('machine = ibmat\ncpu_family = 286\ncpu_speed = 8000000\nmem_size = 512\n', 'ega', '35_2dd'),
@@ -150,6 +166,10 @@ def typeline(text):
         if keydelay: q('step %d' % keydelay)
 if os.environ.get('SCREEN'):
     # console on the machine's own screen: type on the keyboard, read the text screen
+    # PREKEY=<ms>:<scancode hex>[,...]: keys for BIOS setup prompts (CMOS errors)
+    for pk in [x for x in os.environ.get('PREKEY', '').split(',') if x]:
+        ms_, sc = pk.split(':')
+        q('step %d' % int(ms_)); q('key down 0x%s' % sc); q('key up 0x%s' % sc)
     if os.environ.get('LOGIN'):
         # a normal image: answer the date question (1 s later) and log in as root
         if mach not in ('at', 'at2', '386', '486', '586'):       # no clock: rc.sys asks the date
@@ -161,7 +181,8 @@ if os.environ.get('SCREEN'):
         q('step 1000'); typeline('root\n')
     r = q('wait text %d # ' % int(os.environ.get('BOOT_MS', 400000)))
     if not r.get('matched'):
-        q('screenshot /tmp/t86-boot.png'); print('BOOT TIMEOUT, screen in /tmp/t86-boot.png'); q('quit'); sys.exit(1)
+        bs = os.environ.get('BOOTSHOT', '/tmp/t86-boot.png')
+        q('screenshot %s' % bs); print('BOOT TIMEOUT, screen in %s' % bs); q('quit'); sys.exit(1)
     if times: print('## boot to prompt %.2f s (emulated, includes BIOS POST)' % (r['ms'] / 1000))
     q('step 1000')
     for n, c in enumerate(l for l in open(cmdf).read().split('\n') if l.strip() and not l.startswith('##')):
@@ -174,6 +195,11 @@ if os.environ.get('SCREEN'):
         print('=== ' + c + (' [%.2f s]' % ((r['ms'] - t0) / 1000) if times else '') + ('' if r.get('matched') else ' TIMEOUT'))
         q('step 500')
     if os.environ.get('DEBUGLOG'): print(q('log').get('text','')[-3000:])
+    # EXPECT=a,b: texts that must be on the final screen; REFUSE=c,d: texts that must not
+    for t in [x for x in os.environ.get('EXPECT', '').split(',') if x]:
+        print('## expect %s: %s' % (t, 'ok' if q('wait text 100 %s' % t).get('matched') else 'MISSING'))
+    for t in [x for x in os.environ.get('REFUSE', '').split(',') if x]:
+        print('## refuse %s: %s' % (t, 'FOUND' if q('wait text 100 %s' % t).get('matched') else 'ok'))
     if os.environ.get('FINALSHOT'): q('screenshot %s' % os.environ['FINALSHOT'])
     q('quit')
     if os.environ.get('KEEPIMG'):

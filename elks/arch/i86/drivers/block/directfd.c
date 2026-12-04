@@ -1661,6 +1661,15 @@ static void INITPROC config_types(void)
 {
     unsigned int type_byte = CMOS_READ(0x10);
 
+#ifndef CONFIG_EXEC_LOWMEM
+    /* (ALCI) PC/XT class machines (also the Amstrad PC1512/1640 and the
+     * Olivetti M24) have no CMOS drive types, whatever port 0x70 answers:
+     * as many 720k drives as the BIOS equipment word has floppies */
+    if (!(sys_caps & CAP_PC_AT)) {
+        unsigned int equip = *(unsigned int __far *)_MK_FP(0x40, 0x10);
+        type_byte = !(equip & 1)? 0: (equip & 0xC0)? 0x33: 0x30;
+    }
+#endif
     printk("df: CMOS ");
     base_type[0] = find_base(0, (type_byte >> 4) & 0x0F);
     if (type_byte & 0x0F) {
