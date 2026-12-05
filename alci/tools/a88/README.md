@@ -121,7 +121,10 @@ Statements:
     cmpsb; cmpsw; scasb; scasw; repe_cmpsb; repne_scasw; ...   // the result in zero (and carry)
     call name;  call bx (in: ...);  call word[t + bx] like name;  call far fp;  call far old as int;
     goto far fp;  goto bx;  goto word[t + bx];        // entry routines (goto far: interrupt procs too)
+    int 0x10 (in: ah, al; out: ax; clobbers: bx);     // INT with its registers, as for a call
+    pushf;  popf;  hlt;  iret;                        // iret only in an entry routine
     asm "raw assembly";
+    asm "xchg %ax, %bx" reads(ax, bx) writes(ax, bx);   // with its effects: still checked around it
 
 Shifts by a constant become that many shifts by one on the 8088 (a
 shift of a word register by 8 becomes a byte move); `x <<= cl` shifts by
@@ -206,6 +209,35 @@ Entry routines:
 then jumps to the other handler. Its pointer is read through `cs`
 (`extern cs far old8;`), because `ds` is the interrupted code's by then.
 
+`int n` takes a contract like a call (`ds` defaults to `any` for it),
+and without one it may change every register. It does not need the
+direction flag clear, nor does `call far ... as int`: an interrupt
+handler takes the flags as they come. `popf` gives back flags that may
+include a set direction flag, so a string instruction, a call or the
+end of a proc after it needs `cld` first.
+
+`asm "..." reads(...) writes(...)` declares what the lines read and
+write (registers, `flags`): the flow checks make sure the reads are set,
+take the writes as set afterwards and the rest as unchanged, and an
+interrupt proc saves only what is declared. Without a declaration
+everything is taken as set after the lines, and an interrupt proc saves
+all nine registers. The declaration is believed, not checked: it must
+be right.
+
+An interrupt proc can run on a stack of its own:
+
+    data cs word mystack;           // its segment, set by the program
+    interrupt proc tick() stack(mystack, 0x400)     // top: a constant or a cs word
+    { ... }
+
+Before anything is pushed, `ss` and `sp` are kept in two words of the
+code segment and loaded from the two given, `ss` first and `sp` right
+after it (the 8086 lets no interrupt come between the two); before
+`IRET` or the jump of `goto far` they are given back the same way. Code
+that uses the stack for something else (a translated game keeping the
+Z80's stack on the 8086's) is then never written below its `sp`. The
+interrupt proc must not interrupt itself.
+
 A proc without arguments has no frame on `bp`: `bp` is saved, like `si`
 and `di`, only when written.
 
@@ -226,6 +258,32 @@ cannot be read through another segment. With `-mauto` data is written
 once, except a table holding the addresses of subs, which each build has
 with its own.
 
+## Flat modules (-mflat)
+
+`-mflat` makes a module whose code and data are one segment, for a
+program that loads it at offset 0 of a segment of its own and calls it
+far. At its start is a table of entries: proc number k, in the order of
+the source, is at offset 3 * k (a near jump); with `-mauto`, `a88_init`
+follows the procs, and the stubs read the answer through `cs`. A proc
+is called far, its arguments at 6(%bp), and sets `ds` to its own segment
+on entry (it gives it back at the end); `ds = data` in an interrupt
+proc is `push cs; pop ds`. Subs, entry routines and data are as in the
+other models; there is no `.data`.
+
+A flat module is assembled without `--32-segelf`: with it, the
+segmented relocations put every address wrong, as they expect ELKS's
+link scripts. Then:
+
+    a88.py -mflat -m8088 --as ia16-elf-as mod.a88 -o mod.s
+    ia16-elf-as -o mod.o mod.s
+    ia16-elf-ld -T flat.ld -o mod.elf mod.o     # flat.ld is in this folder
+    ia16-elf-objcopy -O binary mod.elf mod.bin  # mod.bin: the module
+    ia16-elf-nm mod.elf                         # the offsets of its symbols
+
+`flatmod.py mod.elf mod.bin [names]` writes the module as a C array on
+a paragraph, with the offsets of the names, for a C program that runs
+it where it is (as `fuzz.py` does with `FZFLAT=1`).
+
 ## Flow checks
 
 Every routine is followed along all its jumps before it is written out.
@@ -244,13 +302,14 @@ It is refused when, on some path:
 - a call's inputs are not all set, `ds` or `es` is not as the routine
   called expects, or the direction flag may be set;
 - a sub reaches its end with an output not set;
-- an entry routine can reach its end.
+- an entry routine can reach its end;
+- an `asm` with declared effects reads a register that may not be set.
 
 Lines written with `asm "..."` are not checked, and a warning says so.
 
 ## How it is tested
 
-- `test.py`: 219 small programs and the exact instructions each must
+- `test.py`: 260 small programs and the exact instructions each must
   become, the mistakes the translator must refuse, and right code the
   flow checks must accept.
 - `fuzz.py` and `fuzzrun.sh`: random routines with results worked out by
@@ -267,10 +326,15 @@ Lines written with `asm "..."` are not checked, and a warning says so.
   and divisors set just before, so that the quotient fits), `cmps` and
   `scas` with `repe` and `repne` (a count of zero too), `data` tables in
   `ds` and in `cs`, and two to four subs with random contracts, called by
-  name and through a table of their addresses. FZDEPTH, FZBLOCK, FZBUDGET and
+  name and through a table of their addresses; and `int` to a handler
+  of the same file, `pushf` and `popf`, `asm` lines with declared
+  effects, and (as interrupt procs) a stack of their own for half the
+  routines. `FZFLAT=1` builds the routines as a flat module (`-mflat`,
+  at most 40) with its own memory, which a C program runs where it is
+  and calls far, with `ds` set to the program's data as a C caller has it. FZDEPTH, FZBLOCK, FZBUDGET and
   FZSTMTS make the routines larger and deeper.
 - `mutants.py` and `mutate.sh`: copies of the translator with one planted
-  mistake each (45: comparisons, shifts, chains, loops, saved registers,
+  mistake each (57: comparisons, shifts, chains, loops, saved registers,
   the medium model, the choice at run time, the CPU test, stepping
   stones, `sext`, `les`, jump tables, `flags`, and in interrupt procs a
   register left unsaved, `RET` for `IRET`, `ds` not loaded, a stub under
@@ -280,7 +344,12 @@ Lines written with `asm "..."` are not checked, and a warning says so.
   `adc` as `add`, the segment of `extern cs` dropped, a short `.fill`, a
   chain to the old handler without the pops, the zero and sign flags kept
   after `mul`, the flags taken as set by `repe`, a table of sub addresses
-  shared by the builds); every one must be found
+  shared by the builds; and `int` asking for a clear direction flag,
+  `asm` effects unchecked or ignored, undeclared `asm` saving nothing,
+  the direction flag known after `popf`, an own stack not given back or
+  loaded `sp` first, and in flat modules the table of entries shifted,
+  `ds` not set, a near return, arguments at 4 and `ds = data` wrong);
+  every one must be found
   by `test.py`, by translating the langbench kernels, or by a fuzz run.
 - `tfuzz.py`: broken sources. Valid programs with tokens deleted,
   doubled, swapped, replaced or inserted, and strings of random tokens;
@@ -305,7 +374,7 @@ Lines written with `asm "..."` are not checked, and a warning says so.
 
 Results with the translator as it is (5 Dec 2026):
 
-- `test.py`: 219 of 219.
+- `test.py`: 260 of 260.
 - Fuzz seeds 5 to 12 and 21 (800 and more routines x 24 cases in each of
   7 runs: 8088, auto and auto-medium builds on the 8088; 8088, 186, auto
   and auto-medium on the V20): no difference, no register left changed,
@@ -322,10 +391,11 @@ Results with the translator as it is (5 Dec 2026):
   with three at once ELKS refuses the third ("Cannot fork: not enough
   memory"). With 256 KB this kernel does not boot.
 - `tfuzz.py`: about 38,000 broken sources while the mistakes below were
-  found and fixed; with the translator as it is, 24,000 more (seeds 41,
-  42, 61, 62, 71 and 72, the last ones with interrupt procs, ports,
-  subs, calls and data), all refused with a88's message or translated
-  into assembly the assembler takes.
+  found and fixed; with the translator as it is, 30,000 more (seeds 41,
+  42, 61, 62, 71, 72, 91 and 92, the later ones with interrupt procs,
+  ports, subs, calls, data, `int`, `asm` effects and `-mflat`), all
+  refused with a88's message or translated into assembly the assembler
+  takes.
 - `rndrun.sh 20` in the same 7 runs, each 4000 cells, 3000 letters and
   30000 Z80 steps: no difference.
 - Interrupt procs (`FZISR=1`, 5 Dec 2026): seeds 51 and 52 on MartyPC
@@ -340,7 +410,14 @@ Results with the translator as it is (5 Dec 2026):
   and seeds 200 to 229 on 86Box's XT and XT with V20, one at a time and
   three at once (390 runs, the last ten seeds as interrupt procs): no
   difference, no register left changed, the right build chosen.
-- The 45 planted mistakes: all found.
+- Group B (5 Dec 2026): seeds 401 to 403 and 411 to 414 on MartyPC
+  (411 and 412, the latter as interrupt procs, in all 7 runs; 413 and 414
+  as flat modules in all 5); flat seed 413 also on 86Box's XT, T1200,
+  PC1512, XT with V20, AT and 386 and on QEMU's 486 (18 runs); seeds 420
+  to 444 on 86Box's XT and XT with V20, one at a time and three at once
+  (325 runs, the last ten as interrupt procs): no difference, no register
+  left changed, the right build chosen.
+- The 57 planted mistakes: all found.
 
 On other emulators (`emurun.sh`, 4 Dec 2026): QEMU with a 486 and a
 Pentium, and 86Box as an IBM XT (8088), a Toshiba T1200 (8086), an Amstrad

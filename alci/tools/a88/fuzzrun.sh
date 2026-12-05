@@ -6,6 +6,8 @@
 # 8088 only. BUILDONLY=1: build the four programs and stop (volrun.sh).
 # FZDEPTH, FZBLOCK, FZBUDGET, FZSTMTS: sizes for fuzz.py (see there).
 # FZISR=1: the routines are interrupt procs, raised with int 0xf0.
+# FZFLAT=1: the routines in a flat module (a88 -mflat), built three ways
+# (8088, 186, auto) and called far by a C program that loads it.
 set -e
 ROOT=${ALCI_ROOT:-/home/claude}
 TREE=${ELKS_TREE:-$ROOT/elks}
@@ -17,8 +19,29 @@ mkdir -p $W
 export PATH=$TREE/cross/bin:$TREE/elks/tools/bin:$PATH
 AS=$(command -v ia16-elf-as)
 B="8088 186 auto automed"
+[ -n "$FZFLAT" ] && B="8088 186 auto"
+# a flat module is one C array, which gcc-ia16 keeps under 32 KB: at
+# most 40 routines, so that the -mauto module (both builds) fits
+[ -n "$FZFLAT" ] && [ "$N" -gt 40 ] && N=40
 [ -n "$ONLY8088" ] && B=8088
 for b in $B; do
+  # each build on a vector of its own (interrupt procs, and the handler
+  # int reaches), so that three programs running at once (volrun.sh) do
+  # not take each other's
+  vec=$(case $b in 8088) echo 0xf0;; 186) echo 0xf1;; auto) echo 0xf2;; *) echo 0xf3;; esac)
+  export FZVEC=$vec
+  if [ -n "$FZFLAT" ]; then
+    cpu=$b; def="-DVEC=$vec"; [ $cpu = auto ] && def="$def -DA88_AUTO"
+    F="-mcmodel=small -melks-libc -mtune=i8086 -Os $def -I$TREE/include -I$TREE/libc/include -I$TREE/elks/include"
+    python3 $D/fuzz.py $SEED $N $CASES $W -m$cpu
+    python3 $D/a88.py -m$cpu -mflat --as $AS $W/fz.a88 -o $W/fz-$b.s
+    ia16-elf-as -o $W/fz-$b.mo $W/fz-$b.s           # no --32-segelf for a flat module
+    ia16-elf-ld -T $D/flat.ld -o $W/fz-$b.elf $W/fz-$b.mo
+    ia16-elf-objcopy -O binary $W/fz-$b.elf $W/fz-$b.bin
+    python3 $D/flatmod.py $W/fz-$b.elf $W/fz-$b.bin buf buf2 res fp fz_h > $W/fzmod-$b.h
+    ia16-elf-gcc $F -include $W/fzmod-$b.h -o $W/fz$b $W/fzmain.c
+    continue
+  fi
   model=small; cpu=$b; def=
   [ $b = automed ] && { model=medium; cpu=auto; }
   [ $cpu = auto ] && def=-DA88_AUTO
@@ -26,9 +49,6 @@ for b in $B; do
   python3 $D/fuzz.py $SEED $N $CASES $W -m$cpu
   python3 $D/a88.py -m$cpu -m$model --as $AS $W/fz.a88 -o $W/fz-$b.s
   ia16-elf-as --32-segelf -o $W/fz-$b.o $W/fz-$b.s
-  # interrupt procs: each build on a vector of its own, so that three
-  # programs running at once (volrun.sh) do not take each other's
-  vec=$(case $b in 8088) echo 0xf0;; 186) echo 0xf1;; auto) echo 0xf2;; *) echo 0xf3;; esac)
   ia16-elf-gcc $F -DVEC=$vec -c -o $W/fzmain-$b.o $W/fzmain.c
   objs="$W/fzmain-$b.o $W/fz-$b.o"
   if [ -n "$FZISR" ]; then          # interrupt procs: raised through isrcall.S
@@ -60,6 +80,10 @@ run() {
 if [ -n "$ONLY8088" ]; then
   out=$(run martypc.toml 8088 "8088:")
   want=1
+elif [ -n "$FZFLAT" ]; then
+  out=$(for b in 8088 auto; do run martypc.toml $b "8088:"; done
+        for b in 8088 186 auto; do run martypc-v20.toml $b "V20: "; done)
+  want=5
 else
   out=$(for b in 8088 auto automed; do run martypc.toml $b "8088:"; done
         for b in 8088 186 auto automed; do run martypc-v20.toml $b "V20: "; done)

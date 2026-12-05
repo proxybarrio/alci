@@ -217,6 +217,11 @@ def effects(line):
         else:
             notes.append(('kill', set(ALLF)))
         return R, Wr, FR, FW, stack, notes
+    if m == 'int':
+        notes.append(('call',))
+        return R, Wr, FR, FW, stack, notes
+    if m in ('hlt', 'iret'):
+        return R, Wr, FR, FW, stack, notes
     if m in ('call', 'lcall', 'ljmp'):
         if ops and ops[0][0] == 'ind':
             o = operand(ops[0][1])
@@ -382,14 +387,19 @@ def merge(a, b, where):
 
 
 def check(body, src_lines, raw, tables, ret_label, name, isr=False, kind=None, contract=None, calls=None,
-          exits=()):
+          exits=(), rawdecl=None, flat=False):
     """body: the routine's lines (labels end with ':'); src_lines: the a88
     line each came from; raw: indexes of lines from asm "..."; tables:
     name -> list of labels a jump through it can reach; kind: 'proc',
     'isr', 'sub' or 'entry'; contract: a sub's or an entry routine's;
     calls: index of a call line -> the callee's Contract; exits: labels
     that leave the routine as its return does (an interrupt proc's chain
-    to another handler)"""
+    to another handler); rawdecl: index of an asm line -> its declared
+    effects (a Contract, ins read and outs written, flags kept unless
+    written), or 'cont' for the following lines of the same asm; flat: the
+    module's data is its code segment, so pushing cs and popping ds gives
+    the data"""
+    rawdecl = rawdecl or {}
     kind = kind or ('isr' if isr else 'proc')
     isr = kind == 'isr'
     calls = calls or {}
@@ -416,7 +426,7 @@ def check(body, src_lines, raw, tables, ret_label, name, isr=False, kind=None, c
                     return [lab[x] for x in tables[tm.group(1)]]
                 return []                   # leaves for code a88 cannot see
             return [lab[tgt]] if tgt in lab else []
-        if m == 'ljmp':
+        if m in ('ljmp', 'iret'):
             return []
         if m in JREAD or m in ('loop', 'jcxz'):
             return ([lab[p[1]]] if p[1] in lab else []) + [i + 1]
@@ -459,7 +469,22 @@ def check(body, src_lines, raw, tables, ret_label, name, isr=False, kind=None, c
         loc = 'line %s' % src_lines[i] if src_lines[i] else name
         nst = st.copy()
         if not (line.endswith(':') and not line.startswith('\t')):
-            if i in raw:
+            if i in raw and i in rawdecl:
+                d = rawdecl[i]
+                if d != 'cont':
+                    miss = (d.ins & st.undef) | (ALLF & st.undef if d.in_flags else set())
+                    if miss:
+                        raise FlowErr('%s: asm reads %s, which may not be set' % (loc, ', '.join(sorted(miss))))
+                    nst.undef -= d.outs
+                    if d.out_flags:
+                        nst.undef -= ALLF
+                    if 'ds' in d.outs:
+                        nst.ds_data = False
+                    if 'es' in d.outs:
+                        nst.es_set = True
+                    if 'bp' in d.outs:
+                        nst.bp_frame = False
+            elif i in raw:
                 nst.undef = set()
                 nst.es_set = True
                 if not warned:
@@ -520,7 +545,7 @@ def check(body, src_lines, raw, tables, ret_label, name, isr=False, kind=None, c
                         raise FlowErr('%s: %s uses ds, which is not set here' % (loc, what))
                     if c.es and not st.es_set:
                         raise FlowErr('%s: %s expects es set, and here it may not be' % (loc, what))
-                    if st.df and not c.pops:        # an interrupt handler takes it as it comes
+                    if st.df and not c.pops and not getattr(c, 'nodf', False):   # a handler takes it as it comes
                         raise FlowErr('%s: %s with the direction flag perhaps set (cld first)' % (loc, what))
                     nst.undef |= c.clobbers
                     nst.undef -= c.outs
@@ -554,7 +579,8 @@ def check(body, src_lines, raw, tables, ret_label, name, isr=False, kind=None, c
                 p = line.split()
                 if dstack == 1:
                     what = p[1] if len(p) > 1 else ''
-                    tag = ('ds', st.ds_data) if what == '%ds' else ('es', st.es_set) if what == '%es' else None
+                    tag = ('ds', st.ds_data) if what == '%ds' else ('es', st.es_set) if what == '%es' else \
+                        ('ds', True) if what == '%cs' and flat else None
                     nst.tags = st.tags + (tag,)
                 elif dstack == -1:
                     top = st.tags[-1] if st.tags else None

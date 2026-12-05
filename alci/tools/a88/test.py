@@ -108,6 +108,38 @@ FULL = [
      ['t:', 'movw %cs:cw+2 %ax', 'movw %ax %cs:cw', 'movw $cw %ax', '.Lret_t:', 'ret']),
 ]
 
+# whole routines in a model: (source, model, lines from t: up to .size t)
+FULL_M = [
+    ('proc t() { ax = 3; int 0x10 (in: ax; out: ax; clobbers: bx); }', 'small',
+     ['t:', 'movw $3 %ax', 'int $16', '.Lret_t:', 'ret']),
+    ('proc t() { int 0x21; }', 'small',
+     ['t:', 'pushw %si', 'pushw %di', 'pushw %es', 'pushw %ds', 'pushw %bp', 'int $33', '.Lret_t:', 'popw %bp',
+      'popw %ds', 'popw %es', 'popw %di', 'popw %si', 'ret']),
+    ('proc t() { pushf; popf; cld; hlt; }', 'small', ['t:', 'pushfw', 'popfw', 'cld', 'hlt', '.Lret_t:', 'ret']),
+    ('interrupt proc t() { ax = 1; asm "nop" reads(ax) writes(bx); }', 'small',
+     ['t:', 'pushw %ax', 'pushw %bx', 'movw $1 %ax', 'nop', '.Lret_t:', 'popw %bx', 'popw %ax', 'iret']),
+    ('interrupt proc t() { asm "nop\\nnop" writes(flags); }', 'small', ['t:', 'nop', 'nop', '.Lret_t:', 'iret']),
+    ('data cs word sseg; interrupt proc t() stack(sseg, 0x400) { ax = 1; }', 'small',
+     ['t:', 'movw %ss %cs:t__oss', 'movw %sp %cs:t__osp', 'movw %cs:sseg %ss', 'movw $1024 %sp', 'pushw %ax',
+      'movw $1 %ax', '.Lret_t:', 'popw %ax', 'movw %cs:t__oss %ss', 'movw %cs:t__osp %sp', 'iret',
+      '.p2align 1', 't__oss:', '.word 0', 't__osp:', '.word 0']),
+    ('data cs word sseg; extern cs far old; interrupt proc t() stack(sseg, 0x400) { goto far old; }', 'small',
+     ['t:', 'movw %ss %cs:t__oss', 'movw %sp %cs:t__osp', 'movw %cs:sseg %ss', 'movw $1024 %sp',
+      'jmp .Lchain_t_0', '.Lret_t:', 'movw %cs:t__oss %ss', 'movw %cs:t__osp %sp', 'iret', '.Lchain_t_0:',
+      'movw %cs:t__oss %ss', 'movw %cs:t__osp %sp', 'ljmp *%cs:old', '.p2align 1', 't__oss:', '.word 0',
+      't__osp:', '.word 0']),
+    ('entry t() { pushf; popf; iret; }', 'small', ['t:', 'pushfw', 'popfw', 'iret']),
+    ('proc t(word a) { ax = a; }', 'flat',
+     ['t:', 'pushw %bp', 'movw %sp %bp', 'pushw %ds', 'pushw %cs', 'popw %ds', 'movw 6(%bp) %ax', '.Lret_t:',
+      'popw %ds', 'popw %bp', 'lret']),
+    ('proc t() { ds = ax; }' if False else 'proc t() { bx = 1; }', 'flat',
+     ['t:', 'pushw %ds', 'pushw %cs', 'popw %ds', 'movw $1 %bx', '.Lret_t:', 'popw %ds', 'lret']),
+    ('interrupt proc t() { ds = data; w[0] += 1; }', 'flat',
+     ['t:', 'pushw %ds', 'push %cs', 'pop %ds', 'addw $1 w', '.Lret_t:', 'popw %ds', 'iret']),
+    ('sub s(in: ax; out: ax) { ax += 1; } proc t() { ax = 1; call s; }', 'flat',
+     ['t:', 'pushw %ds', 'pushw %cs', 'popw %ds', 'movw $1 %ax', 'call s', '.Lret_t:', 'popw %ds', 'lret']),
+]
+
 # the lines a declaration of data becomes: (source, label, lines from the label to the next blank)
 DATA = [
     ('data word d[4] = {1, 2}; proc t() { }', 'd', ['d:', '.word 1 2', '.fill 2 2 0']),
@@ -144,6 +176,11 @@ AUTO = [
     ('entry t() { goto bx; }' if False else 'entry t(in: bx) { goto bx; }', 'small', ['t:'], ['t__8088', 'a88_cpu186']),
     ('sub s() { } proc t() { call s; }', 'medium', ['.fartext.a88.t_all$'], ['.fartext.a88.t$', '.fartext.a88.s$']),
     ('data cs word c = 1; proc t() { ax = c; }', 'medium', ['.fartext.a88.t_all$', 'movw\t%cs:c,\t%ax'], []),
+    ('proc t() { } proc u() { }', 'flat',
+     ['a88_entries:\n\t.byte\t0xe9\n\t.word\tt-(.+2)\n\t.byte\t0xe9\n\t.word\tu-(.+2)\n\t.byte\t0xe9\n\t.word\ta88_init-(.+2)',
+      'cmpb\t$0,\t%cs:a88_cpu186', 'a88_init:', 'movb\t%al,\t%cs:a88_cpu186', 'a88_cpu186:', '\tlret'],
+     ['.data', '.section']),
+    ('data word d[2] = {1, 2}; proc t() { ax = d[2]; }', 'flat', ['d:\n\t.word\t1, 2'], ['.data']),
 ]
 
 
@@ -206,6 +243,8 @@ def fails(src, words, pre=True):
 
 
 SAME = [
+    ('proc t() { ax >>= 8; }', ['movb %ah %al', 'xorb %ah %ah']),
+    ('proc t() { bx <<= 8; }', ['movb %bl %bh', 'xorb %bl %bl']),
     # (source, instructions)
     ('const K = 5 + (0 - 1); proc t() { ax = K; }', ['movw $4 %ax']),
     ('proc t() { al = 0; }', ['xorb %al %al']),
@@ -236,6 +275,17 @@ SAME_186 = [
 ]
 
 WRONG = [
+    # group B: int, pushf and popf, iret, asm with effects, an interrupt's own stack, -mflat
+    ('proc t() { int 300; }', ['0 to 255']),
+    ('proc t() { iret; }', ['iret ends an entry routine']),
+    ('proc t() { asm "nop" reads(sp); }', ['not a register asm can declare']),
+    ('proc t() { asm "nop" reads(ax) reads(bx); }', ['reads given twice']),
+    ('proc t() stack(w, 1) { }', ['for interrupt procs']),
+    ('interrupt proc t() stack(w, 0x400) { }', ['a word in the code segment']),
+    ('data cs word s; interrupt proc t() stack(s, bx) { }', ['top of the stack is a constant']),
+    ('proc t() { asm "stc"; if (carry) { ax = 0; } }', ['does not set the flags']) if False else
+    ('proc t() { asm "nop" writes(ax); if (carry) { ax = 0; } }', ['does not declare writes(flags)']),
+    ('proc t() { int 0x10 (out: ax); if (carry) { ax = 0; } }', ['does not give back the flags']),
     # group A: subs, calls, entry routines, data, mul and div, adc, strings
     ('sub t(in: si; out: ax) { bx = si; }', ['output', 'may not be set']),
     ('sub s(clobbers: bx) { bx = 1; } proc t() { var p: bx; p = 1; call s; }', ['where variable p lives']),
@@ -315,6 +365,13 @@ WRONG = [
 ]
 # mistakes found by following the jumps, on code that sets nothing first
 WRONG_FLOW = [
+    ('proc t() { asm "nop" reads(ax); }', ['asm reads ah, al, which may not be set']),
+    ('proc t() { asm "nop" writes(bx); ax = cx; }', ['ch, cl may be read before']),
+    ('proc t() { asm "nop" reads(flags); }', ['asm reads cf']),
+    ('proc t() { pushf; popf; }', ['direction flag may still be set']),
+    ('proc t() { bx = 1; int 0x21; ax = bx; }', ['bh, bl may be read before']),
+    ('interrupt proc t() { int 0x10 (in: ax); }', ['its input ah, al may not be set']),
+    ('proc t() { pushf; }', ['still pushed']),
     ('sub s(in: si; out: ax) { ax = si; } proc t() { call s; }', ['its input si may not be set']),
     ('sub s(clobbers: bx) { bx = 1; } proc t() { bx = 1; call s; ax = bx; }', ['bh, bl may be read before']),
     ('sub s(in: al; es: set; clobbers: di) { di = 0; cld; stosb; } proc t() { al = 1; call s; }', ['expects es set']),
@@ -368,6 +425,16 @@ WRONG_FLOW = [
 ]
 # right code that the flow checks must accept
 RIGHT_FLOW = [
+    'proc t() { std; int 0x10 (clobbers: ax); cld; }',
+    'proc t() { ax = 1; asm "movw %ax, %bx" reads(ax) writes(bx); cx = bx; }',
+    'proc t() { asm "stc" writes(flags); if (carry) { ax = 0; } }',
+    'proc t() { int 0x16 (in: ax; out: ax, flags); if (zero) { ax = 0; } }' if False else
+    'proc t() { ax = 0x100; int 0x16 (in: ax; out: ax, flags); if (zero) { ax = 0; } }',
+    'proc t() { ax = 1; ax += 1; pushf; ax += 1; popf; if (carry) { ax = 0; } cld; }',
+    'entry t() { pushf; popf; iret; }',
+    'entry t() { hlt; iret; }',
+    'data cs word s; interrupt proc t() stack(s, 0x400) { ds = data; w[0] += 1; }',
+    'data cs word s; data cs word top; extern cs far old; interrupt proc t() stack(s, top) { goto far old; }',
     'sub s(in: si; out: ax; clobbers: bx) { bx = si; ax = bx; } proc t() { si = 1; call s; dx = ax; }',
     'sub s(in: si; out: ax, flags) { ax = si; ax += 1; } proc t() { si = 1; call s; if (carry) { ax = 0; } }',
     'extern far fp; proc t() { push(ds); call far fp; pop(ds); ax = w[0]; }',
@@ -421,6 +488,14 @@ def main():
         if got != want:
             bad += 1
             print('FAIL', src, '\n  want', want, '\n  got ', got)
+    for src, model, want in FULL_M:
+        try:
+            got = full_code(src, model=model)
+        except a88.Err as e:
+            got = ['error: ' + str(e)]
+        if got != want:
+            bad += 1
+            print('FAIL', src, model, '\n  want', want, '\n  got ', got)
     for src, label, want in DATA:
         try:
             got = data_lines(src, label)
@@ -472,7 +547,7 @@ def main():
         except a88.Err as e:
             bad += 1
             print('FAIL (should accept)', src2, '->', e)
-    n = len(SAME) + len(SAME_186) + len(ISR) + len(FULL) + len(DATA) + len(AUTO) + len(FLOW_RAW) + len(WRONG) + len(WRONG_FLOW) + len(RIGHT_FLOW)
+    n = len(SAME) + len(SAME_186) + len(ISR) + len(FULL) + len(FULL_M) + len(DATA) + len(AUTO) + len(FLOW_RAW) + len(WRONG) + len(WRONG_FLOW) + len(RIGHT_FLOW)
     print('%d of %d tests passed' % (n - bad, n))
     sys.exit(1 if bad else 0)
 

@@ -560,4 +560,15 @@
   sources without these is unchanged. Tested: `test.py` (219), 19 more
   planted mistakes (45, all found), random routines with all of these on
   MartyPC and 86Box (XT, XT with V20), 6,000 more broken sources.
+- a88, the emulator's requests 9 to 12 and 17: `int n` with a contract;
+  `pushf`, `popf`, `hlt`, `iret` (in entry routines); `asm` with
+  `reads(...)` and `writes(...)`, checked around it and saved by
+  interrupt procs only as declared; `stack(seg, top)` for an interrupt
+  proc's own stack (ss and sp kept in the code segment, loaded and given
+  back one right after the other); `-mflat`, one segment, a table of
+  entries at offsets 3k, far procs setting ds, assembled without
+  --32-segelf (flat.ld, flatmod.py). Tested with test.py (260), 12 more
+  planted mistakes (57, all found), fuzz.py with all of them (FZFLAT=1
+  for flat modules), on MartyPC, 86Box (XT to 386) and QEMU. t86.py no
+  longer fails when 86Box closes before answering its last quit.
 

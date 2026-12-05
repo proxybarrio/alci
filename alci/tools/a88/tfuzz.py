@@ -30,7 +30,8 @@ VOCAB = (a88.R16 + a88.R8 + a88.SEG +
           'std', 'carry', 'zero', 'sign', 'overflow', 's', 'asm', 'x', 'y', 'n', 'buf', 'L1', 'L2',
           'interrupt', 'in', 'out', 'data', 'dx', 'arg', 'sub', 'entry', 'call', 'like', 'clobbers', 'other',
           'any', 'set', 'mul', 'imul', 'div', 'idiv', 'repe_cmpsb', 'repne_scasw', 'cmpsw', 'scasb', 'cs', 'ss',
-          '-', 'as', 'int', 'fz_subs', 's0', 's1', 'fz_cw',
+          '-', 'as', 'int', 'fz_subs', 's0', 's1', 'fz_cw', 'pushf', 'popf', 'hlt', 'iret', 'stack', 'reads',
+          'writes', 'flags', 'fz_ss', 'fz_stk',
           '{', '}', '(', ')', '[', ']', ';', ',', ':', '=', '+=', '-=', '&=', '|=', '^=', '<<=', '>>=', '==',
           '!=', '<=', '>=', '<', '>', '&&', '||', '++', '--', '<<', '>>', '+', '-', '&', '|', '^', '~', '!',
           '*', '0', '1', '7', '8', '255', '256', '65535', '65536', '0x8000', "'a'", '"nop"'])
@@ -87,7 +88,7 @@ def one(src, cpu, model):
             b = a88.A88(a88.lex(src, 't.a88'), 't.a88', c, model, suf, tag)
             b.program()
             builds.append(b)
-        text = a88.near_jumps(a88.assemble(builds, model), AS)
+        text = a88.near_jumps(a88.assemble(builds, model), AS, flat=model == 'flat')
     except a88.Err:
         signal.alarm(0)
         return 'refused'
@@ -102,7 +103,8 @@ def one(src, cpu, model):
     signal.alarm(0)
     with tempfile.TemporaryDirectory() as d:
         open(d + '/t.s', 'w').write(text)
-        r = subprocess.run([AS, '--32-segelf', '-o', d + '/t.o', d + '/t.s'], capture_output=True, text=True)
+        r = subprocess.run([AS] + ([] if model == 'flat' else ['--32-segelf']) + ['-o', d + '/t.o', d + '/t.s'],
+                           capture_output=True, text=True)
         errs = [l for l in r.stderr.split('\n') if 'Error' in l]
         if r.returncode or errs:
             return 'assembler: ' + (errs[0] if errs else r.stderr.strip()[:200])
@@ -126,7 +128,7 @@ def main():
             base = rng.choice(corpus)
             src = mutate(rng, a88.lex(base, 'c'))
         cpu = rng.choice(['8088', '186', 'auto'])
-        model = rng.choice(['small', 'medium'])
+        model = rng.choice(['small', 'medium', 'flat'])
         r = one(src, cpu, model)
         key = r if r in ('refused', 'accepted') else 'FAILURE'
         counts[key] = counts.get(key, 0) + 1

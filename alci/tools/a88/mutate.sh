@@ -23,12 +23,13 @@ for m in ${ONLY:-$(ls $M | grep -v '\.')}; do
     echo "$m: found building the langbench kernels"
     continue
   fi
-  isr=; case $m in isr-*) isr=1;; esac     # interrupt procs: the fuzz runs in that mode
-  r=$(FZISR=$isr ONLY8088=$QUICK OUT=$M/$m.fz bash $M/$m/fuzzrun.sh 1 100 24 2>&1; FZISR=$isr ONLY8088=$QUICK OUT=$M/$m.fz bash $M/$m/fuzzrun.sh 2 100 24 2>&1)
-  if echo "$r" | QUICK=$QUICK python3 -c '
+  # interrupt procs and flat modules: the fuzz runs in that mode
+  isr=; flat=; case $m in isr-*|stack-*) isr=1;; flat-*) flat=1;; esac
+  r=$(FZISR=$isr FZFLAT=$flat ONLY8088=$QUICK OUT=$M/$m.fz bash $M/$m/fuzzrun.sh 1 100 24 2>&1; FZISR=$isr FZFLAT=$flat ONLY8088=$QUICK OUT=$M/$m.fz bash $M/$m/fuzzrun.sh 2 100 24 2>&1)
+  if echo "$r" | QUICK=$QUICK FLAT=$flat python3 -c '
 import os, re, sys
 r = sys.stdin.read()
-want = 2 if os.environ.get("QUICK") else 14     # verdict lines: per seed 1 (quick), or 3 on the 8088 and 4 on the V20
+want = 2 if os.environ.get("QUICK") else 10 if os.environ.get("FLAT") else 14     # verdict lines: per seed 1 (quick), or 3 on the 8088 and 4 on the V20 (flat: 2 and 3)
 got = len(re.findall(r"fuzz [a-z0-9-]+ seed", r))
 bad = re.search(r"[1-9][0-9]* wrong|[1-9][0-9]* kept|rror", r) or \
     re.search(r"8088: fuzz auto.*chose 186", r) or re.search(r"V20: +fuzz auto.*chose 8088", r) or \

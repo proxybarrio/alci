@@ -112,7 +112,9 @@ class Gen:
         kinds = ['assign', 'assign', 'op', 'op', 'op', 'chain', 'unary', 'incdec', 'shift', 'shiftcl',
                  'store', 'storeop', 'index', 'swap', 'pushpop', 'flagif',
                  'lahf', 'sext', 'far', 'far', 'macro', 'repeat2', 'table',
-                 'adc', 'adc', 'mul', 'mul', 'div', 'div', 'datas']
+                 'adc', 'adc', 'mul', 'mul', 'div', 'div', 'datas', 'flagsave', 'asm', 'asm']
+        if not ISR:                     # a handler of ours on FZVEC (in ISR mode that is the routines)
+            kinds += ['int']
         if self.subs:
             kinds += ['call', 'call']
         if budget > 1 and self.depth < DEPTH:
@@ -1010,6 +1012,103 @@ class Gen:
         return run
 
 
+    # -- group B: int, pushf and popf, asm with its effects
+
+    def s_int(self, locked, budget):
+        """int FZVEC: fz_h, an interrupt proc of the same file, adds one to
+        buf[60]; nothing else changes, the flags are taken as lost"""
+        self.emit('int 0x%x ();' % FZVEC)
+
+        def run(m):
+            m.buf[60] = (m.buf[60] + 1) & 0xff
+            m.cf = m.zf = m.sf = m.pf = m.af = None
+        return run
+
+    def s_flagsave(self, locked, budget):
+        """x op= y; pushf; z op= w; popf; if(flag) {...}; cld: the flags of
+        the first operation, kept across the second"""
+        g = self.g
+        w = g.choice([8, 16])
+        d1, d2 = self.dst(w, locked), self.dst(w, locked)
+        if not d1 or not d2:
+            return lambda m: None
+        op1, op2 = g.choice('+-&|^'), g.choice('+-&|^')
+        s1, s2 = self.src(w, locked), self.src(w, locked)
+        flag = g.choice(['carry', 'zero', 'sign'])
+        bw = g.choice([8, 16])
+        bd = self.dst(bw, locked) or ('al' if bw == 8 else 'ax')
+        bop = g.choice('+-&|^')
+        bs = self.src(bw, locked)
+        self.emit('%s %s= %s;' % (d1, op1, s1[0]))
+        self.emit('pushf;')
+        self.emit('%s %s= %s;' % (d2, op2, s2[0]))
+        self.emit('popf;')
+        self.emit('if(%s) {' % flag)
+        self.emit('  %s %s= %s;' % (bd, bop, bs[0]))       # no strings: the direction flag is not known here
+        self.emit('}')
+        self.emit('cld;')
+
+        def run(m, d1=d1, d2=d2, op1=op1, op2=op2, s1=s1, s2=s2, w=w):
+            m.set(d1, self.arith(m, op1, m.get(d1), s1[1](m), w))
+            kept = (m.cf, m.zf, m.sf, m.pf, m.af)
+            m.set(d2, self.arith(m, op2, m.get(d2), s2[1](m), w))
+            m.cf, m.zf, m.sf, m.pf, m.af = kept
+            if {'carry': m.cf, 'zero': m.zf, 'sign': m.sf}[flag]:
+                m.set(bd, self.arith(m, bop, m.get(bd), bs[1](m), bw))
+        return run
+
+    ASMS = [
+        # (text, reads, writes, model): a and b two different registers
+        ('movw %%%(a)s, %%%(b)s', 'a', 'b', lambda m, a, b: m.set(b, m.get(a))),
+        ('xchgw %%%(a)s, %%%(b)s', 'ab', 'ab', lambda m, a, b: (lambda x, y: (m.set(a, y), m.set(b, x)))(m.get(a), m.get(b))),
+        ('addw %%%(a)s, %%%(b)s', 'ab', 'bf', None),
+        ('notw %%%(b)s\\nnegw %%%(b)s', 'b', 'bf', None),
+    ]
+
+    def s_asm(self, locked, budget):
+        """a line or two of assembly with its effects declared"""
+        g = self.g
+        regs = [r for r in W16 if not (UNITS[r] & locked)]
+        if len(regs) < 2:
+            return lambda m: None
+        k = g.randrange(len(self.ASMS))
+        text, rd, wr, model = self.ASMS[k]
+        a = g.choice(W16)
+        b = g.choice([r for r in regs if r != a])
+        if 'a' in wr and a not in regs:
+            a = g.choice([r for r in regs if r != b])
+        names = {'a': a, 'b': b, 'f': 'flags'}
+        reads = ', '.join(names[c] for c in rd)
+        writes = ', '.join(names[c] for c in wr)
+        self.emit('asm "%s" reads(%s) writes(%s);' % (text % {'a': a, 'b': b}, reads, writes))
+        flag = None
+        if 'f' in wr and g.random() < 0.5:
+            flag = g.choice(['carry', 'zero', 'sign'])
+            bd = self.dst(16, locked | UNITS[b]) or None
+            if bd:
+                self.emit('if(%s) {' % flag)
+                self.emit('  %s += 1;' % bd)
+                self.emit('}')
+            else:
+                flag = None
+
+        def run(m, k=k, a=a, b=b, flag=flag, bd=(bd if flag else None)):
+            if k in (0, 1):
+                self.ASMS[k][3](m, a, b)
+            elif k == 2:
+                m.set(b, self.arith(m, '+', m.get(b), m.get(a), 16))
+            else:
+                x = (~m.get(b)) & 0xffff
+                r = (-x) & 0xffff
+                m.cf, m.zf, m.sf = int(x != 0), int(r == 0), r >> 15
+                m.pf, m.af = int(bin(r & 0xff).count('1') % 2 == 0), None
+                m.set(b, r)
+            if flag and {'carry': m.cf, 'zero': m.zf, 'sign': m.sf}[flag]:
+                m.set(bd, (m.get(bd) + 1) & 0xffff)
+        return run
+
+
+FZVEC = int(os.environ.get('FZVEC', '0xf0'), 0)
 FZ_CW = [0x1234, 0x8000, 0xffff, 0, 0x7f80, 0x00ff, 0xa55a, 0x0001]
 FZ_DB = [0, 1, 0x7f, 0x80, 0xff, 0x55, 0xaa, 3, 9, 0x10, 0x20, 0x40, 0xfe, 0x81, 0x33, 0xcc]
 
@@ -1022,13 +1121,20 @@ def rnd_stream(seed):
 
 def make(seed, nprocs, cases, out, cpu):
     rng = random.Random(seed)
-    src = ['// generated by fuzz.py, seed %d' % seed,
-           'extern byte buf[];', 'extern word res[];', 'extern far fp;'] + \
+    if FLAT:                    # the module holds its own memory
+        head = ['data byte buf[%d];' % BUF, 'data byte buf2[%d];' % BUF, 'data word res[6];', 'data word fp[2];']
+    else:
+        head = ['extern byte buf[];', 'extern word res[];', 'extern far fp;']
+    src = ['// generated by fuzz.py, seed %d' % seed] + head + \
         (['extern word arg[];'] if ISR else []) + ['']
     src += ['macro %s { %s }' % (n, t) for n, (t, u) in sorted(Gen.MACROS.items())] + ['']
     src += ['data cs word fz_cw[8] = {%s};' % ', '.join('0x%x' % v for v in FZ_CW),
             'data byte fz_db[16] = {%s};' % ', '.join('0x%x' % v for v in FZ_DB),
             'data cs word fz_cv[4];', '']
+    if not ISR:     # the handler that int FZVEC reaches (the driver puts it on the vector)
+        src += ['interrupt proc fz_h()\n{\n  ds = data;\n  buf[60] += 1;\n}\n']
+    else:           # an own stack for half the routines, in the program's data
+        src += ['data cs word fz_ss;', 'data word fz_stk[256];', 'proc fz_setss()\n{\n  fz_ss = ds;\n}\n']
     # subs: every register an input; some outputs, some clobbered, the
     # rest kept (a88 saves what they write)
     subs = []
@@ -1079,7 +1185,10 @@ def make(seed, nprocs, cases, out, cpu):
         fs = [g.stmt(set(), BUDGET) for _ in range(rng.randint(*STMTS))]
         for k, r in enumerate(W16):
             g.emit('word res[%d] = %s;' % (2 * k, r))
-        src.append(('interrupt proc f%d()\n{' if ISR else 'proc f%d(word a, word b)\n{') % i)
+        if ISR and rng.random() < 0.5:
+            src.append('interrupt proc f%d() stack(fz_ss, &fz_stk + 512)\n{' % i)
+        else:
+            src.append(('interrupt proc f%d()\n{' if ISR else 'proc f%d(word a, word b)\n{') % i)
         src += g.lines
         src.append('}\n')
 
@@ -1111,6 +1220,7 @@ def make(seed, nprocs, cases, out, cpu):
          '#ifdef A88_AUTO', 'extern unsigned char a88_cpu186;', 'unsigned a88_init(void);', '#endif',
          'unsigned char buf[%d];' % BUF, 'unsigned char buf2[%d];' % BUF,
          'unsigned char __far *fp;', 'unsigned short res[6];']
+    c += ['#ifndef VEC', '#define VEC 0xf0', '#endif', 'void fz_h(void);', 'void fz_h_keepds(void);']
     c += ['void f%d(unsigned short, unsigned short);' % i for i in range(nprocs)]
     c.append('static void (*const fs[])(unsigned short, unsigned short) = {%s};' %
              ', '.join('f%d' % i for i in range(nprocs)))
@@ -1125,6 +1235,18 @@ int main(void)
   unsigned short ds;
   __asm__ ("mov %%%%ds,%%0" : "=r" (ds));
   fp = (unsigned char __far *)(((unsigned long)ds << 16) | (unsigned short)buf2);
+  {     /* fz_h on VEC, for int VEC in the routines */
+    unsigned short __far *vec = (unsigned short __far *)(VEC * 4UL);
+#ifdef __IA16_CMODEL_MEDIUM__
+    unsigned long fa = (unsigned long)fz_h;
+    vec[0] = (unsigned short)fa; vec[1] = (unsigned short)(fa >> 16);
+#else
+    unsigned short cs;
+    __asm__ ("mov %%%%cs,%%0" : "=r" (cs));
+    vec[0] = (unsigned short)fz_h; vec[1] = cs;
+#endif
+    fz_h_keepds();
+  }
 #ifdef A88_AUTO
   cpu = a88_init() ? 186 : 8088;
 #endif
@@ -1154,7 +1276,88 @@ int main(void)
 }''' % (nprocs, cases, BUF, BUF, BUF, BUF, cpu, seed, cases, nprocs))
     if ISR:
         c = isr_driver(c, nprocs, cases, cpu, seed)
+    if FLAT:
+        c = flat_driver(c, nprocs, cases, cpu, seed)
     open(out + '/fzmain.c', 'w').write('\n'.join(c) + '\n')
+
+
+def flat_driver(c, nprocs, cases, cpu, seed):
+    """the driver for a flat module (a88 -mflat): fuzzrun.sh links the
+    module and includes its bytes and offsets (flatmod.py) before this
+    file; it runs where it is, on a paragraph of the program's data; its entries
+    are called far (proc k at 3 * k, a88_init after them under -mauto),
+    and its own memory is filled and hashed through a far pointer"""
+    head = ['/* generated by fuzz.py, seed %d: flat module */' % seed, '#include <stdio.h>', '#include <string.h>',
+            '#ifndef VEC', '#define VEC 0xf0', '#endif']
+    head.append([l for l in c if l.startswith('static const unsigned short want[]')][0])
+    head.append('''static unsigned short fptr[2] __attribute__((used));
+static unsigned short ga __attribute__((used)), gb __attribute__((used)), sv[8] __attribute__((used));
+static unsigned short seed;
+static unsigned short rnd(void) { seed = seed * 25173 + 13849; return seed; }
+/* the call and the registers around it in one piece of assembly, so
+   that nothing the compiler adds comes between them; everything through
+   ss, which is the program's data: ds may hold the module's segment here,
+   as the compiler loads it to reach the module's memory; for the call ds
+   is set to the program's data, as a C caller has it, so that the module
+   must set its own, and the compiler's ds comes back after */
+static unsigned short callf(unsigned k, unsigned short a, unsigned short b)
+{
+  unsigned short r;
+  fptr[0] = 3 * k;
+  ga = a;
+  gb = b;
+  __asm__ volatile ("mov %%%%si,%%%%ss:sv\\n\\tmov %%%%di,%%%%ss:sv+2\\n\\tmov %%%%es,%%%%ss:sv+4\\n\\t"
+                    "push %%%%ds\\n\\tpush %%%%ss\\n\\tpop %%%%ds\\n\\t"
+                    "mov %%%%ds,%%%%ss:sv+6\\n\\tpushw %%%%ss:gb\\n\\tpushw %%%%ss:ga\\n\\tlcall *%%%%ss:fptr\\n\\taddw $4,%%%%sp\\n\\t"
+                    "mov %%%%si,%%%%ss:sv+8\\n\\tmov %%%%di,%%%%ss:sv+10\\n\\tmov %%%%es,%%%%ss:sv+12\\n\\t"
+                    "mov %%%%ds,%%%%ss:sv+14\\n\\tpop %%%%ds\\n\\tmov %%%%ax,%%0"
+                    : "=m" (r) : : "ax", "bx", "cx", "dx", "memory");
+  return r;
+}
+int main(void)
+{
+  unsigned i, k, j, bad = 0, kept = 0;
+  unsigned short h, ds, seg, loc;
+  unsigned cpu = 0;
+  unsigned char __far *m;
+  __asm__ ("mov %%%%ds,%%0" : "=r" (ds));
+  loc = (unsigned short)fzmod;          /* on a paragraph: the module runs where it is */
+  if(loc & 15) { printf("fuzz: module not on a paragraph\\n"); return 1; }
+  seg = ds + (loc >> 4);
+  fptr[1] = seg;
+  m = (unsigned char __far *)((unsigned long)seg << 16);
+  *(unsigned short __far *)(m + FZMOD_OFF_fp) = FZMOD_OFF_buf2;
+  *(unsigned short __far *)(m + FZMOD_OFF_fp + 2) = seg;
+  {     /* fz_h, in the module, on VEC */
+    unsigned short __far *vec = (unsigned short __far *)(VEC * 4UL);
+    vec[0] = FZMOD_OFF_fz_h; vec[1] = seg;
+  }
+#ifdef A88_AUTO
+  cpu = callf(%d, 0, 0) ? 186 : 8088;
+#endif
+  for(i = 0; i < %d; ++i) {
+    h = 0;
+    seed = i * 7 + 1;
+    for(k = 0; k < %d; ++k) {
+      unsigned short a = rnd(), b = rnd();
+      for(j = 0; j < %d; ++j) m[FZMOD_OFF_buf + j] = rnd() >> 8;
+      for(j = 0; j < %d; ++j) m[FZMOD_OFF_buf2 + j] = rnd() >> 8;
+      for(j = 0; j < 12; ++j) m[FZMOD_OFF_res + j] = 0;
+      callf(i, a, b);
+      if(sv[0] != sv[4] || sv[1] != sv[5] || sv[2] != sv[6] || sv[3] != sv[7]) ++kept;
+      for(j = 0; j < 6; ++j) h = (h << 1 | h >> 15) ^ *(unsigned short __far *)(m + FZMOD_OFF_res + 2 * j);
+      for(j = 0; j < %d; ++j) h = (h << 1 | h >> 15) ^ m[FZMOD_OFF_buf + j];
+      for(j = 0; j < %d; ++j) h = (h << 1 | h >> 15) ^ m[FZMOD_OFF_buf2 + j];
+    }
+    if(h != want[i]) {
+      printf("FAIL f%%u %%04x want %%04x\\n", i, h, want[i]);
+      ++bad;
+    }
+  }
+  printf("fuzz %s seed %d: %%u x %d, %%u wrong, %%u kept faults, chose %%u\\n", %d, bad, kept, cpu);
+  return 0;
+}''' % (nprocs, nprocs, cases, BUF, BUF, BUF, BUF, cpu + '-flat', seed, cases, nprocs))
+    return head
 
 
 def isr_driver(c, nprocs, cases, cpu, seed):
@@ -1165,6 +1368,7 @@ def isr_driver(c, nprocs, cases, cpu, seed):
     head = c[:c.index('unsigned short res[6];') + 1]
     head += ['#ifndef VEC', '#define VEC 0xf0', '#endif',     # fuzzrun.sh gives each build its own
              'unsigned short arg[2];', 'void isr_call(unsigned short *, unsigned short *);']
+    head += ['void fz_setss(void);']
     head += ['void f%d(void); void f%d_keepds(void);' % (i, i) for i in range(nprocs)]
     head.append('static void (*const fs[])(void) = {%s};' % ', '.join('f%d' % i for i in range(nprocs)))
     head.append('static void (*const keep[])(void) = {%s};' % ', '.join('f%d_keepds' % i for i in range(nprocs)))
@@ -1186,6 +1390,7 @@ int main(void)
 #ifdef A88_AUTO
   cpu = a88_init() ? 186 : 8088;
 #endif
+  fz_setss();               /* the own stack's segment: the program's data */
   for(i = 0; i < %d; ++i) keep[i]();
   for(i = 0; i < %d; ++i) {
 #ifdef __IA16_CMODEL_MEDIUM__
@@ -1224,6 +1429,8 @@ int main(void)
 
 # FZISR=1: the routines are interrupt procs (see isr_driver)
 ISR = bool(os.environ.get('FZISR'))
+# FZFLAT=1: the routines in a flat module (a88 -mflat), see flat_driver
+FLAT = bool(os.environ.get('FZFLAT'))
 ARGN = {'a': 'word arg[0]', 'b': 'word arg[2]'} if ISR else {'a': 'a', 'b': 'b'}
 # the size knobs, for the extreme runs (fuzzrun.sh passes them through)
 DEPTH = int(os.environ.get('FZDEPTH', 3))
