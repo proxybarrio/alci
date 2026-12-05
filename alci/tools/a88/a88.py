@@ -144,6 +144,8 @@ class Proc:
         self.raw = set()        # body lines from asm "..."
         self.defined = set()    # labels placed
         self.flags_from = -1    # body length after a statement whose flags mislead
+        self.isr = False        # an interrupt proc: everything saved, iret
+        self.dsk = False        # uses ds = data (the cell kept in the code segment)
 
 
 class A88:
@@ -153,6 +155,7 @@ class A88:
         self.t = toks
         self.i = 0
         self.expanding = []             # the macros being expanded, innermost last
+        self.isrs = set()               # names of the interrupt procs
         self.fname = fname
         self.cpu = cpu
         self.consts = {}
@@ -258,8 +261,12 @@ class A88:
                 self.macros[n] = toks
             elif w == 'proc':
                 self.proc()
+            elif w == 'interrupt':
+                if self.ident() != 'proc':
+                    self.err('interrupt is followed by proc')
+                self.proc(isr=True)
             else:
-                self.err('expected const, extern, macro or proc, found %r' % w)
+                self.err('expected const, extern, macro, proc or interrupt proc, found %r' % w)
         return self.finish()
 
     def cexpr(self):
@@ -357,11 +364,17 @@ class A88:
             (tok[1] in ('-', '~', '(') and tok[0] == 'op')
 
     # -- procedures
-    def proc(self):
+    def proc(self, isr=False):
         name = self.ident()
-        p = self.p = Proc(name + self.suffix)
+        # an interrupt proc is built once, from the 8088 build: under -mauto
+        # a stub would have to read a88_cpu186 through ds, which an
+        # interrupt does not set
+        p = self.p = Proc(name if isr else name + self.suffix)
         p.base = name
+        p.isr = isr
         self.take('(')
+        if isr and not self.at(')'):
+            self.err('an interrupt proc takes no arguments')
         off = 6 if self.model == 'medium' else 4      # a far call pushes cs too
         while not self.at(')'):
             ty = self.ident()
@@ -775,6 +788,49 @@ class A88:
         w = self.peek()[1]
         if self.peek()[0] != 'id':
             return False
+        if w == 'ds' and self.at('=', 1) and self.peek(2)[0] == 'id' and self.peek(2)[1] == 'data' \
+                and self.at(';', 3):
+            if not self.p.isr:
+                self.err('ds = data is for interrupt procs (in a proc, ds already holds the data)')
+            for _ in range(4):
+                self.take()
+            self.p.dsk = True
+            self.wrote(['ds'])
+            self.emit('movw\t%%cs:%s__dsk,\t%%ds' % self.p.name)
+            return True
+        if w in ('in', 'out') and self.at('(', 1):
+            self.take()
+            self.take('(')
+            ops = [self.operand()]
+            while self.at(','):
+                self.take(',')
+                ops.append(self.operand())
+            self.take(')')
+            self.take(';')
+            if len(ops) != 2:
+                self.err('%s takes two operands' % w)
+            data, port = (ops[0], ops[1]) if w == 'in' else (ops[1], ops[0])
+            if not (data.kind == 'reg' and data.reg in ('al', 'ax')):
+                self.err('%s moves al or ax' % w)
+            if port.kind == 'reg':
+                if port.reg != 'dx':
+                    self.err('a port is a number from 0 to 255 or dx')
+                pt = '%dx'
+            else:
+                try:
+                    k = int(port.text, 0) if port.kind == 'imm' else -1
+                except ValueError:
+                    k = -1
+                if not 0 <= k <= 255:
+                    self.err('a port is a number from 0 to 255 or dx')
+                pt = '$%d' % k
+            sz = 'b' if data.reg == 'al' else 'w'
+            if w == 'in':
+                self.wrote([data.reg])
+                self.emit('in%s\t%s,\t%%%s' % (sz, pt, data.reg))
+            else:
+                self.emit('out%s\t%%%s,\t%s' % (sz, data.reg, pt))
+            return True
         if w in self.INTR and self.at(';', 1):
             self.take()
             self.take(';')
@@ -1217,9 +1273,13 @@ class A88:
                     raise Err('%s: table %s names label %s, which %s does not have' % (self.fname, n, lab, p.name))
         try:
             self.warnings += ['%s: %s' % (self.fname, w) for w in
-                              flow.check(p.body, p.src, p.raw, tabs, '.Lret_' + p.name, p.name)]
+                              flow.check(p.body, p.src, p.raw, tabs, '.Lret_' + p.name, p.name, isr=p.isr)]
         except flow.FlowErr as e:
             raise Err('%s: %s: %s' % (self.fname, p.name, e))
+        if p.isr:
+            if self.suffix == '__186':
+                return                  # built once, from the 8088 build (see proc)
+            return self.finish_isr(p)
         save = [r for r in KEPT if r in p.written]
         o = []
         o.append('\t.arch\t%s' % ('i8086,nojumps' if self.cpu == '8088' else 'i186,nojumps'))
@@ -1237,6 +1297,12 @@ class A88:
         o.append('\tpopw\t%bp')
         o.append('\tlret' if self.model == 'medium' else '\tret')
         o.append('\t.size\t%s, .-%s' % (p.name, p.name))
+        self.put_tables(p, o)
+        self.pieces.append((p.base, o))
+
+    def put_tables(self, p, o):
+        """the jump tables of p: in the medium model after the routine (read
+        through cs, in the routine's segment), otherwise in .data"""
         tab = []
         for n, d, ent in p.tables:
             tab.append('\t.p2align\t1')
@@ -1244,9 +1310,48 @@ class A88:
             for k in range(256):
                 tab.append('\t.word\t%s' % p.labels[ent.get(k, d)])
         if self.model == 'medium':
-            o += tab                    # read through cs, in the routine's segment
+            o += tab
         else:
             self.data += tab
+
+    def finish_isr(self, p):
+        """an interrupt proc: every register it may change is pushed on
+        entry and popped before iret (the flags come back with iret). What
+        it may change: the registers its statements write, and those the
+        flow checks see written by the instructions; asm lines may change
+        anything, so with one everything is saved"""
+        wr = set(p.written)
+        allregs = ['ax', 'bx', 'cx', 'dx', 'si', 'di', 'bp', 'ds', 'es']
+        for i, l in enumerate(p.body):
+            if l.endswith(':') and not l.startswith('\t'):
+                continue
+            if i in p.raw:
+                wr |= set(allregs)
+                continue
+            Wr = flow.effects(l)[1]
+            for r in allregs:
+                if flow.units(r) & Wr:
+                    wr.add(r)
+        save = [r for r in allregs if r in wr]
+        o = ['\t.arch\t%s' % ('i8086,nojumps' if self.cpu == '8088' else 'i186,nojumps'),
+             '\t.global\t%s' % p.name, '\t.type\t%s, @function' % p.name,
+             '%s:' % p.name]
+        o += ['\tpushw\t%%%s' % r for r in save]
+        o += p.body
+        o.append('.Lret_%s:' % p.name)
+        o += ['\tpopw\t%%%s' % r for r in reversed(save)]
+        o.append('\tiret')
+        o.append('\t.size\t%s, .-%s' % (p.name, p.name))
+        if p.dsk:
+            # the data segment, kept in the code segment where the interrupt
+            # can reach it; <name>_keepds(), called from C, stores it there
+            ret = 'lret' if self.model == 'medium' else 'ret'
+            o += ['\t.p2align\t1', '%s__dsk:' % p.name, '\t.word\t0',
+                  '\t.global\t%s_keepds' % p.base, '\t.type\t%s_keepds, @function' % p.base,
+                  '%s_keepds:' % p.base, '\tmovw\t%%ds,\t%%cs:%s__dsk' % p.name, '\t%s' % ret,
+                  '\t.size\t%s_keepds, .-%s_keepds' % (p.base, p.base)]
+        self.put_tables(p, o)
+        self.isrs.add(p.base)
         self.pieces.append((p.base, o))
 
     def finish(self):
@@ -1266,14 +1371,15 @@ def assemble(builds, model):
     8088 build runs, which works on every CPU"""
     out = ['\t.code16']
     data = []
-    for k, (name, lines) in enumerate(builds[0].pieces):
+    other = dict(builds[1].pieces) if len(builds) == 2 else {}
+    for name, lines in builds[0].pieces:
         out.append(section(model, name))
-        if len(builds) == 2:
+        if len(builds) == 2 and name not in builds[0].isrs:
             out += ['\t.arch\ti8086,nojumps', '\t.global\t%s' % name, '\t.type\t%s, @function' % name,
                     '%s:' % name, '\tcmpb\t$0,\ta88_cpu186', '\tje\t%s%s' % (name, builds[0].suffix),
                     '\tjmp\t%s%s' % (name, builds[1].suffix), '\t.size\t%s, .-%s' % (name, name)]
             out += lines
-            out += builds[1].pieces[k][1]
+            out += other[name]
         else:
             out += lines
     for b in builds:

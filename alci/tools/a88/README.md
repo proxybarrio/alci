@@ -112,6 +112,7 @@ Statements:
     loop { }   (cx times; none when cx is 0)    forever { }    repeat 8 as r { }
     break;  continue;  return;  goto label;  goto table[bx];  label:
     table ops default other { 0x01: op01, 0x20: op20 }
+    in(al, 0x60);  in(ax, dx);  out(0x20, al);  out(dx, ax);   // ports: 0 to 255, or dx
     asm "raw assembly";
 
 Shifts by a constant become that many shifts by one on the 8088 (a
@@ -128,6 +129,33 @@ joined by `&&` and `||`. A flag condition is refused when the statement
 before does not set that flag as its meaning says: after a label, after
 a move, `carry` after `++`/`--`, `overflow` after a logic operation, any
 flag after a word shifted by 8 (a byte move).
+
+Interrupt procs:
+
+    extern word ticks;
+    interrupt proc tick()       // no arguments; ends with IRET
+    {
+      ds = data;                // the program's data segment
+      ticks += 1;
+      al = 0x20;
+      out(0x20, al);
+    }
+
+An interrupt proc pushes, on entry, every register it may change and
+pops them before `IRET`. It finds them from its statements and from the
+instructions they become. With an `asm` line, it pushes all of them. The
+flags come back with `IRET`. Nothing is known on entry: the registers,
+`ds`, `es` and the direction flag are as the interrupted code left them.
+So memory through `ds` (C variables, `[bx]`, `lods`, `movs`, a jump
+table in the small model) is refused before `ds = data`, and a string
+instruction before `cld`. `ds = data` loads the data segment from a word
+kept in the code segment. C stores it there by calling `tick_keepds()`
+once, before the interrupt can happen. Under `-mauto` an interrupt proc
+is built once, from the 8088 build: a stub choosing the build would have
+to read through `ds`. One caveat for ELKS: the word lives in the code,
+and two copies of the same program running at once share their code,
+so the second copy's `keepds` overwrites the first one's. An interrupt
+proc is for one program owning an interrupt at a time.
 
 ## Flow checks
 
@@ -149,7 +177,7 @@ Lines written with `asm "..."` are not checked, and a warning says so.
 
 ## How it is tested
 
-- `test.py`: 79 small programs and the exact instructions each must
+- `test.py`: 111 small programs and the exact instructions each must
   become, the mistakes the translator must refuse, and right code the
   flow checks must accept.
 - `fuzz.py` and `fuzzrun.sh`: random routines with results worked out by
@@ -164,15 +192,23 @@ Lines written with `asm "..."` are not checked, and a warning says so.
   the 8088 and the 186 build on the V20. FZDEPTH, FZBLOCK, FZBUDGET and
   FZSTMTS make the routines larger and deeper.
 - `mutants.py` and `mutate.sh`: copies of the translator with one planted
-  mistake each (20: comparisons, shifts, chains, loops, saved registers,
+  mistake each (26: comparisons, shifts, chains, loops, saved registers,
   the medium model, the choice at run time, the CPU test, stepping
-  stones, `sext`, `les`, jump tables, `flags`); every one must be found
+  stones, `sext`, `les`, jump tables, `flags`, and in interrupt procs a
+  register left unsaved, `RET` for `IRET`, `ds` not loaded, a stub under
+  `-mauto`, the direction flag and `ds` taken as known on entry); every
+  one must be found
   by `test.py`, by translating the langbench kernels, or by a fuzz run.
 - `tfuzz.py`: broken sources. Valid programs with tokens deleted,
   doubled, swapped, replaced or inserted, and strings of random tokens;
   the translator must refuse each with its own message, or write
   assembly that the assembler takes. A Python exception, a hang or
   assembly the assembler refuses counts as a failure.
+- `FZISR=1` (`fuzz.py`, `fuzzrun.sh`, `volrun.sh`): the random routines
+  as interrupt procs, raised with `INT 0xF0` by `isrcall.S` with every
+  register, `ds`, `bp` and the flags (the direction flag included) set at
+  random. All of them must come back unchanged, along with `sp`, and the
+  memories must be as the model says.
 - `volrun.sh`: many fuzz seeds in one boot of 86Box, on the IBM XT and
   the XT with a NEC V20, one program at a time and then three at once
   with a disk copy beside them, so that timer and disk interrupts and
@@ -186,7 +222,7 @@ Lines written with `asm "..."` are not checked, and a warning says so.
 
 Results with the translator as it is (5 Dec 2026):
 
-- `test.py`: 79 of 79.
+- `test.py`: 111 of 111.
 - Fuzz seeds 5 to 12 and 21 (800 and more routines x 24 cases in each of
   7 runs: 8088, auto and auto-medium builds on the 8088; 8088, 186, auto
   and auto-medium on the V20): no difference, no register left changed,
@@ -203,12 +239,20 @@ Results with the translator as it is (5 Dec 2026):
   with three at once ELKS refuses the third ("Cannot fork: not enough
   memory"). With 256 KB this kernel does not boot.
 - `tfuzz.py`: about 38,000 broken sources while the mistakes below were
-  found and fixed; with the translator as it is, 10,000 more (seeds 41
-  and 42), all refused with a88's message or translated into assembly
-  the assembler takes.
+  found and fixed; with the translator as it is, 18,000 more (seeds 41,
+  42, 61 and 62, the last two with interrupt procs and ports), all
+  refused with a88's message or translated into assembly the assembler
+  takes.
 - `rndrun.sh 20` in the same 7 runs, each 4000 cells, 3000 letters and
   30000 Z80 steps: no difference.
-- The 20 planted mistakes: all found.
+- Interrupt procs (`FZISR=1`, 5 Dec 2026): seeds 51 and 52 on MartyPC
+  (7 runs each, 100 routines x 24 calls through `INT`); seeds 160 to 169
+  on 86Box's XT and XT with V20, one at a time and three at once (130
+  runs), and on the T1200, PC1512, AT, 386 and QEMU's 486 (330 runs):
+  no difference, every register, `sp` and flag back as it was, the
+  right build chosen. With one register left unsaved (a planted
+  mistake) every call shows it; with `RET` for `IRET` the program stops.
+- The 26 planted mistakes: all found.
 
 On other emulators (`emurun.sh`, 4 Dec 2026): QEMU with a 486 and a
 Pentium, and 86Box as an IBM XT (8088), a Toshiba T1200 (8086), an Amstrad

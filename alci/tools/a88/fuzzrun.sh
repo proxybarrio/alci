@@ -5,6 +5,7 @@
 # prints the programs' verdict lines. ONLY8088=1: the 8088 build on the
 # 8088 only. BUILDONLY=1: build the four programs and stop (volrun.sh).
 # FZDEPTH, FZBLOCK, FZBUDGET, FZSTMTS: sizes for fuzz.py (see there).
+# FZISR=1: the routines are interrupt procs, raised with int 0xf0.
 set -e
 ROOT=${ALCI_ROOT:-/home/claude}
 TREE=${ELKS_TREE:-$ROOT/elks}
@@ -25,8 +26,16 @@ for b in $B; do
   python3 $D/fuzz.py $SEED $N $CASES $W -m$cpu
   python3 $D/a88.py -m$cpu -m$model --as $AS $W/fz.a88 -o $W/fz-$b.s
   ia16-elf-as --32-segelf -o $W/fz-$b.o $W/fz-$b.s
-  ia16-elf-gcc $F -c -o $W/fzmain-$b.o $W/fzmain.c
+  # interrupt procs: each build on a vector of its own, so that three
+  # programs running at once (volrun.sh) do not take each other's
+  vec=$(case $b in 8088) echo 0xf0;; 186) echo 0xf1;; auto) echo 0xf2;; *) echo 0xf3;; esac)
+  ia16-elf-gcc $F -DVEC=$vec -c -o $W/fzmain-$b.o $W/fzmain.c
   objs="$W/fzmain-$b.o $W/fz-$b.o"
+  if [ -n "$FZISR" ]; then          # interrupt procs: raised through isrcall.S
+    far=; [ $model = medium ] && far=-DFAR
+    ia16-elf-gcc $F $far -DVEC=$vec -c -o $W/isrcall-$b.o $D/isrcall.S
+    objs="$objs $W/isrcall-$b.o"
+  fi
   if [ $cpu = auto ]; then
     python3 $D/a88.py --runtime -m$model -o $W/rt-$b.s
     ia16-elf-as --32-segelf -o $W/rt-$b.o $W/rt-$b.s
@@ -58,7 +67,7 @@ else
 fi
 echo "$out"
 # the verdict: every program printed its line, nothing wrong, the right choice
-got=$(echo "$out" | grep -c "fuzz [a-z0-9]* seed" || true)
+got=$(echo "$out" | grep -c "fuzz [a-z0-9-]* seed" || true)
 if [ "$got" = "$want" ] && ! echo "$out" | grep -q -E "[1-9][0-9]* wrong|[1-9][0-9]* kept|8088: fuzz auto.*chose 186|V20: +fuzz auto.*chose 8088"; then
   echo "fuzzrun $SEED: clean ($got of $want runs)"
 else

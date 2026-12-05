@@ -12,6 +12,12 @@ following every jump, and refuse the routine when on some path:
   - the direction flag may be set when the routine returns (C expects it
     clear).
 
+In an interrupt proc (isr=True) nothing is known on entry: ds and es
+point wherever the interrupted code had them, and the direction flag may
+be either. So memory through ds (a C variable, [bx], lods, movs, a jump
+table) is refused until `ds = data`, and a string instruction until cld.
+The flags need not be clear at the end: iret brings them back.
+
 Lines written with asm "..." are not checked: after one, everything is
 taken as set, and a warning says so.
 """
@@ -217,6 +223,12 @@ def effects(line):
         notes.append(('df', 1))
     elif m in ('nop', 'cli', 'sti'):
         pass
+    elif m in ('inb', 'inw') and len(ops) == 2:
+        rd(ops[0])
+        wr(ops[1])
+    elif m in ('outb', 'outw') and len(ops) == 2:
+        rd(ops[0])
+        rd(ops[1])
     elif m in JREAD:
         FR.update(JREAD[m])
     elif m in ('jmp', 'loop', 'jcxz'):
@@ -251,15 +263,23 @@ class State:
         return State(set(self.undef), self.depth, self.ds_data, self.es_set, self.bp_frame, self.df, self.tags)
 
 
+def ds_merge(x, y):
+    """ds_data: True (the data segment), False (set by the routine to
+    something else), None (still as the interrupt found it)"""
+    if x is None or y is None:
+        return None
+    return x and y
+
+
 def merge(a, b, where):
     if a.depth != b.depth:
         raise FlowErr('%s: paths arrive with %d and %d words pushed' % (where, a.depth, b.depth))
     tags = tuple(x if x == y else None for x, y in zip(a.tags, b.tags))
-    return State(a.undef | b.undef, a.depth, a.ds_data and b.ds_data, a.es_set and b.es_set,
+    return State(a.undef | b.undef, a.depth, ds_merge(a.ds_data, b.ds_data), a.es_set and b.es_set,
                  a.bp_frame and b.bp_frame, max(a.df, b.df), tags)
 
 
-def check(body, src_lines, raw, tables, ret_label, name):
+def check(body, src_lines, raw, tables, ret_label, name, isr=False):
     """body: the routine's lines (labels end with ':'); src_lines: the a88
     line each came from; raw: indexes of lines from asm "..."; tables:
     name -> list of labels a jump through it can reach"""
@@ -286,7 +306,8 @@ def check(body, src_lines, raw, tables, ret_label, name):
             return ([lab[p[1]]] if p[1] in lab else []) + [i + 1]
         return [i + 1]
 
-    start = State(set(GEN) | ALLF, 0, True, False, True, 0)
+    # df: 0 clear, 1 set, 2 unknown (an interrupt may come with it set)
+    start = State(set(GEN) | ALLF, 0, None if isr else True, False, True, 2 if isr else 0)
     states = {0: start}
     work = [0]
     warned = []
@@ -301,7 +322,7 @@ def check(body, src_lines, raw, tables, ret_label, name):
             where = 'the end of %s' % name
             if st.depth:
                 raise FlowErr('%s: %d words still pushed at the return' % (where, st.depth))
-            if st.df:
+            if st.df and not isr:
                 raise FlowErr('%s: the direction flag may still be set (std without cld)' % where)
             continue
         line = body[i]
@@ -329,6 +350,9 @@ def check(body, src_lines, raw, tables, ret_label, name):
                 for note in notes:
                     if note[0] == 'mem':
                         mm = note[1]
+                        if mm.seg == 'ds' and st.ds_data is None:
+                            raise FlowErr('%s: memory through ds before ds = data, in an interrupt proc (%s)' %
+                                          (loc, line.strip()))
                         if mm.seg == 'ds' and mm.symbol and not st.ds_data:
                             raise FlowErr('%s: %s is a C variable read through ds, which may point '
                                           'elsewhere here (%s)' % (loc, mm.text, line.strip()))
@@ -339,12 +363,18 @@ def check(body, src_lines, raw, tables, ret_label, name):
                                           (loc, mm.text))
                     elif note[0] == 'str' and not st.es_set:
                         raise FlowErr('%s: es used before the routine set it (%s)' % (loc, line.strip()))
+                    elif note[0] == 'dsstr' and st.ds_data is None:
+                        raise FlowErr('%s: memory through ds before ds = data, in an interrupt proc (%s)' %
+                                      (loc, line.strip()))
                     elif note[0] == 'df':
                         nst.df = note[1]
+                    if note[0] in ('str', 'dsstr') and st.df == 2:
+                        raise FlowErr('%s: the direction flag is not known in an interrupt proc: cld first (%s)' %
+                                      (loc, line.strip()))
                 nst.undef -= Wr
                 nst.undef -= FW
                 if 'ds' in Wr:
-                    nst.ds_data = False
+                    nst.ds_data = bool(re.match(r'\s*movw\s+%cs:\w+__dsk,\s*%ds$', line))
                 if 'es' in Wr:
                     nst.es_set = True
                 if 'bp' in Wr:
@@ -363,6 +393,8 @@ def check(body, src_lines, raw, tables, ret_label, name):
                     what = p[1] if len(p) > 1 else ''
                     if what == '%ds' and top and top[0] == 'ds':
                         nst.ds_data = top[1]        # ds back as it was when pushed
+                    elif what == '%ds' and isr:
+                        nst.ds_data = None          # could be what the interrupt found
                     if what == '%es' and top and top[0] == 'es':
                         nst.es_set = top[1]
                 # pop(ds) / pop(es) after push of the same: still unknown, kept as written

@@ -39,6 +39,43 @@ def code(src, cpu='8088'):
     return rest[NPRE:]
 
 
+ISR = [
+    # (source, every line from the label to iret)
+    ('interrupt proc t() { }', ['t:', '.Lret_t:', 'iret']),
+    ('interrupt proc t() { ds = data; w[0] += 1; al = 0x20; out(0x20, al); }',
+     ['t:', 'pushw %ax', 'pushw %ds', 'movw %cs:t__dsk %ds', 'addw $1 w', 'movb $32 %al',
+      'outb %al $32', '.Lret_t:', 'popw %ds', 'popw %ax', 'iret']),
+    # the registers instructions write without a statement naming them
+    ('interrupt proc t() { ds = data; cld; si = &tab; ax = 0; es = ax; di = 0; cx = 3; rep_movsb; }',
+     ['t:', 'pushw %ax', 'pushw %cx', 'pushw %si', 'pushw %di', 'pushw %ds', 'pushw %es',
+      'movw %cs:t__dsk %ds', 'cld', 'movw $tab %si', 'xorw %ax %ax', 'mov %ax %es', 'xorw %di %di',
+      'movw $3 %cx', 'rep movsb', '.Lret_t:', 'popw %es', 'popw %ds', 'popw %di', 'popw %si', 'popw %cx',
+      'popw %ax', 'iret']),
+    ('interrupt proc t() { dx = 0x60; in(al, dx); ah = 0; bp = ax; }',
+     ['t:', 'pushw %ax', 'pushw %dx', 'pushw %bp', 'movw $96 %dx', 'inb %dx %al', 'xorb %ah %ah',
+      'movw %ax %bp', '.Lret_t:', 'popw %bp', 'popw %dx', 'popw %ax', 'iret']),
+    ('interrupt proc t() { asm "nop"; }',
+     ['t:', 'pushw %ax', 'pushw %bx', 'pushw %cx', 'pushw %dx', 'pushw %si', 'pushw %di', 'pushw %bp',
+      'pushw %ds', 'pushw %es', 'nop', '.Lret_t:', 'popw %es', 'popw %ds', 'popw %bp', 'popw %di',
+      'popw %si', 'popw %dx', 'popw %cx', 'popw %bx', 'popw %ax', 'iret']),
+]
+
+
+def isr_code(src, cpu='8088'):
+    c = a88.A88(a88.lex(HEAD + src, 't'), 't', cpu)
+    c.program()
+    text = a88.assemble([c], 'small')
+    out, on = [], False
+    for line in text.split('\n'):
+        if line == 't:':
+            on = True
+        if on:
+            out.append(' '.join(line.replace(',', ' ').split()))
+            if line.strip() == 'iret':
+                break
+    return out
+
+
 def fails(src, words, pre=True):
     try:
         a88.A88(a88.lex(HEAD + (setup(src) if pre else src), 't'), 't', '8088').program()
@@ -120,6 +157,25 @@ WRONG = [
 ]
 # mistakes found by following the jumps, on code that sets nothing first
 WRONG_FLOW = [
+    # interrupt procs: nothing is known on entry
+    ('interrupt proc t() { w[0] = 1; }', ['before ds = data']),
+    ('interrupt proc t() { bx = 0; al = byte[bx]; }', ['before ds = data']),
+    ('interrupt proc t() { ds = data; si = &tab; lodsb; }', ['cld first']),
+    ('interrupt proc t() { ds = data; cx = 2; si = &tab; ax = 0; es = ax; di = 0; rep_movsb; }', ['cld first']),
+    ('interrupt proc t() { ax = bx; }', ['bh, bl may be read before it is set']),
+    ('interrupt proc t() { di = 0; ax = 0; cld; stosb; }', ['es used before']),
+    ('interrupt proc t() { ax = 0; ds = ax; w[0] = 1; }', ['C variable read through ds']),
+    ('interrupt proc t() { ds = data; ax = 0; if (al) { ds = ax; } w[0] = 1; }', ['C variable read through ds']),
+    ('interrupt proc t() { ax = 0; push(ax); pop(ds); bx = 0; al = byte[bx]; }', ['before ds = data']),
+    ('interrupt proc t() { bx = 0; ax = 0; if (al) { ds = data; } al = byte[bx]; }', ['before ds = data']),
+    ('interrupt proc t(word a) { }', ['takes no arguments']),
+    ('proc t() { ds = data; }', ['for interrupt procs']),
+    ('proc t() { out(300, al); }', ['0 to 255 or dx']),
+    ('proc t() { al = 0; out(0x20, bl); }', ['moves al or ax']),
+    ('proc t() { in(al, cx); }', ['0 to 255 or dx']),
+    ('proc t() { in(bl, 0x60); }', ['moves al or ax']),
+    ('proc t() { out(0x20); }', ['two operands']),
+    ('proc t() { out(0x20, al); }', ['al may be read before it is set']),
     ('proc t() { ax = bx; }', ['bh, bl may be read before it is set']),
     ('proc t() { al = 0; if(al) { bl = 1; } cl = bl; }', ['bl may be read before it is set']),
     ('proc t() { ax = 0; di = 0; stosb; }', ['es used before the routine set it']),
@@ -135,6 +191,15 @@ WRONG_FLOW = [
 ]
 # right code that the flow checks must accept
 RIGHT_FLOW = [
+    'interrupt proc t() { }',
+    'interrupt proc t() { ds = data; w[0] += 1; al = 0x20; out(0x20, al); }',
+    'interrupt proc t() { ds = data; cld; si = &tab; lodsb; push(ds); pop(es); di = &tab; stosb; }',
+    'interrupt proc t() { push(ds); ds = data; w[0] = 1; pop(ds); }',
+    'interrupt proc t() { ds = data; ax = 0; if (al) { return; } w[0] = 1; }',
+    'interrupt proc t() { std; ds = data; }',
+    'extern far fp; interrupt proc t() { ds = data; push(ds); lds(si, fp); al = byte[si + 3]; cld; lodsb; pop(ds); ah = 0; w[0] = ax; }',
+    'interrupt proc t() { ds = data; ax = 0; push(ds); if (al) { pop(ds); push(ds); } pop(ds); bx = 0; al = byte[bx]; }',
+    'proc t() { dx = 0x3da; in(al, dx); in(ax, 0x40); out(dx, ax); out(255, al); }',
     'proc t() { cld; std; cld; }',
     'proc t() { ax = 0; push(ax); if(al) { bl = 1; } else { bl = 2; } pop(ax); cl = bl; }',
     'proc t() { ax = 0; ds = ax; al = byte[si + 0] ; }',
@@ -155,6 +220,14 @@ def main():
             if got != want:
                 bad += 1
                 print('FAIL', src, '\n  want', want, '\n  got ', got)
+    for src, want in ISR:
+        try:
+            got = isr_code(src)
+        except a88.Err as e:
+            got = ['error: ' + str(e)]
+        if got != want:
+            bad += 1
+            print('FAIL', src, '\n  want', want, '\n  got ', got)
     for src, words in WRONG:
         ok, msg = fails(src, words)
         if not ok:
@@ -172,7 +245,7 @@ def main():
         except a88.Err as e:
             bad += 1
             print('FAIL (should accept)', src2, '->', e)
-    n = len(SAME) + len(SAME_186) + len(WRONG) + len(WRONG_FLOW) + len(RIGHT_FLOW)
+    n = len(SAME) + len(SAME_186) + len(ISR) + len(WRONG) + len(WRONG_FLOW) + len(RIGHT_FLOW)
     print('%d of %d tests passed' % (n - bad, n))
     sys.exit(1 if bad else 0)
 

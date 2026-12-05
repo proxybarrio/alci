@@ -542,3 +542,10 @@
   nesting); far jumps keep looking for stepping stones after one has
   none nearby. Found in ELKS's ash: every background job keeps some
   heap, so a shell runs out after about 140 of them.
+- a88: ports (`in`, `out`) and interrupt procs (every register they may
+  change saved, `IRET`, `ds = data` from a word in the code segment).
+  Flow checks treat registers, `ds`, `es` and the direction flag as
+  unknown on entry. Tested by `test.py` (111), 6 more planted mistakes,
+  and random routines raised through `INT` with every register and flag
+  random on MartyPC, 86Box (XT, XT with V20, T1200, PC1512, AT, 386) and
+  QEMU: all clean.

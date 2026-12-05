@@ -28,6 +28,7 @@ VOCAB = (a88.R16 + a88.R8 + a88.SEG +
           'continue', 'goto', 'return', 'table', 'default', 'macro', 'const', 'extern', 'byte', 'word', 'far',
           'flags', 'sext', 'push', 'pop', 'swap', 'les', 'lds', 'lodsb', 'stosb', 'movsb', 'rep_movsb', 'cld',
           'std', 'carry', 'zero', 'sign', 'overflow', 's', 'asm', 'x', 'y', 'n', 'buf', 'L1', 'L2',
+          'interrupt', 'in', 'out', 'data', 'dx', 'arg',
           '{', '}', '(', ')', '[', ']', ';', ',', ':', '=', '+=', '-=', '&=', '|=', '^=', '<<=', '>>=', '==',
           '!=', '<=', '>=', '<', '>', '&&', '||', '++', '--', '<<', '>>', '+', '-', '&', '|', '^', '~', '!',
           '*', '0', '1', '7', '8', '255', '256', '65535', '65536', '0x8000', "'a'", '"nop"'])

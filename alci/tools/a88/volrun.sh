@@ -44,8 +44,8 @@ out=$(python3 $T/t86.py xt $I $x | grep -E "fuzz|TIMEOUT|BOOT|LINE TOO" | sed "s
       MEMKB= python3 $T/t86.py xtv20 $I $v | grep -E "fuzz|TIMEOUT|BOOT|LINE TOO" | sed "s/^/xtv20: /")
 echo "$out" > $W/volrun.log
 want=$((n * 13))
-got=$(echo "$out" | grep -c "fuzz [a-z0-9]* seed" || true)
-bad=$(echo "$out" | grep "fuzz [a-z0-9]* seed" | grep -v " 0 wrong, 0 kept" | wc -l)
+got=$(echo "$out" | grep -c "fuzz [a-z0-9-]* seed" || true)
+bad=$(echo "$out" | grep "fuzz [a-z0-9-]* seed" | grep -v " 0 wrong, 0 kept" | wc -l)
 wrong=$(echo "$out" | grep -c -E "xt: .*chose 186|xtv20: .*auto.*chose 8088|TIMEOUT|BOOT|LINE TOO" || true)
 echo "$out" | grep -v " 0 wrong, 0 kept" || true
 if [ "$got" = $want ] && [ "$bad" = 0 ] && [ "$wrong" = 0 ]; then
