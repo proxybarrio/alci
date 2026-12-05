@@ -549,3 +549,15 @@
   and random routines raised through `INT` with every register and flag
   random on MartyPC, 86Box (XT, XT with V20, T1200, PC1512, AT, 386) and
   QEMU: all clean.
+- a88, from the ColecoVision emulator's requests (1 to 8): subs with
+  contracts (in, out, clobbers, ds, es) and `call`, by name, through a
+  register or memory (with a contract or `like`), far, and far as an
+  interrupt; entry routines leaving by `goto far` or an indirect `goto`;
+  `goto far` from an interrupt proc to the old handler; `extern cs`
+  (`ss`, `es`) and `data` with values, in `ds` or `cs`; `mul`, `imul`,
+  `div`, `idiv`; `adc` and `sbb`; `cmps` and `scas` with `repe` and
+  `repne`; no frame on `bp` in procs without arguments. Code made for
+  sources without these is unchanged. Tested: `test.py` (219), 19 more
+  planted mistakes (45, all found), random routines with all of these on
+  MartyPC and 86Box (XT, XT with V20), 6,000 more broken sources.
+

@@ -77,6 +77,9 @@ V20 may gain more.
     extern byte font8[], rowbg[];           // C data: byte, word, or far
     extern word offs[];                     // (a 4-byte far pointer)
     extern far strip;
+    extern cs word mode;                    // lives in the code segment: read as cs:mode
+    data word tone[3] = {0, 0, 0};          // data of a88's own, in .data
+    data cs byte dbl[256] = {0, 2, 4};      // ... or in the code segment; the rest is 0
 
     macro NEXT { bl = byte[pc]; ++pc; }     // pasted where NEXT; is written
 
@@ -113,6 +116,11 @@ Statements:
     break;  continue;  return;  goto label;  goto table[bx];  label:
     table ops default other { 0x01: op01, 0x20: op20 }
     in(al, 0x60);  in(ax, dx);  out(0x20, al);  out(dx, ax);   // ports: 0 to 255, or dx
+    mul(bl);  imul(word[si]);  div(cx);  idiv(bh);    // al or ax times x, into ax or dx:ax
+    x += y + carry;  x -= y + carry;  x += carry;     // ADC, SBB
+    cmpsb; cmpsw; scasb; scasw; repe_cmpsb; repne_scasw; ...   // the result in zero (and carry)
+    call name;  call bx (in: ...);  call word[t + bx] like name;  call far fp;  call far old as int;
+    goto far fp;  goto bx;  goto word[t + bx];        // entry routines (goto far: interrupt procs too)
     asm "raw assembly";
 
 Shifts by a constant become that many shifts by one on the 8088 (a
@@ -157,6 +165,67 @@ and two copies of the same program running at once share their code,
 so the second copy's `keepds` overwrites the first one's. An interrupt
 proc is for one program owning an interrupt at a time.
 
+Subs and calls:
+
+    sub cell(in: si, di; out: ax; clobbers: bx)     // called with CALL, inside the file
+    {
+      ...                       // every register written and not named as out
+    }                           // or clobbers is saved on entry, given back at RET
+
+    sub later(in: ax);          // declared here, written further on
+    data word backend[] = {&cell, &later};          // their addresses, for call ... like
+
+A contract names, each part optional, `in:` (registers that must be set
+at the call), `out:` (set by the sub), `clobbers:` (changed, no longer
+known after the call), `ds: data | other | any` (`ds` holds the data
+segment, which is the default; or ds points elsewhere and the sub uses
+it; or the sub does not use `ds`), and `es: set` (the sub uses `es` as
+the caller left it). `flags` can be an input or an output. Inside the
+sub, only the inputs are known at the start. A call checks the inputs,
+`ds` and `es` as the contract says, and a clear direction flag. After
+the call, the outputs are known, and the clobbered registers and the
+flags (unless they are an output) are not. A call through a register or
+memory takes the contract written after it, or the one of a sub named
+with `like`. Without one, the routine called may change every register,
+`ds` and `es` included, and the flags. `call far fp` is a far call
+(`LCALL`). `call far old as int` pushes the flags first, for a handler
+that ends with `IRET`.
+
+In the medium model a file with subs, or with `data cs`, puts all its
+routines in one segment, so that the near calls reach.
+
+Entry routines:
+
+    entry runtime(in: ax; ds: any)      // a global label: no frame, nothing saved
+    {
+      bx = ax;
+      goto word[vectors + bx];          // it leaves by a far or an indirect goto,
+    }                                   // never by return or by reaching its end
+
+`goto far` in an interrupt proc gives back every saved register first,
+then jumps to the other handler. Its pointer is read through `cs`
+(`extern cs far old8;`), because `ds` is the interrupted code's by then.
+
+A proc without arguments has no frame on `bp`: `bp` is saved, like `si`
+and `di`, only when written.
+
+Multiplication and division follow the 8088: `mul` and `imul` leave
+`carry` and `overflow` (the high half is not zero, or not the sign of
+the low half), and `zero` and `sign` undefined; `div` and `idiv` leave
+every flag undefined. A flag test after them is refused where the 8088
+does not define it. With `repe` and `repne`, a count of zero compares
+nothing and leaves the flags as they were, so a flag test after them
+needs the flags set before as well (for example by `if (cx == 0)`).
+
+Data: `data [cs] byte|word name[n] = { values };`, `name[]` takes its
+size from the values, `name` alone is one value; what is not given is
+zero. Values are constants, or `&name` for a word. `data cs` lives in
+the code segment and is read through `cs:`, which a88 writes for it, as
+for `extern cs`, `extern ss` and `extern es`. A name declared in `cs`
+cannot be read through another segment. With `-mauto` data is written
+once, except a table holding the addresses of subs, which each build has
+with its own.
+
 ## Flow checks
 
 Every routine is followed along all its jumps before it is written out.
@@ -171,13 +240,17 @@ It is refused when, on some path:
 - `es` is used (`es:`, `stosb`, `movsb`) before the routine set it;
 - an argument is read after `bp` may have changed;
 - the direction flag may still be set at the return (C expects it clear);
-- a `goto` names a label never placed.
+- a `goto` names a label never placed;
+- a call's inputs are not all set, `ds` or `es` is not as the routine
+  called expects, or the direction flag may be set;
+- a sub reaches its end with an output not set;
+- an entry routine can reach its end.
 
 Lines written with `asm "..."` are not checked, and a warning says so.
 
 ## How it is tested
 
-- `test.py`: 111 small programs and the exact instructions each must
+- `test.py`: 219 small programs and the exact instructions each must
   become, the mistakes the translator must refuse, and right code the
   flow checks must accept.
 - `fuzz.py` and `fuzzrun.sh`: random routines with results worked out by
@@ -189,15 +262,25 @@ Lines written with `asm "..."` are not checked, and a warning says so.
   medium model) and run on MartyPC's 8088 and NEC V20, each routine with
   24 random arguments and memories. A run also checks that `si`, `di` and
   `es` come back as they were, and that `-mauto` chose the 8088 build on
-  the 8088 and the 186 build on the V20. FZDEPTH, FZBLOCK, FZBUDGET and
+  the 8088 and the 186 build on the V20. Since 5 Dec 2026 the routines
+  also use `adc` and `sbb`, `mul`, `imul`, `div` and `idiv` (dividends
+  and divisors set just before, so that the quotient fits), `cmps` and
+  `scas` with `repe` and `repne` (a count of zero too), `data` tables in
+  `ds` and in `cs`, and two to four subs with random contracts, called by
+  name and through a table of their addresses. FZDEPTH, FZBLOCK, FZBUDGET and
   FZSTMTS make the routines larger and deeper.
 - `mutants.py` and `mutate.sh`: copies of the translator with one planted
-  mistake each (26: comparisons, shifts, chains, loops, saved registers,
+  mistake each (45: comparisons, shifts, chains, loops, saved registers,
   the medium model, the choice at run time, the CPU test, stepping
   stones, `sext`, `les`, jump tables, `flags`, and in interrupt procs a
   register left unsaved, `RET` for `IRET`, `ds` not loaded, a stub under
-  `-mauto`, the direction flag and `ds` taken as known on entry); every
-  one must be found
+  `-mauto`, the direction flag and `ds` taken as known on entry; and for
+  calls, subs and data: inputs, outputs, clobbers, `ds` and the direction
+  flag left unchecked, a sub saving nothing, `bp` unsaved without a frame,
+  `adc` as `add`, the segment of `extern cs` dropped, a short `.fill`, a
+  chain to the old handler without the pops, the zero and sign flags kept
+  after `mul`, the flags taken as set by `repe`, a table of sub addresses
+  shared by the builds); every one must be found
   by `test.py`, by translating the langbench kernels, or by a fuzz run.
 - `tfuzz.py`: broken sources. Valid programs with tokens deleted,
   doubled, swapped, replaced or inserted, and strings of random tokens;
@@ -222,7 +305,7 @@ Lines written with `asm "..."` are not checked, and a warning says so.
 
 Results with the translator as it is (5 Dec 2026):
 
-- `test.py`: 111 of 111.
+- `test.py`: 219 of 219.
 - Fuzz seeds 5 to 12 and 21 (800 and more routines x 24 cases in each of
   7 runs: 8088, auto and auto-medium builds on the 8088; 8088, 186, auto
   and auto-medium on the V20): no difference, no register left changed,
@@ -239,10 +322,10 @@ Results with the translator as it is (5 Dec 2026):
   with three at once ELKS refuses the third ("Cannot fork: not enough
   memory"). With 256 KB this kernel does not boot.
 - `tfuzz.py`: about 38,000 broken sources while the mistakes below were
-  found and fixed; with the translator as it is, 18,000 more (seeds 41,
-  42, 61 and 62, the last two with interrupt procs and ports), all
-  refused with a88's message or translated into assembly the assembler
-  takes.
+  found and fixed; with the translator as it is, 24,000 more (seeds 41,
+  42, 61, 62, 71 and 72, the last ones with interrupt procs, ports,
+  subs, calls and data), all refused with a88's message or translated
+  into assembly the assembler takes.
 - `rndrun.sh 20` in the same 7 runs, each 4000 cells, 3000 letters and
   30000 Z80 steps: no difference.
 - Interrupt procs (`FZISR=1`, 5 Dec 2026): seeds 51 and 52 on MartyPC
@@ -252,7 +335,12 @@ Results with the translator as it is (5 Dec 2026):
   no difference, every register, `sp` and flag back as it was, the
   right build chosen. With one register left unsaved (a planted
   mistake) every call shows it; with `RET` for `IRET` the program stops.
-- The 26 planted mistakes: all found.
+- Since 5 Dec 2026, with the widened generator: seeds 101 to 103 on
+  MartyPC (102 and 103, one of them as interrupt procs, in all 7 runs),
+  and seeds 200 to 229 on 86Box's XT and XT with V20, one at a time and
+  three at once (390 runs, the last ten seeds as interrupt procs): no
+  difference, no register left changed, the right build chosen.
+- The 45 planted mistakes: all found.
 
 On other emulators (`emurun.sh`, 4 Dec 2026): QEMU with a 486 and a
 Pentium, and 86Box as an IBM XT (8088), a Toshiba T1200 (8086), an Amstrad

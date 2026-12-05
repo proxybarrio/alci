@@ -5,7 +5,8 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import a88  # noqa: E402
+import a88
+import flow  # noqa: E402
 
 HEAD = 'extern byte tab[]; extern word w[];\n'
 
@@ -17,6 +18,8 @@ NPRE = 7                        # the instructions PRE becomes
 def setup(src):
     """registers given a value first, so that each test reads only what
     it means to (the flow checks refuse reading a register never set)"""
+    if 'proc' not in src:
+        return src
     k = src.index('{', src.index('proc')) + 1
     return src[:k] + ' ' + PRE + src[k:]
 
@@ -59,6 +62,124 @@ ISR = [
       'pushw %ds', 'pushw %es', 'nop', '.Lret_t:', 'popw %es', 'popw %ds', 'popw %bp', 'popw %di',
       'popw %si', 'popw %dx', 'popw %cx', 'popw %bx', 'popw %ax', 'iret']),
 ]
+
+
+FULL = [
+    # (source, every line from t: up to .size t)
+    ('sub t(in: si; out: ax; clobbers: bx) { bx = si; cx = 5; ax = bx + cx; }',
+     ['t:', 'pushw %cx', 'movw %si %bx', 'movw $5 %cx', 'movw %bx %ax', 'addw %cx %ax', '.Lret_t:', 'popw %cx', 'ret']),
+    ('sub t(in: ax; out: ax) { ax += 1; }', ['t:', 'addw $1 %ax', '.Lret_t:', 'ret']),
+    ('sub t(in: ax; out: ax) { if (ax == 0) { return; } ax += bx; }' if False else
+     'sub t(in: ax, bx; out: ax) { if (ax == 0) { return; } ax += bx; }',
+     ['t:', 'testw %ax %ax', 'jne .La1', 'jmp .Lret_t', '.La1:', 'addw %bx %ax', '.Lret_t:', 'ret']),
+    ('proc t() { bx = 1; }', ['t:', 'movw $1 %bx', '.Lret_t:', 'ret']),
+    ('proc t() { bp = 1; }', ['t:', 'pushw %bp', 'movw $1 %bp', '.Lret_t:', 'popw %bp', 'ret']),
+    ('sub s(clobbers: si) { si = 1; } proc t() { call s; }',
+     ['t:', 'pushw %si', 'call s', '.Lret_t:', 'popw %si', 'ret']),
+    ('entry t(in: ax) { bx = ax; goto word[bx]; }', ['t:', 'movw %ax %bx', 'jmp *(%bx)']),
+    ('extern cs far old; interrupt proc t() { ax = 1; goto far old; }',
+     ['t:', 'pushw %ax', 'movw $1 %ax', 'jmp .Lchain_t_0', '.Lret_t:', 'popw %ax', 'iret',
+      '.Lchain_t_0:', 'popw %ax', 'ljmp *%cs:old']),
+    ('extern cs far old; proc t() { call far old as int; }',
+     ['t:', 'pushw %si', 'pushw %di', 'pushw %es', 'pushw %ds', 'pushw %bp', 'pushfw', 'lcall *%cs:old',
+      '.Lret_t:', 'popw %bp', 'popw %ds', 'popw %es', 'popw %di', 'popw %si', 'ret']),
+    ('extern far fp; proc t() { call far fp (in: -; out: ax); }', ['t:', 'lcall *fp', '.Lret_t:', 'ret']),
+    ('sub s(in: si; out: ax); proc t() { si = 1; call si (in: si; out: ax); call ax like s; } sub s(in: si; out: ax) { ax = si; }',
+     ['t:', 'pushw %si', 'movw $1 %si', 'call *%si', 'call *%ax', '.Lret_t:', 'popw %si', 'ret']),
+    ('proc t(word a) { ax = a; bx = a; cl = 3; si = a; mul(word[bx + 2]); imul(cl); div(a); idiv(byte[si]); }',
+     ['t:', 'pushw %bp', 'movw %sp %bp', 'pushw %si', 'movw 4(%bp) %ax', 'movw 4(%bp) %bx', 'movb $3 %cl',
+      'movw 4(%bp) %si', 'mulw 2(%bx)', 'imulb %cl', 'divw 4(%bp)', 'idivb (%si)', '.Lret_t:', 'popw %si',
+      'popw %bp', 'ret']),
+    ('proc t() { ax = 1; bx = 2; cx = 3; dx = 4; si = 5; di = 6; ax += 7; ax += bx + carry; dx -= cx + carry; '
+     'si += carry; di -= carry; byte[bx] += al + carry; }',
+     ['t:', 'pushw %si', 'pushw %di', 'movw $1 %ax', 'movw $2 %bx', 'movw $3 %cx', 'movw $4 %dx', 'movw $5 %si',
+      'movw $6 %di', 'addw $7 %ax', 'adcw %bx %ax', 'sbbw %cx %dx', 'adcw $0 %si', 'sbbw $0 %di',
+      'adcb %al (%bx)', '.Lret_t:', 'popw %di', 'popw %si', 'ret']),
+    ('proc t() { si = &tab; di = &tab; push(ds); pop(es); ax = 1; cx = 2; cld; '
+     'cmpsb; cmpsw; scasb; scasw; repe_cmpsb; repne_cmpsw; repe_scasw; repne_scasb; }',
+     ['t:', 'pushw %si', 'pushw %di', 'pushw %es', 'movw $tab %si', 'movw $tab %di', 'push %ds', 'pop %es',
+      'movw $1 %ax', 'movw $2 %cx', 'cld', 'cmpsb', 'cmpsw', 'scasb', 'scasw', 'repe cmpsb', 'repne cmpsw',
+      'repe scasw', 'repne scasb', '.Lret_t:', 'popw %es', 'popw %di', 'popw %si', 'ret']),
+    ('extern cs word cv; extern ss byte sv; extern es word ev; proc t() { ax = cv; bx = 1; al = sv[bx]; '
+     'push(ds); pop(es); bx = ev; }',
+     ['t:', 'pushw %es', 'movw %cs:cv %ax', 'movw $1 %bx', 'movb %ss:sv(%bx) %al', 'push %ds', 'pop %es',
+      'movw %es:ev %bx', '.Lret_t:', 'popw %es', 'ret']),
+    ('data cs word cw[4] = {1, 2}; proc t() { ax = cw[2]; cw[0] = ax; ax = &cw; }',
+     ['t:', 'movw %cs:cw+2 %ax', 'movw %ax %cs:cw', 'movw $cw %ax', '.Lret_t:', 'ret']),
+]
+
+# the lines a declaration of data becomes: (source, label, lines from the label to the next blank)
+DATA = [
+    ('data word d[4] = {1, 2}; proc t() { }', 'd', ['d:', '.word 1 2', '.fill 2 2 0']),
+    ('data byte d[] = {1, 0xff, -1}; proc t() { }', 'd', ['d:', '.byte 1 255 255']),
+    ('data byte d = 7; proc t() { }', 'd', ['d:', '.byte 7']),
+    ('data word d; proc t() { }', 'd', ['d:', '.fill 1 2 0']),
+    ('sub s() { } data word d[] = {&s, &tab + 2}; proc t() { }', 'd', ['d:', '.word s tab+2']),
+    ('data byte d[20] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}; proc t() { }', 'd',
+     ['d:', '.byte 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15', '.byte 16', '.fill 3 1 0']),
+]
+
+# flow checks met directly, for what a88 refuses before them: (lines, words)
+FLOW_RAW = [
+    (['\txorw\t%ax,\t%ax', '\tmovb\t$3,\t%bl', '\tmulb\t%bl', '\tjz\t.Lx', '.Lx:'], ['flag zf']),
+    (['\txorw\t%ax,\t%ax', '\tmovb\t$3,\t%bl', '\timulb\t%bl', '\tjs\t.Lx', '.Lx:'], ['flag sf']),
+    (['\txorw\t%bx,\t%bx', '\tcall\t*%bx', '\tjz\t.Lx', '.Lx:'], ['flag zf']),
+    (['\txorw\t%bx,\t%bx', '\tcall\t*%bx', '\tmovw\t%si,\t%ax', '.Lx:'], ['si may be read before']),
+    (['\txorw\t%ax,\t%ax', '\tmovb\t$3,\t%bl', '\tdivb\t%bl', '\tjc\t.Lx', '.Lx:'], ['flag cf']),
+    (['\txorw\t%ax,\t%ax', '\txorw\t%dx,\t%dx', '\tmovw\t$3,\t%bx', '\tdivw\t%bx', '\tjo\t.Lx', '.Lx:'],
+     ['flag of']),
+    (['\tmovw\t$3,\t%bx', '\tdivw\t%bx', '.Lx:'], ['ah, al, dh, dl may be read before']),
+    (['\txorw\t%ax,\t%ax', '\tmovw\t$3,\t%bx', '\tdivw\t%bx', '.Lx:'], ['dh, dl may be read before']),
+    (['\tpushfw', '\tpopfw'], ['direction flag may still be set']),
+]
+
+
+# -mauto: (source, model, text that must be there, text that must not)
+AUTO = [
+    ('sub s() { } proc t() { call s; }', 'small', ['call\ts__8088', 'call\ts__186', 's__186:'], []),
+    ('sub s() { } data word d[] = {&s}; proc t() { bx = 0; call d[bx] like s; }', 'small',
+     ['d__8088:', 'd__186:', '.word\ts__186', 'call\t*d__186(%bx)'], []),
+    ('data word d[] = {1, 2}; proc t() { ax = d[2]; }', 'small', ['d:', 'movw\td+2,\t%ax'], ['d__186']),
+    ('interrupt proc t() { }', 'small', ['t:'], ['t__8088', 'a88_cpu186']),
+    ('entry t() { goto bx; }' if False else 'entry t(in: bx) { goto bx; }', 'small', ['t:'], ['t__8088', 'a88_cpu186']),
+    ('sub s() { } proc t() { call s; }', 'medium', ['.fartext.a88.t_all$'], ['.fartext.a88.t$', '.fartext.a88.s$']),
+    ('data cs word c = 1; proc t() { ax = c; }', 'medium', ['.fartext.a88.t_all$', 'movw\t%cs:c,\t%ax'], []),
+]
+
+
+def auto_text(src, model):
+    builds = []
+    for cpu, suf, tag in (('8088', '__8088', 'e'), ('186', '__186', 'v')):
+        b = a88.A88(a88.lex(HEAD + src, 't'), 't', cpu, model, suf, tag)
+        b.program()
+        builds.append(b)
+    return a88.assemble(builds, model)
+
+
+def full_code(src, cpu='8088', model='small'):
+    c = a88.A88(a88.lex(HEAD + src, 't'), 't', cpu, model)
+    text = c.program()
+    out, on = [], False
+    for line in text.split('\n'):
+        if line == 't:':
+            on = True
+        if on:
+            if line.startswith('\t.size\tt,'):
+                break
+            out.append(' '.join(line.replace(',', ' ').split()))
+    return out
+
+
+def data_lines(src, label):
+    c = a88.A88(a88.lex(HEAD + src, 't'), 't', '8088')
+    text = c.program().split('\n')
+    k = text.index(label + ':')
+    out = [label + ':']
+    for line in text[k + 1:]:
+        if line.endswith(':') or line.strip().startswith(('.p2align', '.data', '.text', '.section')) or not line:
+            break
+        out.append(' '.join(line.replace(',', ' ').split()))
+    return out
 
 
 def isr_code(src, cpu='8088'):
@@ -115,6 +236,43 @@ SAME_186 = [
 ]
 
 WRONG = [
+    # group A: subs, calls, entry routines, data, mul and div, adc, strings
+    ('sub t(in: si; out: ax) { bx = si; }', ['output', 'may not be set']),
+    ('sub s(clobbers: bx) { bx = 1; } proc t() { var p: bx; p = 1; call s; }', ['where variable p lives']),
+    ('sub s(clobbers: ax) { ax = w[0]; } interrupt proc t() { cld; call s; }', ['expects ds to hold the data']),
+    ('sub s() { } proc t() { std; call s; cld; }', ['direction flag perhaps set']),
+    ('entry t() { ax = 1; }', ['cannot end or return']),
+    ('entry t() { return; }', ['does not return']),
+    ('extern far fp; proc t() { goto far fp; }', ['only in an entry routine']),
+    ('extern far fp; interrupt proc t() { goto far fp; }', ['through cs']),
+    ('proc t() { goto bx; }', ['only in an entry routine']),
+    ('proc t() { mul(5); }', ['no constant']),
+    ('proc t() { mul(word[bx]); if (zero) { ax = 0; } }', ['only carry and overflow']),
+    ('proc t() { bl = 3; div(bl); if (carry) { ax = 0; } }', ['does not set the flags']),
+    ('proc t() { div(w); }', ['also writes']) if False else ('proc t() { var v: dx; v = 1; div(word[bx]); }', ['where variable v lives']),
+    ('proc t() { var v: ah; v = 1; mul(bl); }', ['where variable v lives']),
+    ('data byte d[2] = {1, 2, 3}; proc t() { }', ['3 values for 2 places']),
+    ('data byte d = 300; proc t() { }', ['does not fit']),
+    ('data byte d = {1}; proc t() { }', ['gives a table']),
+    ('data ds word d = 1; proc t() { }', ['code segment with cs']),
+    ('data word d[] = {&nothere}; proc t() { }', ['not declared']),
+    ('data byte d[] = {&tab}; proc t() { }', ['an address takes a word']),
+    ('extern cs word cv; proc t() { ax = es:cv; }', ['lives in cs, not in es']),
+    ('extern cs word cv; proc t() { ax = ds:cv; }', ['lives in cs, not in ds']),
+    ('extern cs word cv; extern word cv; proc t() { }', ['another kind of extern']),
+    ('sub s(); proc t() { }', ['never written']),
+    ('sub s(in: ax); sub s(in: bx) { } proc t() { }', ['declared twice, or not as before']),
+    ('sub t(out: al) { ax = 1; }', ['names only a part']),
+    ('sub t(out: ax; clobbers: ax) { ax = 1; }', ['both an output and clobbered']),
+    ('sub t(in: sp) { }', ['not a register a contract can name']),
+    ('sub t(ds: elsewhere) { }', ['data, other or any']),
+    ('sub t(inn: ax) { }', ['a contract has in, out']),
+    ('proc t() { call nothere; }', ['unknown name']),
+    ('extern far fp; proc t() { call fp as int; }', ['call far ... as int']),
+    ('proc t() { call al; }', ['16-bit register']),
+    ('proc t() { call byte[bx]; }', ['a word in memory']),
+    ('sub s() { } proc t() { call cx like t; }', ['no sub of that name']),
+    ('sub cx() { }', ['is a register']),
     ('extern far fp; proc t() { les(di); }', ['two operands']),
     ('extern far fp; proc t() { les(fp, di); }', ['far pointer in memory']),
     ('proc t() { push(ax, bx); }', ['one operand']),
@@ -157,6 +315,25 @@ WRONG = [
 ]
 # mistakes found by following the jumps, on code that sets nothing first
 WRONG_FLOW = [
+    ('sub s(in: si; out: ax) { ax = si; } proc t() { call s; }', ['its input si may not be set']),
+    ('sub s(clobbers: bx) { bx = 1; } proc t() { bx = 1; call s; ax = bx; }', ['bh, bl may be read before']),
+    ('sub s(in: al; es: set; clobbers: di) { di = 0; cld; stosb; } proc t() { al = 1; call s; }', ['expects es set']),
+    ('sub s(in: flags) { } proc t() { call s; }', ['its input cf']),
+    ('sub s(out: flags) { } proc t() { }', ['output cf']),
+    ('sub t(in: si) { ax = bx; }', ['bh, bl may be read before']),
+    ('sub t() { ax = bp; }', ['bp may be read before']),
+    ('sub t(ds: other) { ax = w[0]; }', ['C variable read through ds']),
+    ('sub t(ds: any) { bx = 0; al = byte[bx]; }', ['before ds = data']),
+    ('sub t() { cld; di = 0; stosb; }', ['al may be read before']),
+    ('sub t(in: al) { cld; di = 0; stosb; }', ['es used before']),
+    ('sub t() { std; }', ['direction flag may still be set']),
+    ('sub t() { ax = 1; push(ax); }', ['still pushed']),
+    ('extern far fp; proc t() { call far fp; ax = w[0]; }', ['before ds = data']),
+    ('extern far fp; proc t() { bx = 1; call far fp; ax = bx; }', ['bh, bl may be read before']),
+    ('extern far fp; proc t() { ax = 1; call far fp (in: ax; clobbers: ax); bx = ax; }', ['ah, al may be read before']),
+    ('proc t() { si = &tab; push(ds); pop(es); di = &tab; cx = 3; cld; repe_cmpsb; if (zero) { ax = 1; } }',
+     ['sets the flag zf']),
+    ('entry t(in: ax) { bx = cx; goto word[bx]; }', ['ch, cl may be read before']),
     # interrupt procs: nothing is known on entry
     ('interrupt proc t() { w[0] = 1; }', ['before ds = data']),
     ('interrupt proc t() { bx = 0; al = byte[bx]; }', ['before ds = data']),
@@ -191,6 +368,22 @@ WRONG_FLOW = [
 ]
 # right code that the flow checks must accept
 RIGHT_FLOW = [
+    'sub s(in: si; out: ax; clobbers: bx) { bx = si; ax = bx; } proc t() { si = 1; call s; dx = ax; }',
+    'sub s(in: si; out: ax, flags) { ax = si; ax += 1; } proc t() { si = 1; call s; if (carry) { ax = 0; } }',
+    'extern far fp; proc t() { push(ds); call far fp; pop(ds); ax = w[0]; }',
+    'extern far fp; proc t() { call far fp (in: -; out: ax; ds: any); bx = ax; ax = w[0]; }',
+    'sub s(ds: any; clobbers: ax) { ax = 1; } interrupt proc t() { cld; call s; }',
+    'sub s(ds: other; clobbers: al) { bx = 0; al = byte[bx]; } proc t() { push(ds); ax = 0xb800; ds = ax; call s; pop(ds); }',
+    'entry t(in: ax; ds: any) { bx = ax; goto cs:word[bx]; }',
+    'extern cs word vec; entry t(ds: any) { goto vec; }',
+    'extern cs far old; interrupt proc t() { ds = data; w[0] += 1; goto far old; }',
+    'extern cs far old; interrupt proc t() { call far old as int; }',
+    'proc t() { al = 2; bl = 3; mul(bl); if (carry) { ax = 0; } }',
+    'proc t() { ax = 7; dx = 0; bx = 3; div(bx); w[0] = dx; }',
+    'proc t() { ax = 1; bx = 2; ax += bx; dx = 5; dx += carry; dx -= bx + carry; }',
+    'proc t() { si = &tab; push(ds); pop(es); di = &tab; cx = 3; cld; if (cx == 0) { return; } repe_cmpsb; if (zero) { ax = 1; } }',
+    'proc t() { push(ds); pop(es); di = &tab; cx = 3; al = 0; cld; if (cx == 0) { return; } repne_scasb; if (zero) { ax = 1; } }',
+    'sub s(); proc t() { call s; } sub s() { }',
     'interrupt proc t() { }',
     'interrupt proc t() { ds = data; w[0] += 1; al = 0x20; out(0x20, al); }',
     'interrupt proc t() { ds = data; cld; si = &tab; lodsb; push(ds); pop(es); di = &tab; stosb; }',
@@ -220,6 +413,40 @@ def main():
             if got != want:
                 bad += 1
                 print('FAIL', src, '\n  want', want, '\n  got ', got)
+    for src, want in FULL:
+        try:
+            got = full_code(src)
+        except a88.Err as e:
+            got = ['error: ' + str(e)]
+        if got != want:
+            bad += 1
+            print('FAIL', src, '\n  want', want, '\n  got ', got)
+    for src, label, want in DATA:
+        try:
+            got = data_lines(src, label)
+        except a88.Err as e:
+            got = ['error: ' + str(e)]
+        if got != want:
+            bad += 1
+            print('FAIL', src, '\n  want', want, '\n  got ', got)
+    for src, model, there, absent in AUTO:
+        try:
+            text = auto_text(src, model)
+            miss = [x for x in there if x not in text] + ['(not) ' + x for x in absent if x in text]
+        except Exception as e:          # a88.Err, or a translator that breaks
+            miss = ['error: %s: %s' % (type(e).__name__, e)]
+        if miss:
+            bad += 1
+            print('FAIL (-mauto)', src, model, miss)
+    for lines, words in FLOW_RAW:
+        try:
+            flow.check(lines, [1] * len(lines), set(), {}, '.Lret', 'raw')
+            msg = 'accepted'
+        except flow.FlowErr as e:
+            msg = str(e)
+        if not all(w in msg for w in words):
+            bad += 1
+            print('FAIL (flow should refuse)', lines, '->', msg)
     for src, want in ISR:
         try:
             got = isr_code(src)
@@ -245,7 +472,7 @@ def main():
         except a88.Err as e:
             bad += 1
             print('FAIL (should accept)', src2, '->', e)
-    n = len(SAME) + len(SAME_186) + len(ISR) + len(WRONG) + len(WRONG_FLOW) + len(RIGHT_FLOW)
+    n = len(SAME) + len(SAME_186) + len(ISR) + len(FULL) + len(DATA) + len(AUTO) + len(FLOW_RAW) + len(WRONG) + len(WRONG_FLOW) + len(RIGHT_FLOW)
     print('%d of %d tests passed' % (n - bad, n))
     sys.exit(1 if bad else 0)
 

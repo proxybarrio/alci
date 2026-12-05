@@ -146,6 +146,10 @@ class Proc:
         self.flags_from = -1    # body length after a statement whose flags mislead
         self.isr = False        # an interrupt proc: everything saved, iret
         self.dsk = False        # uses ds = data (the cell kept in the code segment)
+        self.kind = 'proc'      # proc, isr, sub or entry
+        self.contract = None    # a sub's or an entry routine's
+        self.calls = {}         # index of a call line -> the callee's contract
+        self.chains = []        # an interrupt proc's goto far: (label, target)
 
 
 class A88:
@@ -155,7 +159,12 @@ class A88:
         self.t = toks
         self.i = 0
         self.expanding = []             # the macros being expanded, innermost last
-        self.isrs = set()               # names of the interrupt procs
+        self.isrs = set()               # names of the interrupt procs (built once)
+        self.subs = {}                  # sub name -> flow.Contract
+        self.subnames = set()           # names of subs defined here (one piece per build)
+        self.extseg = {}                # extern or data name -> the segment it lives in
+        self.perbuild = set()           # data holding sub addresses: one copy per build
+        self.decls = []                 # data: (name, seg, lines, per build?)
         self.fname = fname
         self.cpu = cpu
         self.consts = {}
@@ -231,20 +240,38 @@ class A88:
                     self.consts[n] = self.cexpr()
                 self.take(';')
             elif w == 'extern':
+                seg = None
+                if self.peek()[1] in SEG and self.peek()[0] == 'id':
+                    seg = self.take()[1]
                 ty = self.ident()
                 width = {'byte': 8, 'word': 16, 'far': 32}.get(ty)
                 if not width:
                     self.err('extern needs byte, word or far')
                 while True:
                     n = self.ident()
+                    if n in R16 + R8 + SEG:
+                        self.err('%s is a register: give it another name' % n)
+                    if n in self.subs or any(d[0] == n for d in self.decls):
+                        self.err('%s is already declared' % n)
+                    if n in self.externs and (self.externs[n] != width or
+                                              self.extseg.get(n) != (seg if seg != 'ds' else None)):
+                        self.err('%s declared before as another kind of extern' % n)
                     if self.at('['):
                         self.take('[')
                         self.take(']')
                     self.externs[n] = width
+                    if seg and seg != 'ds':
+                        self.extseg[n] = seg
                     if not self.at(','):
                         break
                     self.take(',')
                 self.take(';')
+            elif w == 'data':
+                self.data_decl()
+            elif w == 'sub':
+                self.sub()
+            elif w == 'entry':
+                self.proc(kind='entry')
             elif w == 'macro':
                 n = self.ident()
                 self.take('{')
@@ -266,8 +293,164 @@ class A88:
                     self.err('interrupt is followed by proc')
                 self.proc(isr=True)
             else:
-                self.err('expected const, extern, macro, proc or interrupt proc, found %r' % w)
+                self.err('expected const, extern, data, macro, proc, interrupt proc, sub or entry, found %r' % w)
         return self.finish()
+
+    def new_name(self, n):
+        if n in R16 + R8 + SEG:
+            self.err('%s is a register: give it another name' % n)
+        if n in self.externs or n in self.subs:
+            self.err('%s is already declared' % n)
+
+    def data_decl(self):
+        """data [cs] byte|word name[n] = { v, ... };  data [cs] word name = v;
+        values: constants or &name (+ k); what is not given is zero"""
+        seg = None
+        if self.peek()[1] in SEG and self.peek()[0] == 'id':
+            seg = self.take()[1]
+            if seg != 'cs':
+                self.err('data lives in the data segment, or in the code segment with cs')
+        ty = self.ident()
+        width = {'byte': 8, 'word': 16}.get(ty)
+        if not width:
+            self.err('data is byte or word')
+        n = self.ident()
+        self.new_name(n)
+        size = None
+        if self.at('['):
+            self.take('[')
+            size = -1 if self.at(']') else self.cexpr()
+            self.take(']')
+            if size is not None and size == 0:
+                self.err('a table of no values')
+        vals, perbuild = [], False
+        if self.at('='):
+            self.take('=')
+            many = self.at('{')
+            if many:
+                if size is None:
+                    self.err('{ } gives a table: write %s[]' % n)
+                self.take('{')
+            while True:
+                if self.at('&'):
+                    self.take('&')
+                    m = self.ident()
+                    if width != 16:
+                        self.err('an address takes a word')
+                    if m in self.subs or m in self.perbuild:
+                        perbuild = True
+                        m = m + self.suffix
+                    elif m not in self.externs:
+                        self.err('&%s: not declared (a sub written further on is declared first: sub %s(...);)'
+                                 % (m, m))
+                    parts = [m]
+                    while self.at('+') or self.at('-'):
+                        parts.append(self.take()[1])
+                        parts.append(self.cexpr())
+                    vals.append(const_text(parts))
+                else:
+                    v = self.cexpr()
+                    if not -(1 << (width - 1)) <= v < (1 << width):
+                        self.err('%d does not fit in a %s' % (v, ty))
+                    vals.append(str(v & ((1 << width) - 1)))
+                if not many or not self.at(','):
+                    break
+                self.take(',')
+                if self.at('}'):
+                    break
+            if many:
+                self.take('}')
+        self.take(';')
+        if size == -1:
+            if not vals:
+                self.err('%s[]: the size comes from the values, and there are none' % n)
+            size = len(vals)
+        count = size if size is not None else 1
+        if len(vals) > count:
+            self.err('%s: %d values for %d places' % (n, len(vals), count))
+        self.externs[n] = width
+        if seg:
+            self.extseg[n] = seg
+        if perbuild:
+            self.perbuild.add(n)
+        lab = n + (self.suffix if perbuild else '')
+        lines = ['\t.p2align\t1'] if width == 16 else []
+        lines.append('%s:' % lab)
+        d = '.word' if width == 16 else '.byte'
+        for k in range(0, len(vals), 16):
+            lines.append('\t%s\t%s' % (d, ', '.join(vals[k:k + 16])))
+        if count > len(vals):
+            lines.append('\t.fill\t%d, %d, 0' % (count - len(vals), width // 8))
+        self.decls.append((n, seg, lines, perbuild))
+
+    CREGS = ['ax', 'bx', 'cx', 'dx', 'si', 'di', 'bp', 'ds', 'es'] + R8
+
+    def contract(self, name):
+        """( in: regs; out: regs; clobbers: regs; ds: data|other|any; es: set ),
+        any part left out; regs a list, - for none, flags for the four flags"""
+        c = {'in': [], 'out': [], 'clobbers': [], 'ds': 'data', 'es': False}
+        self.take('(')
+        seen = set()
+        while not self.at(')'):
+            k = self.ident()
+            if k not in c:
+                self.err('a contract has in, out, clobbers, ds, es: not %r' % k)
+            if k in seen:
+                self.err('%s given twice' % k)
+            seen.add(k)
+            self.take(':')
+            if k == 'ds':
+                v = self.ident()
+                if v not in ('data', 'other', 'any'):
+                    self.err('ds: data, other or any')
+                c['ds'] = v
+            elif k == 'es':
+                if self.ident() != 'set':
+                    self.err('es: set (or leave es out)')
+                c['es'] = True
+            elif self.at('-'):
+                self.take('-')
+            else:
+                while True:
+                    r = self.ident()
+                    if r not in self.CREGS and r != 'flags':
+                        self.err('%s is not a register a contract can name' % r)
+                    if r in c[k]:
+                        self.err('%s named twice' % r)
+                    c[k].append(r)
+                    if not self.at(','):
+                        break
+                    self.take(',')
+            if not self.at(';'):
+                break
+            self.take(';')
+        self.take(')')
+        both = flow.Contract(outs=c['out']).outs & flow.Contract(clobbers=c['clobbers']).clobbers
+        if both or ('flags' in c['out'] and 'flags' in c['clobbers']):
+            self.err('a register both an output and clobbered')
+        con = flow.Contract(c['in'], c['out'], c['clobbers'], c['ds'], c['es'], name=name)
+        con.names = (c['in'], c['out'], c['clobbers'])
+        return con
+
+    def sub(self):
+        """sub name(contract) { ... }: a routine for call, inside this file;
+        sub name(contract); declares one written further on"""
+        name = self.ident()
+        con = self.contract(name)
+        if name in self.subs:
+            old = self.subs[name]
+            if name in self.subnames or (old.ins, old.outs, old.clobbers, old.ds, old.es, old.in_flags,
+                                         old.out_flags) != (con.ins, con.outs, con.clobbers, con.ds, con.es,
+                                                            con.in_flags, con.out_flags):
+                self.err('sub %s declared twice, or not as before' % name)
+        else:
+            self.new_name(name)
+        self.subs[name] = con
+        if self.at(';'):
+            self.take(';')
+            return
+        self.subnames.add(name)
+        self.proc(kind='sub', name=name, con=con)
 
     def cexpr(self):
         """a constant expression: numbers, consts, + - * << >> | & ~ ( )"""
@@ -364,14 +547,29 @@ class A88:
             (tok[1] in ('-', '~', '(') and tok[0] == 'op')
 
     # -- procedures
-    def proc(self, isr=False):
-        name = self.ident()
-        # an interrupt proc is built once, from the 8088 build: under -mauto
-        # a stub would have to read a88_cpu186 through ds, which an
-        # interrupt does not set
-        p = self.p = Proc(name if isr else name + self.suffix)
+    def proc(self, isr=False, kind=None, name=None, con=None):
+        kind = kind or ('isr' if isr else 'proc')
+        if name is None:
+            name = self.ident()
+            if kind in ('proc', 'isr', 'entry'):
+                self.new_name(name)
+                self.subs.pop(name, None)
+        # an interrupt proc and an entry routine are built once, from the
+        # 8088 build: under -mauto a stub would have to read a88_cpu186
+        # through ds, which they cannot count on
+        once = kind in ('isr', 'entry')
+        p = self.p = Proc(name if once else name + self.suffix)
         p.base = name
-        p.isr = isr
+        p.isr = kind == 'isr'
+        p.kind = kind
+        if kind == 'entry':
+            con = self.contract(name)
+        p.contract = con
+        if kind in ('sub', 'entry'):
+            self.block()
+            self.p.end = self.label()
+            self.finish_proc()
+            return
         self.take('(')
         if isr and not self.at(')'):
             self.err('an interrupt proc takes no arguments')
@@ -417,6 +615,8 @@ class A88:
         if tok[0] == 'op' and tok[1] == '&':
             self.take('&')
             n = self.ident()
+            if n in self.subs or n in self.perbuild:
+                n = n + self.suffix
             if self.at('['):            # &sym[reg + k]: an address worked out by LEA
                 m = self.memref(None, 16, n)
                 m.kind = 'addr'
@@ -459,6 +659,14 @@ class A88:
             w = ty or self.externs[n]
             if w == 32:
                 w = 16
+            home = self.extseg.get(n)
+            if seg and home and seg != home and not (seg == 'ds' and home is None):
+                self.err('%s lives in %s, not in %s' % (n, home, seg))
+            if seg == 'ds' and home:
+                self.err('%s lives in %s, not in ds' % (n, home))
+            seg = seg or home
+            if n in self.perbuild:
+                n = n + self.suffix
             if self.at('['):
                 return self.memref(seg, w, n)
             return Op('mem', w, seg=seg, disp=n)
@@ -500,7 +708,7 @@ class A88:
             if r == 'bp':
                 self.p.bp_written = True
             self.p.written.add(FULL.get(r, r))
-            if implicit and r not in ('si', 'di', 'cx'):    # pointers and counts move on purpose
+            if implicit and (r not in ('si', 'di', 'cx') or stmt == 'the call'):    # pointers and counts move on purpose
                 for v, vr in self.p.vars.items():
                     if units(vr) & units(r):
                         self.err('%s also writes %s, where variable %s lives' % (stmt, r, v))
@@ -515,8 +723,8 @@ class A88:
                 if o.width:
                     w = o.width
         suffix = ''
-        if mnem in ('mov', 'add', 'sub', 'and', 'or', 'xor', 'cmp', 'test', 'adc', 'sbb',
-                    'inc', 'dec', 'neg', 'not', 'shl', 'shr', 'sar', 'rol', 'ror', 'rcl', 'rcr', 'xchg'):
+        if mnem in ('mov', 'add', 'sub', 'and', 'or', 'xor', 'cmp', 'test', 'adc', 'sbb', 'mul', 'imul', 'div',
+                    'idiv', 'inc', 'dec', 'neg', 'not', 'shl', 'shr', 'sar', 'rol', 'ror', 'rcl', 'rcr', 'xchg'):
             if w is None:
                 self.err('size not known: write byte or word')
             if not any(o.kind == 'reg' and o.reg in SEG for o in ops):
@@ -694,6 +902,14 @@ class A88:
                 self.err(w + ' outside a loop')
             self.emit('jmp\t' + self.loops[-1][0 if w == 'continue' else 1])
             return
+        if w == 'call':
+            self.take()
+            self.call()
+            return
+        if w == 'goto' and (self.at('far', 1) or self.goto_indirect()):
+            self.take()
+            self.goto_far_or_indirect()
+            return
         if w == 'goto':
             self.take()
             n = self.ident()
@@ -713,6 +929,8 @@ class A88:
         if w == 'return':
             self.take()
             self.take(';')
+            if p.kind == 'entry':
+                self.err('an entry routine does not return: it leaves with goto far or an indirect goto')
             self.emit('jmp\t.Lret_' + p.name)
             return
         if w == 'table':                # table name default L { n: L, ... }
@@ -754,6 +972,113 @@ class A88:
         self.assign()
         self.take(';')
 
+    def goto_indirect(self):
+        """does goto go through a register or memory word (not to a label)"""
+        t1, t2 = self.peek(1), self.peek(2)
+        if t1[0] != 'id':
+            return False
+        if t1[1] in SEG and t2[1] == ':':
+            return True
+        if t1[1] == 'word' or t1[1] in R16 or t1[1] in self.p.vars:
+            return True
+        return t1[1] in self.externs
+
+    def goto_far_or_indirect(self):
+        p = self.p
+        far = self.at('far')
+        if far:
+            self.take()
+        x = self.operand()
+        self.take(';')
+        if far:
+            if x.kind != 'mem':
+                self.err('goto far goes through a far pointer in memory')
+            if p.kind == 'isr':
+                # leave through the old handler: every saved register back
+                # first, then the far jump; ds is the interrupted code's by
+                # then, so the pointer must be reached through cs
+                if x.seg != 'cs':
+                    self.err('goto far in an interrupt proc reads its pointer through cs (extern cs far ...)')
+                lab = '.Lchain_%s_%d' % (p.name, len(p.chains))
+                p.chains.append((lab, x.att()))
+                self.emit('jmp\t' + lab)
+                return
+            if p.kind != 'entry':
+                self.err('goto far leaves the routine without its return: only in an entry routine or an '
+                         'interrupt proc')
+            self.emit('ljmp\t*' + x.att())
+            return
+        if p.kind != 'entry':
+            self.err('an indirect goto leaves the routine: only in an entry routine (a jump table is goto table[reg])')
+        if x.kind == 'reg' and (x.reg not in R16 or x.reg == 'sp'):
+            self.err('goto through a 16-bit register')
+        if x.kind == 'imm' or (x.kind == 'mem' and x.width != 16):
+            self.err('goto through a register or a word in memory')
+        self.emit('jmp\t*' + x.att())
+
+    def call(self):
+        """call sub;  call far ptr [as int] [contract];  call reg-or-word [contract]
+        contract: ( in: ...; out: ...; clobbers: ... ) or like sub; none: the
+        callee may change every register"""
+        p = self.p
+        if self.peek()[0] == 'id' and self.peek()[1] in self.subs and self.at(';', 1):
+            n = self.take()[1]
+            self.take(';')
+            if p.kind == 'isr' and False:
+                pass
+            con = self.subs[n]
+            self.emit('call\t%s%s' % (n, self.suffix))
+            p.calls[len(p.body) - 1] = con
+            self.called(con)
+            return
+        far = self.at('far')
+        if far:
+            self.take()
+        x = self.operand()
+        as_int = False
+        if self.at('as'):
+            self.take()
+            if self.ident() != 'int' or not far:
+                self.err('call far ... as int: a call to an interrupt handler')
+            as_int = True
+        if self.at('('):
+            con = self.contract('the routine called')
+        elif self.at('like'):
+            self.take()
+            n = self.ident()
+            if n not in self.subs:
+                self.err('like %s: no sub of that name' % n)
+            con = self.subs[n]
+        else:
+            con = flow.unknown_contract()
+            con.names = ([], [], [r for r in self.CREGS if r not in R8])
+        self.take(';')
+        if far:
+            if x.kind != 'mem':
+                self.err('call far goes through a far pointer in memory')
+            if as_int:
+                self.emit('pushfw')
+                c2 = flow.Contract()
+                c2.__dict__.update(con.__dict__)
+                c2.pops = 1
+                con = c2
+            self.emit('lcall\t*' + x.att())
+        else:
+            if x.kind == 'reg' and (x.reg not in R16 or x.reg == 'sp'):
+                self.err('call through a 16-bit register')
+            if x.kind == 'imm' or (x.kind == 'mem' and x.width != 16):
+                self.err('call through a register, a word in memory, or a sub by name')
+            self.emit('call\t*' + x.att())
+        p.calls[len(p.body) - 1] = con
+        self.called(con)
+
+    def called(self, con):
+        """a call changes the callee's outputs and clobbers: a variable in
+        one of them is refused, as for any instruction writing a register"""
+        ins, outs, clob = con.names
+        self.wrote([r for r in clob if r != 'flags'], implicit=True, stmt='the call')
+        self.wrote([r for r in outs if r != 'flags'])
+
     def skip_paren(self):
         depth = 1
         while depth:
@@ -782,6 +1107,12 @@ class A88:
         'cmc': ('cmc', [], []), 'cbw': ('cbw', ['ah'], ['al']), 'cwd': ('cwd', ['dx'], ['ax']),
         'lahf': ('lahf', ['ah'], []), 'sahf': ('sahf', [], ['ah']), 'nop': ('nop', [], []),
         'cli': ('cli', [], []), 'sti': ('sti', [], []),
+        'cmpsb': ('cmpsb', ['si', 'di'], []), 'cmpsw': ('cmpsw', ['si', 'di'], []),
+        'scasb': ('scasb', ['di'], []), 'scasw': ('scasw', ['di'], []),
+        'repe_cmpsb': ('repe cmpsb', ['si', 'di', 'cx'], []), 'repe_cmpsw': ('repe cmpsw', ['si', 'di', 'cx'], []),
+        'repne_cmpsb': ('repne cmpsb', ['si', 'di', 'cx'], []), 'repne_cmpsw': ('repne cmpsw', ['si', 'di', 'cx'], []),
+        'repe_scasb': ('repe scasb', ['di', 'cx'], []), 'repe_scasw': ('repe scasw', ['di', 'cx'], []),
+        'repne_scasb': ('repne scasb', ['di', 'cx'], []), 'repne_scasw': ('repne scasw', ['di', 'cx'], []),
     }
 
     def intrinsic(self):
@@ -837,6 +1168,19 @@ class A88:
             ins, wr, rd = self.INTR[w]
             self.wrote(wr, implicit=True, stmt=w)
             self.emit(ins)
+            return True
+        if w in ('mul', 'imul', 'div', 'idiv') and self.at('(', 1):
+            self.take()
+            self.take('(')
+            x = self.operand()
+            self.take(')')
+            self.take(';')
+            if x.kind == 'imm' or (x.kind == 'reg' and x.reg in SEG):
+                self.err('%s takes a register or memory (no constant on the 8088)' % w)
+            if x.width is None:
+                self.err('size not known: write byte or word')
+            self.wrote(['ax'] + (['dx'] if x.width == 16 else []), implicit=True, stmt=w)
+            self.ins(w, x)
             return True
         if w in ('push', 'pop', 'les', 'lds', 'swap', 'neg', 'not', 'rcl', 'rcr', 'rol', 'ror', 'sar') \
                 and self.at('(', 1):
@@ -962,8 +1306,18 @@ class A88:
             return
         ops = {'+=': 'add', '-=': 'sub', '&=': 'and', '|=': 'or', '^=': 'xor', '<<=': 'shl', '>>=': 'shr',
                '+': 'add', '-': 'sub', '&': 'and', '|': 'or', '^': 'xor', '<<': 'shl', '>>': 'shr'}
+        if o in ('+=', '-=') and self.at('carry'):          # x += carry: ADC x, 0
+            self.take()
+            self.ins('adc' if o == '+=' else 'sbb', Op('imm', text='0'), x)
+            return
         if o in ops and o.endswith('='):
             y = self.operand(x.width)
+            if o in ('+=', '-=') and self.at('+') and self.at('carry', 1):     # x += y + carry: ADC
+                self.take()
+                self.take()
+                self.check2(x, y)
+                self.ins('adc' if o == '+=' else 'sbb', y, x)
+                return
             self.binop(o[:-1], x, y)
             return
         if o != '=':
@@ -1178,7 +1532,8 @@ class A88:
             self.take()
 
     SETS = {'add', 'sub', 'and', 'or', 'xor', 'cmp', 'test', 'neg', 'shl', 'shr', 'sar', 'sal',
-            'rol', 'ror', 'rcl', 'rcr', 'inc', 'dec', 'adc', 'sbb', 'sahf'}
+            'rol', 'ror', 'rcl', 'rcr', 'inc', 'dec', 'adc', 'sbb', 'sahf', 'cmps', 'scas', 'repe', 'repne',
+            'mul', 'imul'}
 
     def flag_source(self, w):
         """carry, zero, sign, overflow read the flags the statement just
@@ -1188,6 +1543,11 @@ class A88:
         last = body[-1] if body else ''
         if not last.startswith('\t'):
             self.err('%s: the flags come from several places here (a label is just before)' % w)
+        c = self.p.calls.get(len(body) - 1)
+        if c is not None and last.split()[0] in ('call', 'lcall'):
+            if not c.out_flags:
+                self.err('%s: the routine called does not give back the flags (out: flags)' % w)
+            return
         m = last.split()[0]
         m = m if m in ('sahf',) else re.sub(r'[bw]$', '', m) if m not in ('sub', 'sbb') else m
         if m not in self.SETS:
@@ -1198,6 +1558,8 @@ class A88:
             self.err('carry: ++ and -- (INC, DEC) leave the carry as it was; write += 1 or -= 1')
         if w == 'overflow' and m in ('and', 'or', 'xor', 'test'):
             self.err('overflow: a logic operation always clears it')
+        if m in ('mul', 'imul') and w not in ('carry', 'overflow'):
+            self.err('%s: after %s only carry and overflow mean something' % (w, m))
 
     def cond_term(self, when, target):
         neg = False
@@ -1273,28 +1635,38 @@ class A88:
                     raise Err('%s: table %s names label %s, which %s does not have' % (self.fname, n, lab, p.name))
         try:
             self.warnings += ['%s: %s' % (self.fname, w) for w in
-                              flow.check(p.body, p.src, p.raw, tabs, '.Lret_' + p.name, p.name, isr=p.isr)]
+                              flow.check(p.body, p.src, p.raw, tabs, '.Lret_' + p.name, p.name, kind=p.kind,
+                                         contract=p.contract, calls=p.calls, exits=[c[0] for c in p.chains])]
         except flow.FlowErr as e:
             raise Err('%s: %s: %s' % (self.fname, p.name, e))
+        if p.kind in ('isr', 'entry') and self.suffix == '__186':
+            return                      # built once, from the 8088 build (see proc)
         if p.isr:
-            if self.suffix == '__186':
-                return                  # built once, from the 8088 build (see proc)
             return self.finish_isr(p)
-        save = [r for r in KEPT if r in p.written]
+        if p.kind == 'sub':
+            return self.finish_sub(p)
+        if p.kind == 'entry':
+            return self.finish_entry(p)
         o = []
         o.append('\t.arch\t%s' % ('i8086,nojumps' if self.cpu == '8088' else 'i186,nojumps'))
         o.append('\t.global\t%s' % p.name)
         o.append('\t.type\t%s, @function' % p.name)
         o.append('%s:' % p.name)
-        o.append('\tpushw\t%bp')
-        o.append('\tmovw\t%sp,\t%bp')
+        # a frame on bp only to reach arguments; without arguments bp is
+        # saved like si and di, and only when written
+        frame = bool(p.args)
+        save = [r for r in KEPT + ([] if frame else ['bp']) if r in self.written_regs(p)]
+        if frame:
+            o.append('\tpushw\t%bp')
+            o.append('\tmovw\t%sp,\t%bp')
         for r in save:
             o.append('\tpushw\t%%%s' % r)
         o += p.body
         o.append('.Lret_%s:' % p.name)
         for r in reversed(save):
             o.append('\tpopw\t%%%s' % r)
-        o.append('\tpopw\t%bp')
+        if frame:
+            o.append('\tpopw\t%bp')
         o.append('\tlret' if self.model == 'medium' else '\tret')
         o.append('\t.size\t%s, .-%s' % (p.name, p.name))
         self.put_tables(p, o)
@@ -1314,25 +1686,83 @@ class A88:
         else:
             self.data += tab
 
-    def finish_isr(self, p):
-        """an interrupt proc: every register it may change is pushed on
-        entry and popped before iret (the flags come back with iret). What
-        it may change: the registers its statements write, and those the
-        flow checks see written by the instructions; asm lines may change
-        anything, so with one everything is saved"""
+    ALLREGS = ['ax', 'bx', 'cx', 'dx', 'si', 'di', 'bp', 'ds', 'es']
+
+    def written_regs(self, p):
+        """the registers p may change: those its statements write, those the
+        flow checks see written by the instructions, the outputs and
+        clobbers of what it calls; an asm line may change anything"""
         wr = set(p.written)
-        allregs = ['ax', 'bx', 'cx', 'dx', 'si', 'di', 'bp', 'ds', 'es']
         for i, l in enumerate(p.body):
             if l.endswith(':') and not l.startswith('\t'):
                 continue
             if i in p.raw:
-                wr |= set(allregs)
+                wr |= set(self.ALLREGS)
                 continue
-            Wr = flow.effects(l)[1]
-            for r in allregs:
+            Wr = set(flow.effects(l)[1])
+            if i in p.calls:
+                Wr |= p.calls[i].changes()
+            for r in self.ALLREGS:
                 if flow.units(r) & Wr:
                     wr.add(r)
-        save = [r for r in allregs if r in wr]
+        return wr
+
+    def finish_sub(self, p):
+        """a sub: CALL and RET, no frame; every register it changes that
+        its contract does not name as output or clobbered is pushed on
+        entry and popped before RET"""
+        c = p.contract
+        declared = c.changes()
+        wunits = set()
+        for i, l in enumerate(p.body):
+            if l.endswith(':') and not l.startswith('\t'):
+                continue
+            if i in p.raw:
+                wunits |= set().union(*(flow.units(r) for r in self.ALLREGS))
+                continue
+            wunits |= set(flow.effects(l)[1])
+            if i in p.calls:
+                wunits |= p.calls[i].changes()
+        for r in p.written:             # what statements say they write, whole registers
+            if r not in PARTS:
+                wunits |= flow.units(r)
+        save = []
+        for r in self.ALLREGS:
+            undeclared = (wunits & flow.units(r)) - declared
+            if undeclared:
+                if flow.units(r) & declared:
+                    raise Err('%s: sub %s changes %s, of which its contract names only a part' %
+                              (self.fname, p.base, r))
+                save.append(r)
+        o = ['\t.arch\t%s' % ('i8086,nojumps' if self.cpu == '8088' else 'i186,nojumps'),
+             '\t.type\t%s, @function' % p.name, '%s:' % p.name]
+        o += ['\tpushw\t%%%s' % r for r in save]
+        o += p.body
+        o.append('.Lret_%s:' % p.name)
+        o += ['\tpopw\t%%%s' % r for r in reversed(save)]
+        o.append('\tret')
+        o.append('\t.size\t%s, .-%s' % (p.name, p.name))
+        self.put_tables(p, o)
+        self.pieces.append((p.base, o))
+
+    def finish_entry(self, p):
+        """an entry routine: a global label and its body, nothing added"""
+        o = ['\t.arch\ti8086,nojumps', '\t.global\t%s' % p.name, '\t.type\t%s, @function' % p.name,
+             '%s:' % p.name]
+        o += p.body
+        o.append('\t.size\t%s, .-%s' % (p.name, p.name))
+        self.put_tables(p, o)
+        self.isrs.add(p.base)
+        self.pieces.append((p.base, o))
+
+    def finish_isr(self, p):
+        """an interrupt proc: every register it may change is pushed on
+        entry and popped before iret (the flags come back with iret). What
+        it may change: see written_regs; asm lines may change anything, so
+        with one everything is saved. goto far leaves the same way, with a
+        far jump to the other handler in place of iret"""
+        wr = self.written_regs(p)
+        save = [r for r in self.ALLREGS if r in wr]
         o = ['\t.arch\t%s' % ('i8086,nojumps' if self.cpu == '8088' else 'i186,nojumps'),
              '\t.global\t%s' % p.name, '\t.type\t%s, @function' % p.name,
              '%s:' % p.name]
@@ -1341,6 +1771,10 @@ class A88:
         o.append('.Lret_%s:' % p.name)
         o += ['\tpopw\t%%%s' % r for r in reversed(save)]
         o.append('\tiret')
+        for lab, target in p.chains:
+            o.append('%s:' % lab)
+            o += ['\tpopw\t%%%s' % r for r in reversed(save)]
+            o.append('\tljmp\t*%s' % target)
         o.append('\t.size\t%s, .-%s' % (p.name, p.name))
         if p.dsk:
             # the data segment, kept in the code segment where the interrupt
@@ -1355,6 +1789,9 @@ class A88:
         self.pieces.append((p.base, o))
 
     def finish(self):
+        for n in self.subs:
+            if n not in self.subnames:
+                raise Err('%s: sub %s is declared but never written' % (self.fname, n))
         return assemble([self], self.model)
 
 
@@ -1362,6 +1799,14 @@ def section(model, name):
     if model == 'medium':
         return '\t.section\t.fartext.a88.%s$,"ax",@progbits' % name
     return '\t.text'
+
+
+def one_section(b):
+    """in the medium model a file with subs (reached by a near CALL) or data
+    in the code segment puts all its routines in one segment"""
+    if b.subnames or any(d[1] == 'cs' for d in b.decls):
+        return re.sub(r'\W', '_', os.path.splitext(os.path.basename(b.fname))[0]) + '_all'
+    return None
 
 
 def assemble(builds, model):
@@ -1372,9 +1817,13 @@ def assemble(builds, model):
     out = ['\t.code16']
     data = []
     other = dict(builds[1].pieces) if len(builds) == 2 else {}
+    one = one_section(builds[0])
     for name, lines in builds[0].pieces:
-        out.append(section(model, name))
-        if len(builds) == 2 and name not in builds[0].isrs:
+        out.append(section(model, one or name))
+        if len(builds) == 2 and name in builds[0].subnames:
+            out += lines                # a sub: each build has its own, no stub
+            out += other[name]
+        elif len(builds) == 2 and name not in builds[0].isrs:
             out += ['\t.arch\ti8086,nojumps', '\t.global\t%s' % name, '\t.type\t%s, @function' % name,
                     '%s:' % name, '\tcmpb\t$0,\ta88_cpu186', '\tje\t%s%s' % (name, builds[0].suffix),
                     '\tjmp\t%s%s' % (name, builds[1].suffix), '\t.size\t%s, .-%s' % (name, name)]
@@ -1384,6 +1833,15 @@ def assemble(builds, model):
             out += lines
     for b in builds:
         data += b.data
+    # declared data: once, from the first build, except what holds the
+    # addresses of subs, which each build has with its own
+    cs = []
+    for k, b in enumerate(builds):
+        for name, seg, lines, perbuild in b.decls:
+            if k == 0 or perbuild:
+                (cs if seg == 'cs' else data).extend(lines)
+    if cs:
+        out += [section(model, one or 'data')] + cs
     if data:
         out += ['\t.data'] + data
     return '\n'.join(out) + '\n'
@@ -1509,7 +1967,7 @@ def near_jumps(text, assembler):
             if sect[k] != sect[j] or sect[k - 1] != sect[j]:
                 continue
             prev = lines[k - 1].strip().split()
-            if not prev or prev[0] not in ('jmp', 'ret', 'lret', 'iret'):
+            if not prev or prev[0] not in ('jmp', 'ljmp', 'ret', 'lret', 'iret'):
                 continue
             a = addr.get(k)
             if a is None:

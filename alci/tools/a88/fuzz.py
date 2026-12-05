@@ -67,10 +67,12 @@ def width(r):
 
 
 class Gen:
-    def __init__(self, rng):
+    def __init__(self, rng, subs=()):
         self.g = rng
         self.lines = []
         self.depth = 0
+        self.subs = list(subs)          # (name, outs, clobbers, run) of the subs written before
+        self.args = True                # a sub has no arguments to read
 
     # operands: (text, reader(m), width)
     def const(self, w):
@@ -87,7 +89,7 @@ class Gen:
             return (r, lambda m, r=r: m.get(r), w)
         if k < 6:
             return self.const(w)
-        if k < 7 and w == 16:
+        if k < 7 and w == 16 and (self.args or ISR):
             n = g.choice(['a', 'b'])
             return (ARGN[n], lambda m, n=n: getattr(m, n), w)
         if k < 9:
@@ -109,9 +111,13 @@ class Gen:
         g = self.g
         kinds = ['assign', 'assign', 'op', 'op', 'op', 'chain', 'unary', 'incdec', 'shift', 'shiftcl',
                  'store', 'storeop', 'index', 'swap', 'pushpop', 'flagif',
-                 'lahf', 'sext', 'far', 'far', 'macro', 'repeat2', 'table']
+                 'lahf', 'sext', 'far', 'far', 'macro', 'repeat2', 'table',
+                 'adc', 'adc', 'mul', 'mul', 'div', 'div', 'datas']
+        if self.subs:
+            kinds += ['call', 'call']
         if budget > 1 and self.depth < DEPTH:
-            kinds += ['if', 'if', 'loop', 'dowhile', 'while', 'repeat', 'strings', 'edge', 'edge', 'edge']
+            kinds += ['if', 'if', 'loop', 'dowhile', 'while', 'repeat', 'strings', 'edge', 'edge', 'edge',
+                      'cmps', 'cmps']
         k = g.choice(kinds)
         return getattr(self, 's_' + k)(locked, budget)
 
@@ -704,6 +710,310 @@ class Gen:
         return run
 
 
+    # -- group A: adc and sbb, mul and div, cmps and scas, calls, data
+
+    def s_adc(self, locked, budget):
+        """x += y; z += w + carry (or -=, or + carry alone): ADC and SBB"""
+        g = self.g
+        w = g.choice([8, 16])
+        d1, d2 = self.dst(w, locked), self.dst(w, locked)
+        if not d1 or not d2:
+            return lambda m: None
+        op1, op2 = g.choice('+-'), g.choice('+-')
+        s1 = self.src(w, locked)
+        alone = g.random() < 0.25
+        s2 = None if alone else self.src(w, locked)
+        self.emit('%s %s= %s;' % (d1, op1, s1[0]))
+        self.emit('%s %s= %s;' % (d2, op2, 'carry' if alone else '%s + carry' % s2[0]))
+
+        def run(m, d1=d1, d2=d2, op1=op1, op2=op2, s1=s1, s2=s2, w=w):
+            m.set(d1, self.arith(m, op1, m.get(d1), s1[1](m), w))
+            x, y, c = m.get(d2), (s2[1](m) if s2 else 0), m.cf
+            mask = (1 << w) - 1
+            if op2 == '+':
+                r = x + y + c
+                m.cf = int(r > mask)
+            else:
+                r = x - y - c
+                m.cf = int(x < y + c)
+            r &= mask
+            m.zf, m.sf = int(r == 0), r >> (w - 1)
+            m.pf = int(bin(r & 0xff).count('1') % 2 == 0)
+            m.af = ((x ^ y ^ r) >> 4) & 1
+            m.set(d2, r)
+        return run
+
+    def s_mul(self, locked, budget):
+        """mul(x) or imul(x), sometimes followed by if(carry)"""
+        g = self.g
+        w = g.choice([8, 16])
+        if (UNITS['ax'] | (UNITS['dx'] if w == 16 else set())) & locked:
+            return lambda m: None
+        kind = g.choice(['mul', 'imul'])
+        for _ in range(10):
+            x = self.src(w, locked)
+            if not x[0].startswith('0x'):
+                break
+        else:
+            return lambda m: None
+        self.emit('%s(%s);' % (kind, x[0]))
+        body = None
+        if g.random() < 0.4:
+            self.emit('if(carry) {')
+            self.depth += 1
+            body = self.stmt(locked, 1)
+            self.depth -= 1
+            self.emit('}')
+
+        def run(m, x=x, w=w, kind=kind, body=body):
+            v = x[1](m)
+            a = m.get('al' if w == 8 else 'ax')
+            if kind == 'imul':
+                sx = lambda t: t - (1 << w) if t >> (w - 1) else t    # noqa: E731
+                p = sx(a) * sx(v)
+                m.cf = int(not -(1 << (w - 1)) <= p < (1 << (w - 1)))
+            else:
+                p = a * v
+                m.cf = int(p >> w != 0)
+            p &= (1 << (2 * w)) - 1
+            if w == 8:
+                m.set('ax', p)
+            else:
+                m.set('ax', p & 0xffff)
+                m.set('dx', p >> 16)
+            m.zf = m.sf = m.pf = m.af = None
+            if body and m.cf:
+                body(m)
+        return run
+
+    def s_div(self, locked, budget):
+        """a division whose quotient fits: the dividend and the divisor
+        are set just before, from a quotient and a remainder chosen here"""
+        g = self.g
+        w = g.choice([8, 16])
+        if (UNITS['ax'] | (UNITS['dx'] if w == 16 else set())) & locked:
+            return lambda m: None
+        kind = g.choice(['div', 'idiv'])
+        regs = [r for r in (W8 if w == 8 else W16) if r not in ('al', 'ah', 'ax', 'dx') and not (UNITS[r] & locked)]
+        mem = g.random() < 0.3 or not regs
+        top = 1 << (w - 1)
+        if kind == 'div':
+            d = g.randint(1, (1 << w) - 1)
+            q = g.choice([0, 1, g.randrange(1 << w), (1 << w) - 1])
+            r = g.randrange(d)
+            n = q * d + r
+        else:
+            while True:
+                d = g.choice([g.randint(-top, top - 1), 1, -1, -top, top - 1])
+                if d:
+                    break
+            q = g.choice([0, 1, -1, g.randint(-(top - 1), top - 1), top - 1, -(top - 1)])
+            rr = g.randrange(abs(d))
+            r = rr if q * d > 0 else -rr if q * d < 0 else g.choice([rr, -rr])
+            n = q * d + r
+            assert int(n / d) == q or abs(n) > 2 ** 40
+        dm = (1 << w) - 1
+        if w == 8:
+            self.emit('ax = 0x%x;' % (n & 0xffff))
+        else:
+            self.emit('ax = 0x%x;' % (n & 0xffff))
+            self.emit('dx = 0x%x;' % ((n >> 16) & 0xffff))
+        if mem:
+            off = g.randrange(BUF - 1)
+            if w == 8:
+                self.emit('buf[%d] = 0x%x;' % (off, d & dm))
+                self.emit('%s(buf[%d]);' % (kind, off))
+            else:
+                self.emit('word buf[%d] = 0x%x;' % (off, d & dm))
+                self.emit('%s(word buf[%d]);' % (kind, off))
+            dr = None
+        else:
+            dr = g.choice(regs)
+            off = None
+            self.emit('%s = 0x%x;' % (dr, d & dm))
+            self.emit('%s(%s);' % (kind, dr))
+
+        def run(m, n=n, d=d, q=q, r=r, w=w, dr=dr, off=off):
+            m.set('ax', n & 0xffff)
+            if w == 16:
+                m.set('dx', (n >> 16) & 0xffff)
+            if dr:
+                m.set(dr, d & dm)
+            elif w == 8:
+                m.buf[off] = d & 0xff
+            else:
+                m.buf[off] = d & 0xff
+                m.buf[off + 1] = (d >> 8) & 0xff
+            if w == 8:
+                m.set('al', q & 0xff)
+                m.set('ah', r & 0xff)
+            else:
+                m.set('ax', q & 0xffff)
+                m.set('dx', r & 0xffff)
+            m.cf = m.zf = m.sf = m.pf = m.af = None
+        return run
+
+    def s_cmps(self, locked, budget):
+        """cmpsb/w and scasb/w, alone or with repe and repne (cx 0 too),
+        then a test of zero or carry; si and di are left as offsets into
+        buf, so that the hash checks how far they moved"""
+        g = self.g
+        if (UNITS['si'] | UNITS['di'] | UNITS['cx'] | UNITS['ax']) & locked:
+            return lambda m: None
+        what = g.choice(['cmpsb', 'cmpsw', 'scasb', 'scasw'])
+        rep = g.choice(['', 'repe_', 'repne_'])
+        step = 2 if what.endswith('w') else 1
+        n = g.randint(0, 5)
+        k1 = g.randrange(BUF - 6 * step)
+        k2 = k1 if g.random() < 0.3 else g.randrange(BUF - 6 * step)
+        acc = g.randrange(1 << (8 * step)) if what.startswith('scas') else None
+        if what.startswith('cmps'):
+            self.emit('si = &buf[%d];' % k1)
+        self.emit('di = &buf[%d];' % k2)
+        if acc is not None:
+            self.emit('%s = 0x%x;' % ('al' if step == 1 else 'ax', acc))
+        if rep:
+            self.emit('cx = %d;' % n)
+            self.emit('cx |= cx;')
+        self.emit(rep + what + ';')
+        flag = g.choice(['zero', 'carry'])
+        # the body neither writes nor reads si and di: they hold addresses
+        # here, which the model does not know (it counts offsets in buf)
+        w = g.choice([8, 16])
+        d = self.dst(w, locked | UNITS['si'] | UNITS['di'])
+        if not d:
+            d = 'al' if w == 8 else 'ax'
+        op = g.choice(['+', '-', '&', '|', '^'])
+        sv = self.src(w, locked, avoid=('si', 'di'))
+        self.emit('if(%s) {' % flag)
+        self.emit('  %s %s= %s;' % (d, op, sv[0]))
+        self.emit('}')
+
+        def body(m, d=d, op=op, sv=sv, w=w):
+            m.set(d, self.arith(m, op, m.get(d), sv[1](m), w))
+        if what.startswith('cmps'):
+            self.emit('si -= &buf;')
+        self.emit('di -= &buf;')
+
+        def run(m, what=what, rep=rep, n=n, k1=k1, k2=k2, acc=acc, step=step, flag=flag, body=body):
+            def rd(o):
+                return m.buf[o] | (m.buf[o + 1] << 8 if step == 2 else 0)
+            si, di = k1, k2
+            if acc is not None:
+                m.set('al' if step == 1 else 'ax', acc)
+            mask = (1 << (8 * step)) - 1
+
+            def one():
+                nonlocal si, di
+                x = rd(si) if what.startswith('cmps') else m.get('al' if step == 1 else 'ax')
+                y = rd(di)
+                if what.startswith('cmps'):
+                    si += step
+                di += step
+                r = (x - y) & mask
+                m.cf, m.zf, m.sf = int(x < y), int(r == 0), r >> (8 * step - 1)
+            if rep:
+                cx = n
+                m.zf, m.cf = int(n == 0), 0
+                while cx:
+                    cx -= 1
+                    one()
+                    if rep == 'repe_' and not m.zf:
+                        break
+                    if rep == 'repne_' and m.zf:
+                        break
+                m.set('cx', cx)
+            else:
+                one()
+            if (m.zf if flag == 'zero' else m.cf):
+                body(m)
+            if what.startswith('cmps'):
+                m.set('si', si)
+            m.set('di', di)
+            m.pf = m.af = None
+        return run
+
+    def s_call(self, locked, budget):
+        """call a sub, by name or through the table of their addresses; the
+        registers it may clobber are set again after it"""
+        g = self.g
+        ok = [s for s in self.subs if not ((s[1] | s[2]) & locked)]
+        indirect = g.random() < 0.3
+        if indirect:
+            ok = [s for s in ok if not (UNITS['bx'] & locked)]
+        if not ok:
+            return lambda m: None
+        k = self.subs.index(g.choice(ok))
+        name, outs, clob, srun = self.subs[k]
+        if indirect:
+            self.emit('bx = %d;' % (2 * k))
+            self.emit('call fz_subs[bx] like %s;' % name)
+        else:
+            self.emit('call %s;' % name)
+        consts = {}
+        for r in W16:
+            if UNITS[r] & clob:
+                consts[r] = g.randrange(1 << 16)
+                self.emit('%s = 0x%x;' % (r, consts[r]))
+
+        def run(m, k=k, srun=srun, consts=consts, indirect=indirect):
+            if indirect:
+                m.set('bx', 2 * k)
+            srun(m)
+            for r, v in consts.items():
+                m.set(r, v)
+            m.cf = m.zf = m.sf = m.pf = m.af = None
+        return run
+
+    def s_datas(self, locked, budget):
+        """read the constant tables (fz_cw in cs, fz_db in ds), or write a
+        word of fz_cv in cs and read it back"""
+        g = self.g
+        k = g.randrange(3)
+        if k == 2:
+            w = 16
+            d = self.dst(16, locked)
+            if not d:
+                return lambda m: None
+            for _ in range(10):         # a register or a constant: no memory to memory
+                s = self.src(16, locked)
+                if s[0] in W16 or s[0].startswith('0x'):
+                    break
+            else:
+                return lambda m: None
+            o = 2 * g.randrange(4)
+            self.emit('fz_cv[%d] = %s;' % (o, s[0]))
+            self.emit('%s = fz_cv[%d];' % (d, o))
+        else:
+            w = g.choice([8, 16]) if k == 0 else 8
+            d = self.dst(w, locked)
+            if not d:
+                return lambda m: None
+            if k == 0:
+                o = g.randrange(8) * (2 if w == 16 else 1)
+                if w == 8:
+                    self.emit('%s = byte fz_cw[%d];' % (d, o))
+                else:
+                    self.emit('%s = fz_cw[%d];' % (d, o))
+            else:
+                o = g.randrange(16)
+                self.emit('%s = fz_db[%d];' % (d, o))
+
+        def run(m, k=k, d=d, o=o, w=w, s=(s if k == 2 else None)):
+            if k == 2:
+                m.set(d, s[1](m))
+            elif k == 0:
+                v = FZ_CW[o // 2] if w == 16 else (FZ_CW[o // 2] >> (8 * (o & 1))) & 0xff
+                m.set(d, v)
+            else:
+                m.set(d, FZ_DB[o])
+        return run
+
+
+FZ_CW = [0x1234, 0x8000, 0xffff, 0, 0x7f80, 0x00ff, 0xa55a, 0x0001]
+FZ_DB = [0, 1, 0x7f, 0x80, 0xff, 0x55, 0xaa, 3, 9, 0x10, 0x20, 0x40, 0xfe, 0x81, 0x33, 0xcc]
+
+
 def rnd_stream(seed):
     while True:
         seed = (seed * 25173 + 13849) & 0xffff
@@ -716,9 +1026,41 @@ def make(seed, nprocs, cases, out, cpu):
            'extern byte buf[];', 'extern word res[];', 'extern far fp;'] + \
         (['extern word arg[];'] if ISR else []) + ['']
     src += ['macro %s { %s }' % (n, t) for n, (t, u) in sorted(Gen.MACROS.items())] + ['']
+    src += ['data cs word fz_cw[8] = {%s};' % ', '.join('0x%x' % v for v in FZ_CW),
+            'data byte fz_db[16] = {%s};' % ', '.join('0x%x' % v for v in FZ_DB),
+            'data cs word fz_cv[4];', '']
+    # subs: every register an input; some outputs, some clobbered, the
+    # rest kept (a88 saves what they write)
+    subs = []
+    heads = []
+    for k in range(rng.randint(2, 4)):
+        outs = [r for r in W16 if rng.random() < 0.3]
+        clob = [r for r in W16 if r not in outs and rng.random() < 0.3]
+        heads.append((outs, clob, 'sub s%d(in: %s; out: %s; clobbers: %s; es: set)' %
+                      (k, ', '.join(W16), ', '.join(outs) or '-', ', '.join(clob) or '-')))
+    src += [h + ';' for o, c, h in heads]           # declared first, for the table
+    src.append('data word fz_subs[] = {%s};\n' % ', '.join('&s%d' % k for k in range(len(heads))))
+    for k, (outs, clob, head) in enumerate(heads):
+        g = Gen(rng, subs)              # a sub calls only those written before it
+        g.args = False
+        fs = [g.stmt(set(), max(2, BUDGET // 2)) for _ in range(rng.randint(2, 5))]
+        su = set().union(*(UNITS[r] for r in outs)) if outs else set()
+        cu = set().union(*(UNITS[r] for r in clob)) if clob else set()
+        src.append(head + '\n{')
+        src += g.lines
+        src.append('}\n')
+
+        def srun(m, fs=fs, changed=su | cu):
+            saved = dict(m.r)
+            for f in fs:
+                f(m)
+            for r in W16:
+                if not (UNITS[r] & changed):
+                    m.r[r] = saved[r]
+        subs.append(('s%d' % k, su, cu, srun))
     procs = []
     for i in range(nprocs):
-        g = Gen(rng)
+        g = Gen(rng, subs)
         consts = [rng.randrange(1 << 16) for _ in range(4)]
         if ISR:                 # called through int 0xf0, the arguments in arg[]
             g.emit('ds = data;')

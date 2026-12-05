@@ -18,6 +18,18 @@ be either. So memory through ds (a C variable, [bx], lods, movs, a jump
 table) is refused until `ds = data`, and a string instruction until cld.
 The flags need not be clear at the end: iret brings them back.
 
+A sub (kind='sub') and an entry routine (kind='entry') start from their
+contract: only the registers it names as input are set, ds is the data
+(ds: data), something else (ds: other) or not to be used (ds: any), es is
+set only with es: set. A sub must end with its outputs set; an entry
+routine must not end at all (it leaves with a far or indirect jump).
+
+A call follows the callee's contract: its inputs must be set, ds and es
+as it expects, the direction flag clear; after it the outputs are set,
+the registers it may change (clobbers) are no longer known, and so are
+the flags unless they are an output. A call with no contract (an indirect
+or far call to code a88 cannot see) may change every register.
+
 Lines written with asm "..." are not checked: after one, everything is
 taken as set, and a warning says so.
 """
@@ -39,6 +51,36 @@ JREAD = {
 
 class FlowErr(Exception):
     pass
+
+
+class Contract:
+    """what a routine expects and changes: ins and outs and clobbers are
+    register names ('flags' for the four flags), ds is 'data', 'other' or
+    'any', es True when it must be set; pops: words the call itself takes
+    off the stack (a call made as an interrupt, after pushf)"""
+
+    def __init__(self, ins=(), outs=(), clobbers=(), ds='data', es=False, known=True, pops=0, name='?'):
+        self.ins, self.outs, self.clobbers = set(), set(), set()
+        self.in_flags = 'flags' in ins
+        self.out_flags = 'flags' in outs
+        for r in ins:
+            if r != 'flags':
+                self.ins |= units(r)
+        for r in outs:
+            if r != 'flags':
+                self.outs |= units(r)
+        for r in clobbers:
+            if r != 'flags':
+                self.clobbers |= units(r)
+        self.ds, self.es, self.known, self.pops, self.name = ds, es, known, pops, name
+
+    def changes(self):
+        """the register units the callee may leave different"""
+        return self.outs | self.clobbers
+
+
+def unknown_contract(pops=0):
+    return Contract(clobbers=GEN + ['bp', 'ds', 'es'], ds='any', known=False, pops=pops, name='an unknown routine')
 
 
 def units(r):
@@ -115,26 +157,82 @@ def effects(line):
             notes.append(('mem', o[1], True))
 
     base = m
-    if m in ('rep',):
+    if m in ('rep', 'repe', 'repne', 'repz', 'repnz'):
         base = parts[1]
-    b = re.sub(r'[bw]$', '', base) if base not in ('sub', 'sbb', 'stosb', 'stosw', 'lodsb', 'lodsw', 'movsb', 'movsw', 'cbw') else base
+    b = re.sub(r'[bw]$', '', base) if base not in ('sub', 'sbb', 'stosb', 'stosw', 'lodsb', 'lodsw', 'movsb', 'movsw',
+                                                    'cbw', 'cmpsb', 'cmpsw', 'scasb', 'scasw') else base
     if base.startswith('rep '):
         b = base
-    if m == 'rep':
+    if m in ('rep', 'repe', 'repne', 'repz', 'repnz'):
         s = parts[1]
         R.add('cl')
         R.add('ch')
         Wr.update({'cl', 'ch'})
-        if s.startswith('movs'):
+        if s.startswith('movs') and m == 'rep':
             R.update({'si', 'di'})
             Wr.update({'si', 'di'})
             notes.append(('str', True))
             notes.append(('dsstr', True))
-        elif s.startswith('stos'):
+        elif s.startswith('stos') and m == 'rep':
             R.update({'di', 'al'} | ({'ah'} if s.endswith('w') else set()))
             Wr.add('di')
             notes.append(('str', True))
+        elif s.startswith('cmps') and m != 'rep':
+            R.update({'si', 'di'})
+            Wr.update({'si', 'di'})
+            notes.append(('str', True))
+            notes.append(('dsstr', True))
+            # with cx = 0 nothing is compared and the flags stay as they
+            # were: so they count as set only if they were set before
+        elif s.startswith('scas') and m != 'rep':
+            R.update({'di', 'al'} | ({'ah'} if s.endswith('w') else set()))
+            Wr.add('di')
+            notes.append(('str', True))
+        else:
+            raise FlowErr('flow check does not know %r' % t)
         return R, Wr, FR, FW, stack, notes
+    if m in ('cmpsb', 'cmpsw'):
+        R.update({'si', 'di'})
+        Wr.update({'si', 'di'})
+        notes.append(('str', True))
+        notes.append(('dsstr', True))
+        FW.update(ALLF)
+        return R, Wr, FR, FW, stack, notes
+    if m in ('scasb', 'scasw'):
+        R.update({'di', 'al'} | ({'ah'} if m == 'scasw' else set()))
+        Wr.add('di')
+        notes.append(('str', True))
+        FW.update(ALLF)
+        return R, Wr, FR, FW, stack, notes
+    if b in ('mul', 'imul', 'div', 'idiv') and len(ops) == 1:
+        word = m.endswith('w')
+        rd(ops[0])
+        R.update({'al', 'ah'} if (word or b in ('div', 'idiv')) else {'al'})
+        if word and b in ('div', 'idiv'):
+            R.update({'dl', 'dh'})
+        Wr.update({'al', 'ah'} | ({'dl', 'dh'} if word else set()))
+        if b in ('mul', 'imul'):
+            FW.update({'cf', 'of'})
+            notes.append(('kill', {'zf', 'sf'}))     # left undefined by the 8088
+        else:
+            notes.append(('kill', set(ALLF)))
+        return R, Wr, FR, FW, stack, notes
+    if m in ('call', 'lcall', 'ljmp'):
+        if ops and ops[0][0] == 'ind':
+            o = operand(ops[0][1])
+            if o[0] == 'reg':
+                R.update(units(o[1]))
+            elif o[0] == 'mem':
+                rd(o)
+        if m != 'ljmp':
+            notes.append(('call',))
+        return R, Wr, FR, FW, stack, notes
+    if m == 'pushfw' or m == 'pushf':
+        return R, Wr, FR, FW, 1, notes
+    if m == 'popfw' or m == 'popf':
+        FW.update(ALLF)
+        notes.append(('df', 2))
+        return R, Wr, FR, FW, -1, notes
     if b in ('mov',) and len(ops) == 2:
         rd(ops[0])
         wr(ops[1])
@@ -237,10 +335,14 @@ def effects(line):
         if m == 'loop':
             Wr.update({'cl', 'ch'})
         if ops and ops[0][0] == 'ind':
-            mm = Mem(ops[0][1])
-            for r in mm.base:
-                R.update(units(r))
-            notes.append(('mem', mm, False))
+            o = operand(ops[0][1])
+            if o[0] == 'reg':
+                R.update(units(o[1]))
+            else:
+                mm = Mem(ops[0][1])
+                for r in mm.base:
+                    R.update(units(r))
+                notes.append(('mem', mm, False))
     else:
         raise FlowErr('flow check does not know %r' % t)
     return R, Wr, FR, FW, stack, notes
@@ -279,16 +381,26 @@ def merge(a, b, where):
                  a.bp_frame and b.bp_frame, max(a.df, b.df), tags)
 
 
-def check(body, src_lines, raw, tables, ret_label, name, isr=False):
+def check(body, src_lines, raw, tables, ret_label, name, isr=False, kind=None, contract=None, calls=None,
+          exits=()):
     """body: the routine's lines (labels end with ':'); src_lines: the a88
     line each came from; raw: indexes of lines from asm "..."; tables:
-    name -> list of labels a jump through it can reach"""
+    name -> list of labels a jump through it can reach; kind: 'proc',
+    'isr', 'sub' or 'entry'; contract: a sub's or an entry routine's;
+    calls: index of a call line -> the callee's Contract; exits: labels
+    that leave the routine as its return does (an interrupt proc's chain
+    to another handler)"""
+    kind = kind or ('isr' if isr else 'proc')
+    isr = kind == 'isr'
+    calls = calls or {}
     n = len(body)
     lab = {}
     for i, l in enumerate(body):
         if l.endswith(':') and not l.startswith('\t'):
             lab[l[:-1]] = i
     lab[ret_label] = n
+    for e in exits:
+        lab[e] = n
 
     def succ(i):
         t = body[i].strip()
@@ -299,15 +411,26 @@ def check(body, src_lines, raw, tables, ret_label, name, isr=False):
         if m == 'jmp':
             tgt = p[1]
             if tgt.startswith('*'):
-                tab = re.match(r'\*(?:%cs:)?(\w+)', tgt).group(1)
-                return [lab[x] for x in tables.get(tab, [])]
+                tm = re.match(r'\*(?:%cs:)?(\w+)\(', tgt)
+                if tm and tm.group(1) in tables:
+                    return [lab[x] for x in tables[tm.group(1)]]
+                return []                   # leaves for code a88 cannot see
             return [lab[tgt]] if tgt in lab else []
+        if m == 'ljmp':
+            return []
         if m in JREAD or m in ('loop', 'jcxz'):
             return ([lab[p[1]]] if p[1] in lab else []) + [i + 1]
         return [i + 1]
 
     # df: 0 clear, 1 set, 2 unknown (an interrupt may come with it set)
-    start = State(set(GEN) | ALLF, 0, None if isr else True, False, True, 2 if isr else 0)
+    if kind == 'proc':
+        start = State(set(GEN) | ALLF, 0, True, False, True, 0)
+    elif kind == 'isr':
+        start = State(set(GEN) | {'bp'} | ALLF, 0, None, False, True, 2)
+    else:
+        c = contract
+        undef = (set(GEN) | {'bp'} | ALLF) - c.ins - (ALLF if c.in_flags else set())
+        start = State(undef, 0, {'data': True, 'other': False, 'any': None}[c.ds], c.es, True, 0)
     states = {0: start}
     work = [0]
     warned = []
@@ -320,10 +443,17 @@ def check(body, src_lines, raw, tables, ret_label, name, isr=False):
         seen[i] = st.key()
         if i >= n:
             where = 'the end of %s' % name
+            if kind == 'entry':
+                raise FlowErr('%s: an entry routine cannot end or return: it leaves with goto far or an '
+                              'indirect goto' % where)
             if st.depth:
                 raise FlowErr('%s: %d words still pushed at the return' % (where, st.depth))
             if st.df and not isr:
                 raise FlowErr('%s: the direction flag may still be set (std without cld)' % where)
+            if kind == 'sub':
+                miss = (contract.outs & st.undef) | (ALLF & st.undef if contract.out_flags else set())
+                if miss:
+                    raise FlowErr('%s: output %s may not be set' % (where, ', '.join(sorted(miss))))
             continue
         line = body[i]
         loc = 'line %s' % src_lines[i] if src_lines[i] else name
@@ -339,7 +469,7 @@ def check(body, src_lines, raw, tables, ret_label, name, isr=False):
                     R, Wr, FR, FW, dstack, notes = effects(line)
                 except FlowErr as e:
                     raise FlowErr('%s: %s' % (loc, e))
-                bad = (R - {'bp', 'sp', 'ds', 'es', 'ss', 'cs'}) & st.undef
+                bad = (R - {'sp', 'ds', 'es', 'ss', 'cs'}) & st.undef
                 if bad:
                     raise FlowErr('%s: %s may be read before it is set (%s)' %
                                   (loc, ', '.join(sorted(bad)), line.strip()))
@@ -358,7 +488,7 @@ def check(body, src_lines, raw, tables, ret_label, name, isr=False):
                                           'elsewhere here (%s)' % (loc, mm.text, line.strip()))
                         if mm.seg == 'es' and not st.es_set:
                             raise FlowErr('%s: es used before the routine set it (%s)' % (loc, line.strip()))
-                        if mm.seg == 'ss' and 'bp' in mm.base and not st.bp_frame:
+                        if mm.seg == 'ss' and 'bp' in mm.base and not st.bp_frame and kind == 'proc':
                             raise FlowErr('%s: bp may have changed: %s no longer reaches the argument' %
                                           (loc, mm.text))
                     elif note[0] == 'str' and not st.es_set:
@@ -368,11 +498,50 @@ def check(body, src_lines, raw, tables, ret_label, name, isr=False):
                                       (loc, line.strip()))
                     elif note[0] == 'df':
                         nst.df = note[1]
+                    elif note[0] == 'kill':
+                        nst.undef |= note[1]
                     if note[0] in ('str', 'dsstr') and st.df == 2:
                         raise FlowErr('%s: the direction flag is not known in an interrupt proc: cld first (%s)' %
                                       (loc, line.strip()))
                 nst.undef -= Wr
                 nst.undef -= FW
+                for note in notes:
+                    if note[0] == 'kill':
+                        nst.undef |= note[1]
+                c = calls.get(i) or (unknown_contract() if any(nt[0] == 'call' for nt in notes) else None)
+                if c:
+                    what = 'call of %s' % c.name
+                    miss = (c.ins & st.undef) | (ALLF & st.undef if c.in_flags else set())
+                    if miss:
+                        raise FlowErr('%s: %s: its input %s may not be set' % (loc, what, ', '.join(sorted(miss))))
+                    if c.ds == 'data' and st.ds_data is not True:
+                        raise FlowErr('%s: %s expects ds to hold the data segment, and here it may not' % (loc, what))
+                    if c.ds == 'other' and st.ds_data is None:
+                        raise FlowErr('%s: %s uses ds, which is not set here' % (loc, what))
+                    if c.es and not st.es_set:
+                        raise FlowErr('%s: %s expects es set, and here it may not be' % (loc, what))
+                    if st.df and not c.pops:        # an interrupt handler takes it as it comes
+                        raise FlowErr('%s: %s with the direction flag perhaps set (cld first)' % (loc, what))
+                    nst.undef |= c.clobbers
+                    nst.undef -= c.outs
+                    if c.out_flags:
+                        nst.undef -= ALLF
+                    else:
+                        nst.undef |= ALLF
+                    for r, sym in (('ds', 'ds'), ('es', 'es')):
+                        if r in c.clobbers:
+                            if r == 'ds':
+                                nst.ds_data = None
+                            else:
+                                nst.es_set = False
+                        elif r in c.outs:
+                            if r == 'ds':
+                                nst.ds_data = False
+                            else:
+                                nst.es_set = True
+                    if 'bp' in c.changes():
+                        nst.bp_frame = False
+                    dstack -= c.pops
                 if 'ds' in Wr:
                     nst.ds_data = bool(re.match(r'\s*movw\s+%cs:\w+__dsk,\s*%ds$', line))
                 if 'es' in Wr:
