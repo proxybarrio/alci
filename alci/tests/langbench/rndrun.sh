@@ -41,10 +41,10 @@ BASE=${FZBASE:-$ROOT/work/scr-fd720.img}
 [ -f $BASE ] || bash $D/../../tools/a88/screenimg.sh $BASE
 cp $BASE $IMG
 for b in 8088 186 auto automed; do mfs $IMG cp $OUT/lbr$b /bin/lbr$b > /dev/null; done
-cd $ROOT/mpc
+cd ${MPC_DIR:-$ROOT/mpc}
 run() {
   ELKS_FD=$IMG ELKS_MAXSEC=2400 ELKS_CMDS="$2" ELKS_SCREEN=1 \
-    timeout 5000 $ROOT/martypc/target/release/martypc_headless --config_file $1 --base_dir . --benchmark-mode 2>&1 \
+    timeout 5000 ${MARTYPC:-$ROOT/martypc/target/release/martypc_headless} --config_file $1 --base_dir . --benchmark-mode 2>&1 \
     | grep -E 'SCR\|lbr' | sed "s/^SCR|/$3: /"
 }
 out=$(for b in 8088 auto automed; do run martypc.toml "lbr$b $R" "8088, $b build"; done

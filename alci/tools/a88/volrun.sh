@@ -10,10 +10,12 @@
 # this kernel does not boot; with 320 KB three of these programs at once
 # do not fit, and ELKS says "Cannot fork: not enough memory").
 set -e
+# ALCI_ROOT, ELKS_TREE, B86 (the 86Box binary), R86 (its ROMs) and VOLDIR
+# (where the programs are built) from the environment when set
 ROOT=${ALCI_ROOT:-/home/claude}
 D=$(cd "$(dirname "$0")" && pwd)
 T=$(cd "$D/../../tests" && pwd)
-W=$ROOT/work/vol
+W=${VOLDIR:-$ROOT/work/vol}
 IMG=$1; A=$2; Z=$3; N=${4:-40}; CASES=${5:-12}
 mkdir -p $W
 export PATH=$ROOT/elks/elks/tools/bin:$PATH

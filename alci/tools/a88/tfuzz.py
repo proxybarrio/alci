@@ -22,7 +22,9 @@ import traceback
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import a88  # noqa: E402
 
-AS = os.environ.get('AS', '/home/claude/alci/cross/bin/ia16-elf-as')
+AS = os.environ.get('AS') or __import__('shutil').which('ia16-elf-as') or \
+    os.path.join(os.environ.get('ELKS_TREE', os.path.join(os.environ.get('ALCI_ROOT', '/home/claude'), 'elks')),
+                 'cross', 'bin', 'ia16-elf-as')
 VOCAB = (a88.R16 + a88.R8 + a88.SEG +
          ['proc', 'var', 'free', 'if', 'else', 'while', 'do', 'loop', 'forever', 'repeat', 'as', 'break',
           'continue', 'goto', 'return', 'table', 'default', 'macro', 'const', 'extern', 'byte', 'word', 'far',
@@ -31,7 +33,7 @@ VOCAB = (a88.R16 + a88.R8 + a88.SEG +
           'interrupt', 'in', 'out', 'data', 'dx', 'arg', 'sub', 'entry', 'call', 'like', 'clobbers', 'other',
           'any', 'set', 'mul', 'imul', 'div', 'idiv', 'repe_cmpsb', 'repne_scasw', 'cmpsw', 'scasb', 'cs', 'ss',
           '-', 'as', 'int', 'fz_subs', 's0', 's1', 'fz_cw', 'pushf', 'popf', 'hlt', 'iret', 'stack', 'reads',
-          'writes', 'flags', 'fz_ss', 'fz_stk',
+          'writes', 'flags', 'fz_ss', 'fz_stk', 'cli', 'sti', '.', 'w', 'b', 'ss', 'sp',
           '{', '}', '(', ')', '[', ']', ';', ',', ':', '=', '+=', '-=', '&=', '|=', '^=', '<<=', '>>=', '==',
           '!=', '<=', '>=', '<', '>', '&&', '||', '++', '--', '<<', '>>', '+', '-', '&', '|', '^', '~', '!',
           '*', '0', '1', '7', '8', '255', '256', '65535', '65536', '0x8000', "'a'", '"nop"'])

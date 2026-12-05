@@ -68,6 +68,14 @@ MUT = [
     ('flat-ret-near', "        o.append('\\tlret' if self.model in ('medium', 'flat') else '\\tret')", "        o.append('\\tlret' if self.model == 'medium' else '\\tret')"),
     ('flat-args-at-4', "        off = 6 if self.model in ('medium', 'flat') else 4      # a far call pushes cs too", "        off = 6 if self.model == 'medium' else 4      # a far call pushes cs too"),
     ('flat-isr-ds', "            if self.model == 'flat':        # the data is the code segment\n                self.emit('push\\t%cs')", "            if self.model == 'flat':        # the data is the code segment\n                self.emit('push\\t%ss')"),
+    # group C: odd offsets, rep with a segment prefix, mov ss, the interrupt flag
+    ('odd-index-unchecked', "                    if odd:\n                        self.err('%s%s: an odd offset", "                    if False:\n                        self.err('%s%s: an odd offset"),
+    ('w-element-as-bytes', "                off = 2 * k if unit == 'w' else k", "                off = k"),
+    ('rep-seg-unchecked', "                if re.search(r'\\brep(n?e|n?z)?\\b', line) and \\", "                if False and \\"),
+    ('ss-check-off', "        ins = [l for l in lines if l.startswith('\\t') and not l.strip().startswith('.')]", "        ins = []"),
+    ('iflag-unchecked', "            if kind in ('proc', 'sub') and st.iflag != 1:", "            if False:", 'flow.py'),
+    ('popf-enables', "                        nst.iflag = top[1] if top and top[0] == 'if' else '?'", "                        nst.iflag = 1", 'flow.py'),
+    ('cli-as-sti', "        notes.append(('if', 0 if m == 'cli' else 1))", "        notes.append(('if', 1))", 'flow.py'),
     ('test-zero-cmp', "self.ins('test', a, a)\n            else:\n                self.ins('cmp', b, a)", "self.ins('cmp', Op('imm', text='1'), a)\n            else:\n                self.ins('cmp', b, a)"),
 ]
 

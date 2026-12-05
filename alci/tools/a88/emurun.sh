@@ -7,9 +7,9 @@
 # The 186 builds are not run on the 8088 and 8086 machines.
 set -e
 ROOT=${ALCI_ROOT:-/home/claude}
-W=$ROOT/work
+W=${EMUDIR:-$ROOT/work}
 T=$(cd "$(dirname "$0")/../../tests" && pwd)
-export PATH=$ROOT/elks/elks/tools/bin:$PATH
+export PATH=${ELKS_TREE:-$ROOT/elks}/elks/tools/bin:$PATH
 export B86=${B86:-$ROOT/86box/86box/build/src/86Box} R86=${R86:-$ROOT/86box/roms}
 I=$W/a88emu-hd32.img
 cp $1 $I

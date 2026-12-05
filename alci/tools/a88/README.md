@@ -101,6 +101,10 @@ Operands:
 - memory: `sym[index]`, `byte[index]`, `word[index]`, with a segment in
   front if needed: `es:byte[di + 0x2000]`. The index is a sum of at most
   one of `bx`/`bp`, one of `si`/`di`, and constants, counted in bytes.
+  So on a table of words (or far pointers) a constant odd index reads
+  across two elements, and is refused: `t.w[k]` is the k-th word (offset
+  2k), `t.b[k]` the k-th byte, and `byte t[1]` or `word t[1]` say that
+  the odd offset is meant.
 
 Statements:
 
@@ -284,6 +288,29 @@ link scripts. Then:
 a paragraph, with the offsets of the names, for a C program that runs
 it where it is (as `fuzz.py` does with `FZFLAT=1`).
 
+## The listing (-l)
+
+`a88.py ... --as ia16-elf-as -l out.lst` writes, for each instruction,
+its offset, its bytes and their number, an estimate of its 8088 cycles
+and the a88 line it comes from, and for each routine its size and the
+cycles of a pass straight through (jumps not taken). The estimate takes
+Intel's execution times, adds the 8088's 4 cycles for each word moved
+over its 8-bit bus, and never goes under 4 cycles a byte of the
+instruction (what fetching it costs). A jump shows taken/not taken
+(16/4), a shift by cl and a `rep` their cost per count (8+4n). The
+prefetch queue makes the real time differ, so it is a guide to where
+the time goes, not a measure; MartyPC measures.
+
+## Running the tests elsewhere
+
+The scripts take their places from the environment, when set:
+`ALCI_ROOT` (the folder holding the rest, by default /home/claude),
+`ELKS_TREE` (the Alci tree, with cross/bin and elks/tools/bin),
+`MARTYPC` (the martypc_headless binary), `MPC_DIR` (MartyPC's folder
+with martypc.toml and martypc-v20.toml), `B86` and `R86` (the 86Box
+binary and its ROMs), `AS` (ia16-elf-as), and `OUT`, `VOLDIR`, `EMUDIR`
+for where programs are built. QEMU is `qemu-system-i386` from the path.
+
 ## Flow checks
 
 Every routine is followed along all its jumps before it is written out.
@@ -303,13 +330,22 @@ It is refused when, on some path:
   called expects, or the direction flag may be set;
 - a sub reaches its end with an output not set;
 - an entry routine can reach its end;
-- an `asm` with declared effects reads a register that may not be set.
+- an `asm` with declared effects reads a register that may not be set;
+- a proc or a sub may return with interrupts disabled (`cli` with no
+  `sti` on some path, or `popf` of flags not pushed with `pushf` there).
+
+Refused while translating as well: a constant odd index on a table of
+words (see the operands); `rep` with a segment prefix in an `asm` line
+(on the 8086 and 8088 an interrupt during the repetition loses the
+prefix, and the copy goes on from the wrong segment); and a write of
+`ss` not followed right away by a write of `sp`, in a88's code or in
+`asm` (the 8086 holds interrupts back for one instruction only).
 
 Lines written with `asm "..."` are not checked, and a warning says so.
 
 ## How it is tested
 
-- `test.py`: 260 small programs and the exact instructions each must
+- `test.py`: 288 small programs and the exact instructions each must
   become, the mistakes the translator must refuse, and right code the
   flow checks must accept.
 - `fuzz.py` and `fuzzrun.sh`: random routines with results worked out by
@@ -334,7 +370,7 @@ Lines written with `asm "..."` are not checked, and a warning says so.
   and calls far, with `ds` set to the program's data as a C caller has it. FZDEPTH, FZBLOCK, FZBUDGET and
   FZSTMTS make the routines larger and deeper.
 - `mutants.py` and `mutate.sh`: copies of the translator with one planted
-  mistake each (57: comparisons, shifts, chains, loops, saved registers,
+  mistake each (64: comparisons, shifts, chains, loops, saved registers,
   the medium model, the choice at run time, the CPU test, stepping
   stones, `sext`, `les`, jump tables, `flags`, and in interrupt procs a
   register left unsaved, `RET` for `IRET`, `ds` not loaded, a stub under
@@ -348,8 +384,11 @@ Lines written with `asm "..."` are not checked, and a warning says so.
   `asm` effects unchecked or ignored, undeclared `asm` saving nothing,
   the direction flag known after `popf`, an own stack not given back or
   loaded `sp` first, and in flat modules the table of entries shifted,
-  `ds` not set, a near return, arguments at 4 and `ds = data` wrong);
-  every one must be found
+  `ds` not set, a near return, arguments at 4 and `ds = data` wrong; and
+  the odd index, `rep` with a prefix, `ss` without `sp` and the interrupt
+  flag at the return left unchecked, `t.w[k]` taken as bytes, `popf`
+  taken as enabling interrupts, `cli` taken as `sti`); every one must be
+  found
   by `test.py`, by translating the langbench kernels, or by a fuzz run.
 - `tfuzz.py`: broken sources. Valid programs with tokens deleted,
   doubled, swapped, replaced or inserted, and strings of random tokens;
@@ -374,7 +413,7 @@ Lines written with `asm "..."` are not checked, and a warning says so.
 
 Results with the translator as it is (5 Dec 2026):
 
-- `test.py`: 260 of 260.
+- `test.py`: 288 of 288.
 - Fuzz seeds 5 to 12 and 21 (800 and more routines x 24 cases in each of
   7 runs: 8088, auto and auto-medium builds on the 8088; 8088, 186, auto
   and auto-medium on the V20): no difference, no register left changed,
@@ -391,11 +430,11 @@ Results with the translator as it is (5 Dec 2026):
   with three at once ELKS refuses the third ("Cannot fork: not enough
   memory"). With 256 KB this kernel does not boot.
 - `tfuzz.py`: about 38,000 broken sources while the mistakes below were
-  found and fixed; with the translator as it is, 30,000 more (seeds 41,
-  42, 61, 62, 71, 72, 91 and 92, the later ones with interrupt procs,
-  ports, subs, calls, data, `int`, `asm` effects and `-mflat`), all
-  refused with a88's message or translated into assembly the assembler
-  takes.
+  found and fixed; with the translator as it is, 36,000 more (seeds 41,
+  42, 61, 62, 71, 72, 91, 92, 101 and 102, the later ones with interrupt
+  procs, ports, subs, calls, data, `int`, `asm` effects, `-mflat`, `cli`
+  and element indexes), all refused with a88's message or translated
+  into assembly the assembler takes.
 - `rndrun.sh 20` in the same 7 runs, each 4000 cells, 3000 letters and
   30000 Z80 steps: no difference.
 - Interrupt procs (`FZISR=1`, 5 Dec 2026): seeds 51 and 52 on MartyPC
@@ -417,7 +456,11 @@ Results with the translator as it is (5 Dec 2026):
   to 444 on 86Box's XT and XT with V20, one at a time and three at once
   (325 runs, the last ten as interrupt procs): no difference, no register
   left changed, the right build chosen.
-- The 57 planted mistakes: all found.
+- Group C (5 Dec 2026), with `cli` and `sti` and `t.w[k]` in the
+  routines: seeds 501 to 503 on MartyPC (7 runs normal, 7 as interrupt
+  procs, 5 as a flat module), seeds 510 to 534 on 86Box's XT and XT with
+  V20 (325 runs, the last ten as interrupt procs): no difference.
+- The 64 planted mistakes: all found.
 
 On other emulators (`emurun.sh`, 4 Dec 2026): QEMU with a 486 and a
 Pentium, and 86Box as an IBM XT (8088), a Toshiba T1200 (8086), an Amstrad

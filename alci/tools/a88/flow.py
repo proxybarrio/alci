@@ -24,6 +24,10 @@ contract: only the registers it names as input are set, ds is the data
 set only with es: set. A sub must end with its outputs set; an entry
 routine must not end at all (it leaves with a far or indirect jump).
 
+The interrupt flag is followed like the direction flag: a proc or a sub
+must not return with interrupts disabled (cli with no sti on some path,
+or popf of flags that were not pushed by pushf here).
+
 A call follows the callee's contract: its inputs must be set, ds and es
 as it expects, the direction flag clear; after it the outputs are set,
 the registers it may change (clobbers) are no longer known, and so are
@@ -324,8 +328,10 @@ def effects(line):
         notes.append(('df', 0))
     elif m == 'std':
         notes.append(('df', 1))
-    elif m in ('nop', 'cli', 'sti'):
+    elif m in ('nop',):
         pass
+    elif m in ('cli', 'sti'):
+        notes.append(('if', 0 if m == 'cli' else 1))
     elif m in ('inb', 'inw') and len(ops) == 2:
         rd(ops[0])
         wr(ops[1])
@@ -358,16 +364,19 @@ class State:
     the data then) for a push of ds, likewise for es, None otherwise; a pop
     into ds or es gives back what was known"""
 
-    def __init__(self, undef, depth, ds_data, es_set, bp_frame, df, tags=()):
+    def __init__(self, undef, depth, ds_data, es_set, bp_frame, df, tags=(), iflag=1):
         self.undef, self.depth, self.ds_data = undef, depth, ds_data
         self.es_set, self.bp_frame, self.df = es_set, bp_frame, df
         self.tags = tuple(tags)
+        self.iflag = iflag      # interrupts: 1 as on entry (enabled), 0 off (cli), '?' either
 
     def key(self):
-        return (frozenset(self.undef), self.depth, self.ds_data, self.es_set, self.bp_frame, self.df, self.tags)
+        return (frozenset(self.undef), self.depth, self.ds_data, self.es_set, self.bp_frame, self.df, self.tags,
+                self.iflag)
 
     def copy(self):
-        return State(set(self.undef), self.depth, self.ds_data, self.es_set, self.bp_frame, self.df, self.tags)
+        return State(set(self.undef), self.depth, self.ds_data, self.es_set, self.bp_frame, self.df, self.tags,
+                     self.iflag)
 
 
 def ds_merge(x, y):
@@ -383,7 +392,7 @@ def merge(a, b, where):
         raise FlowErr('%s: paths arrive with %d and %d words pushed' % (where, a.depth, b.depth))
     tags = tuple(x if x == y else None for x, y in zip(a.tags, b.tags))
     return State(a.undef | b.undef, a.depth, ds_merge(a.ds_data, b.ds_data), a.es_set and b.es_set,
-                 a.bp_frame and b.bp_frame, max(a.df, b.df), tags)
+                 a.bp_frame and b.bp_frame, max(a.df, b.df), tags, a.iflag if a.iflag == b.iflag else '?')
 
 
 def check(body, src_lines, raw, tables, ret_label, name, isr=False, kind=None, contract=None, calls=None,
@@ -460,6 +469,9 @@ def check(body, src_lines, raw, tables, ret_label, name, isr=False, kind=None, c
                 raise FlowErr('%s: %d words still pushed at the return' % (where, st.depth))
             if st.df and not isr:
                 raise FlowErr('%s: the direction flag may still be set (std without cld)' % where)
+            if kind in ('proc', 'sub') and st.iflag != 1:
+                raise FlowErr('%s: the interrupts %s disabled at the return (cli with no sti on some path)' %
+                              (where, 'are' if st.iflag == 0 else 'may be'))
             if kind == 'sub':
                 miss = (contract.outs & st.undef) | (ALLF & st.undef if contract.out_flags else set())
                 if miss:
@@ -487,6 +499,13 @@ def check(body, src_lines, raw, tables, ret_label, name, isr=False, kind=None, c
             elif i in raw:
                 nst.undef = set()
                 nst.es_set = True
+                rm = line.split()[0] if line.split() else ''
+                if rm == 'cli':
+                    nst.iflag = 0
+                elif rm == 'sti':
+                    nst.iflag = 1
+                elif rm in ('popf', 'popfw', 'iret'):
+                    nst.iflag = '?'
                 if not warned:
                     warned.append('%s: lines written with asm are not checked' % loc)
             else:
@@ -525,6 +544,8 @@ def check(body, src_lines, raw, tables, ret_label, name, isr=False, kind=None, c
                         nst.df = note[1]
                     elif note[0] == 'kill':
                         nst.undef |= note[1]
+                    elif note[0] == 'if':
+                        nst.iflag = note[1]
                     if note[0] in ('str', 'dsstr') and st.df == 2:
                         raise FlowErr('%s: the direction flag is not known in an interrupt proc: cld first (%s)' %
                                       (loc, line.strip()))
@@ -580,7 +601,8 @@ def check(body, src_lines, raw, tables, ret_label, name, isr=False, kind=None, c
                 if dstack == 1:
                     what = p[1] if len(p) > 1 else ''
                     tag = ('ds', st.ds_data) if what == '%ds' else ('es', st.es_set) if what == '%es' else \
-                        ('ds', True) if what == '%cs' and flat else None
+                        ('ds', True) if what == '%cs' and flat else \
+                        ('if', st.iflag) if p[0] in ('pushf', 'pushfw') else None
                     nst.tags = st.tags + (tag,)
                 elif dstack == -1:
                     top = st.tags[-1] if st.tags else None
@@ -592,6 +614,8 @@ def check(body, src_lines, raw, tables, ret_label, name, isr=False, kind=None, c
                         nst.ds_data = None          # could be what the interrupt found
                     if what == '%es' and top and top[0] == 'es':
                         nst.es_set = top[1]
+                    if p[0] in ('popf', 'popfw'):       # the interrupt flag back as pushed, if known
+                        nst.iflag = top[1] if top and top[0] == 'if' else '?'
                 # pop(ds) / pop(es) after push of the same: still unknown, kept as written
         for s in succ(i):
             if s in states:

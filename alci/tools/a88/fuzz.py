@@ -112,7 +112,7 @@ class Gen:
         kinds = ['assign', 'assign', 'op', 'op', 'op', 'chain', 'unary', 'incdec', 'shift', 'shiftcl',
                  'store', 'storeop', 'index', 'swap', 'pushpop', 'flagif',
                  'lahf', 'sext', 'far', 'far', 'macro', 'repeat2', 'table',
-                 'adc', 'adc', 'mul', 'mul', 'div', 'div', 'datas', 'flagsave', 'asm', 'asm']
+                 'adc', 'adc', 'mul', 'mul', 'div', 'div', 'datas', 'flagsave', 'asm', 'asm', 'cli']
         if not ISR:                     # a handler of ours on FZVEC (in ISR mode that is the routines)
             kinds += ['int']
         if self.subs:
@@ -995,6 +995,8 @@ class Gen:
                 o = g.randrange(8) * (2 if w == 16 else 1)
                 if w == 8:
                     self.emit('%s = byte fz_cw[%d];' % (d, o))
+                elif g.random() < 0.5:
+                    self.emit('%s = fz_cw.w[%d];' % (d, o // 2))     # the same word, by its number
                 else:
                     self.emit('%s = fz_cw[%d];' % (d, o))
             else:
@@ -1056,6 +1058,13 @@ class Gen:
             if {'carry': m.cf, 'zero': m.zf, 'sign': m.sf}[flag]:
                 m.set(bd, self.arith(m, bop, m.get(bd), bs[1](m), bw))
         return run
+
+    def s_cli(self, locked, budget):
+        """cli; a statement; sti: the timer's interrupt held back meanwhile"""
+        self.emit('cli;')
+        f = self.s_op(locked, budget)
+        self.emit('sti;')
+        return f
 
     ASMS = [
         # (text, reads, writes, model): a and b two different registers

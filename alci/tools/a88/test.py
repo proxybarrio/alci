@@ -7,6 +7,10 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import a88
 import flow  # noqa: E402
+import shutil  # noqa: E402
+
+AS = os.environ.get('AS') or shutil.which('ia16-elf-as') or os.path.join(
+    os.environ.get('ELKS_TREE', os.path.join(os.environ.get('ALCI_ROOT', '/home/claude'), 'elks')), 'cross', 'bin', 'ia16-elf-as')
 
 HEAD = 'extern byte tab[]; extern word w[];\n'
 
@@ -193,6 +197,18 @@ def auto_text(src, model):
     return a88.assemble(builds, model)
 
 
+# the listing: (source, rows that must be in it, as offset, bytes, size, cycles, line, instruction)
+LISTING = [
+    ('proc t() { ax = 1; bx = 2; mul(bx); div(bl); cli; sti; }',
+     ['0000  B80100          3      12     2   movw $1, %ax', '0006  F7E3            2     126     2   mulw %bx',
+      '0008  F6F3            2      85     2   divb %bl', '000a  FA              1       4     2   cli']),
+    ('proc t(word a) { ax = a; if (ax == 0) { return; } bx = w[2]; cl = 3; ax <<= cl; }',
+     ['0003  8B4604          3      21     2   movw 4(%bp), %ax', '0006  85C0            2       8     2   testw %ax, %ax',
+      '0008  7502            2    16/4     2   jne .La1', '000a  EB08            2      15     2   jmp .Lret_t', '000c  8B1E0200        4      18     2   movw w+2, %bx',
+      '0012  D3E0            2    8+4n     2   shlw %cl, %ax']),
+]
+
+
 def full_code(src, cpu='8088', model='small'):
     c = a88.A88(a88.lex(HEAD + src, 't'), 't', cpu, model)
     text = c.program()
@@ -243,6 +259,8 @@ def fails(src, words, pre=True):
 
 
 SAME = [
+    ('proc t() { ax = w.w[1]; al = w.b[3]; al = byte w[1]; ax = word w[3]; }',
+     ['movw w+2 %ax', 'movb w+3 %al', 'movb w+1 %al', 'movw w+3 %ax']),
     ('proc t() { ax >>= 8; }', ['movb %ah %al', 'xorb %ah %ah']),
     ('proc t() { bx <<= 8; }', ['movb %bl %bh', 'xorb %bl %bl']),
     # (source, instructions)
@@ -275,6 +293,18 @@ SAME_186 = [
 ]
 
 WRONG = [
+    # group C: odd offsets in tables of words, rep with a segment prefix, mov ss without mov sp
+    ('proc t() { ax = w[1]; }', ['an odd offset in a table of words']),
+    ('proc t() { w[3] = ax; }', ['an odd offset in a table of words']),
+    ('extern far fp; proc t() { ax = fp[3]; }', ['an odd offset in a table of words']),
+    ('data cs word c[4]; proc t() { ax = c[5]; }', ['an odd offset in a table of words']),
+    ('proc t() { asm "rep movsb %cs:(%si), %es:(%di)"; }', ['rep with a segment prefix']),
+    ('proc t() { asm "cs\\nrep movsb"; }', ['rep with a segment prefix']),
+    ('proc t() { asm "repe cmpsb %es:(%si), %es:(%di)"; }', ['rep with a segment prefix']),
+    ('proc t() { asm ".byte 0x2e\\nrep movsb"; }', ['rep with a segment prefix']),
+    ('proc t() { ss = ax; ax = 1; }', ['ss is written and the next instruction does not write sp']),
+    ('proc t() { asm "movw %ax, %ss\\nnop"; }', ['ss is written and the next instruction does not write sp']),
+    ('proc t() { push(ax); pop(ss); bx = 1; }', ['ss is written and the next instruction does not write sp']),
     # group B: int, pushf and popf, iret, asm with effects, an interrupt's own stack, -mflat
     ('proc t() { int 300; }', ['0 to 255']),
     ('proc t() { iret; }', ['iret ends an entry routine']),
@@ -365,6 +395,11 @@ WRONG = [
 ]
 # mistakes found by following the jumps, on code that sets nothing first
 WRONG_FLOW = [
+    ('proc t() { cli; }', ['interrupts are disabled at the return']),
+    ('proc t() { ax = 0; if (ax) { cli; } }', ['interrupts may be disabled at the return']),
+    ('sub t() { cli; }', ['interrupts are disabled at the return']),
+    ('proc t() { ax = 0x202; push(ax); popf; cld; }', ['interrupts may be disabled at the return']),
+    ('proc t() { asm "cli"; }', ['interrupts are disabled at the return']),
     ('proc t() { asm "nop" reads(ax); }', ['asm reads ah, al, which may not be set']),
     ('proc t() { asm "nop" writes(bx); ax = cx; }', ['ch, cl may be read before']),
     ('proc t() { asm "nop" reads(flags); }', ['asm reads cf']),
@@ -425,6 +460,15 @@ WRONG_FLOW = [
 ]
 # right code that the flow checks must accept
 RIGHT_FLOW = [
+    'proc t() { cli; ax = 1; sti; }',
+    'proc t() { pushf; cli; ax = 1; popf; cld; }',
+    'proc t() { ax = 0; if (ax) { cli; ax = 1; sti; } }',
+    'interrupt proc t() { cli; }',
+    'entry t() { cli; hlt; iret; }',
+    'proc t() { ax = w.w[1]; al = w.b[3]; al = byte w[1]; ax = word w[1]; bx = 0; ax = w[bx + 1]; }',
+    'proc t() { ax = 1; bx = 2; ss = ax; sp = bx; }',
+    'proc t() { push(ax); pop(ss); pop(sp); }' if False else 'proc t() { ax = 1; asm "movw %ax, %ss\\nmovw %ax, %sp"; }',
+    'proc t() { asm "rep movsb"; }',
     'proc t() { std; int 0x10 (clobbers: ax); cld; }',
     'proc t() { ax = 1; asm "movw %ax, %bx" reads(ax) writes(bx); cx = bx; }',
     'proc t() { asm "stc" writes(flags); if (carry) { ax = 0; } }',
@@ -513,6 +557,19 @@ def main():
         if miss:
             bad += 1
             print('FAIL (-mauto)', src, model, miss)
+    for src, rows in LISTING:
+        try:
+            c = a88.A88(a88.lex(HEAD + src, 't'), 't', '8088')
+            c.program()
+            text = a88.near_jumps(a88.assemble([c], 'small'), AS)
+            lst = a88.listing(text, AS, False, 't', c.srcmap)
+            miss = [r for r in rows if r not in lst.split('\n')]
+        except Exception as e:
+            miss = ['error: %s: %s' % (type(e).__name__, e)]
+            lst = ''
+        if miss:
+            bad += 1
+            print('FAIL (listing)', src, miss, '\n' + lst)
     for lines, words in FLOW_RAW:
         try:
             flow.check(lines, [1] * len(lines), set(), {}, '.Lret', 'raw')
@@ -547,7 +604,7 @@ def main():
         except a88.Err as e:
             bad += 1
             print('FAIL (should accept)', src2, '->', e)
-    n = len(SAME) + len(SAME_186) + len(ISR) + len(FULL) + len(FULL_M) + len(DATA) + len(AUTO) + len(FLOW_RAW) + len(WRONG) + len(WRONG_FLOW) + len(RIGHT_FLOW)
+    n = len(SAME) + len(SAME_186) + len(ISR) + len(FULL) + len(FULL_M) + len(DATA) + len(AUTO) + len(LISTING) + len(FLOW_RAW) + len(WRONG) + len(WRONG_FLOW) + len(RIGHT_FLOW)
     print('%d of %d tests passed' % (n - bad, n))
     sys.exit(1 if bad else 0)
 

@@ -571,4 +571,16 @@
   planted mistakes (57, all found), fuzz.py with all of them (FZFLAT=1
   for flat modules), on MartyPC, 86Box (XT to 386) and QEMU. t86.py no
   longer fails when 86Box closes before answering its last quit.
+- a88, the emulator's requests 13 to 16, 18 and 19: a constant odd
+  index on a table of words is refused (t.w[k] for the k-th word, byte
+  or word in front for a meant offset); rep with a segment prefix in asm
+  is refused; a write of ss must be followed by a write of sp; the
+  interrupt flag is followed (no return with interrupts disabled;
+  pushf/popf restore it); -l writes a listing with bytes, estimated 8088
+  cycles and the a88 line of each instruction; the test scripts take
+  their places from the environment (ALCI_ROOT, ELKS_TREE, MARTYPC,
+  MPC_DIR, B86, R86, AS). Request 20 (a bench on Unicorn) is not done:
+  the Unicorn library cannot be installed here. Tested: test.py (288),
+  7 more planted mistakes (64, all found), fuzz.py with cli and t.w[k]
+  on MartyPC and 86Box.
 

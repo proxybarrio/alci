@@ -3,11 +3,12 @@
 # that test.py or a fuzz run on MartyPC finds it. Prints one line a mutant.
 # QUICK=1: the fuzz runs on the 8088 build and the 8088 only. ONLY: names.
 D=$(cd "$(dirname "$0")" && pwd)
-M=${OUT:-/home/claude/work}/mutants
+ROOT=${ALCI_ROOT:-/home/claude}
+M=${OUT:-$ROOT/work}/mutants
 rm -rf $M
 python3 $D/mutants.py $M > /dev/null || exit 1
 K=$D/../../tests/langbench/kern.a88
-AS=${AS:-/home/claude/alci/cross/bin/ia16-elf-as}
+AS=${AS:-$(command -v ia16-elf-as || echo ${ELKS_TREE:-$ROOT/elks}/cross/bin/ia16-elf-as)}
 for m in ${ONLY:-$(ls $M | grep -v '\.')}; do
   if ! python3 $M/$m/test.py > $M/$m.test 2>&1; then
     echo "$m: found by test.py ($(grep -c FAIL $M/$m.test) failing)"

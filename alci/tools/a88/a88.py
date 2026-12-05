@@ -164,6 +164,7 @@ class A88:
         self.isrs = set()               # names of the interrupt procs (built once)
         self.subs = {}                  # sub name -> flow.Contract
         self.subnames = set()           # names of subs defined here (one piece per build)
+        self.srcmap = {}                # routine name -> [(body line, a88 line)], for the listing
         self.procnames = []             # names of the procs, in the order of the source
         self.extseg = {}                # extern or data name -> the segment it lives in
         self.perbuild = set()           # data holding sub addresses: one copy per build
@@ -686,10 +687,33 @@ class A88:
             if seg == 'ds' and home:
                 self.err('%s lives in %s, not in ds' % (n, home))
             seg = seg or home
+            decl = self.externs[n]
             if n in self.perbuild:
                 n = n + self.suffix
+            if self.at('.') and self.peek(1)[1] in ('w', 'b') and self.at('[', 2):
+                # name.w[k]: the k-th word (offset 2k); name.b[k]: the k-th byte
+                self.take('.')
+                unit = self.take()[1]
+                self.take('[')
+                k = self.cexpr()
+                self.take(']')
+                off = 2 * k if unit == 'w' else k
+                return Op('mem', ty or (16 if unit == 'w' else 8), seg=seg, disp=const_text([n, '+', off]))
             if self.at('['):
-                return self.memref(seg, w, n)
+                m = self.memref(seg, w, n)
+                # w[1] on a table of words reads across two of them: the index
+                # counts bytes, so this is refused unless byte or word is written
+                if not ty and decl in (16, 32) and not m.base:
+                    tail = m.disp[len(n):]
+                    try:
+                        odd = int(tail or '0', 0) & 1
+                    except ValueError:
+                        odd = 0
+                    if odd:
+                        self.err('%s%s: an odd offset in a table of words (the index counts bytes: write %s.w[k] '
+                                 'for the k-th word, or byte or word in front to mean this offset)' %
+                                 (n, '[' + tail.lstrip('+') + ']', n))
+                return m
             return Op('mem', w, seg=seg, disp=n)
         self.err('unknown name %r' % n)
 
@@ -995,8 +1019,16 @@ class A88:
                         self.take(',')
                 self.take(')')
             self.take(';')
+            lines = s[1][1:-1].split('\\n')
+            for k, line in enumerate(lines):
+                prev = lines[k - 1] if k else ''
+                if re.search(r'\brep(n?e|n?z)?\b', line) and \
+                        (re.search(r'%?\b[cdes]s\b\s*:?', line.split(None, 1)[-1] if len(line.split()) > 1 else '') or
+                         re.fullmatch(r'\s*(%?[cdes]s:?|seg\s+%?[cdes]s|\.byte\s+0x(2e|26|36|3e))\s*', prev)):
+                    self.err('asm: rep with a segment prefix: on the 8086 and 8088 an interrupt during the '
+                             'repetition loses the prefix; set the segment register instead')
             first = True
-            for line in s[1][1:-1].split('\\n'):
+            for line in lines:
                 self.emit(line.replace('\\t', '\t'))
                 k = len(self.p.body) - 1
                 self.p.raw.add(k)
@@ -1731,6 +1763,7 @@ class A88:
             raise Err('%s: %s: %s' % (self.fname, p.name, e))
         if p.kind in ('isr', 'entry') and self.suffix == '__186':
             return                      # built once, from the 8088 build (see proc)
+        self.srcmap[p.name] = list(zip(p.body, p.src))
         if p.isr:
             return self.finish_isr(p)
         if p.kind == 'sub':
@@ -1765,6 +1798,7 @@ class A88:
             o.append('\tpopw\t%bp')
         o.append('\tlret' if self.model in ('medium', 'flat') else '\tret')
         o.append('\t.size\t%s, .-%s' % (p.name, p.name))
+        self.check_ss(p, o)
         self.put_tables(p, o)
         self.pieces.append((p.base, o))
 
@@ -1783,6 +1817,21 @@ class A88:
             self.data += tab
 
     ALLREGS = ['ax', 'bx', 'cx', 'dx', 'si', 'di', 'bp', 'ds', 'es']
+
+    def check_ss(self, p, lines):
+        """a write of ss must be followed right away by a write of sp: the
+        8086 holds interrupts back for one instruction only"""
+        ins = [l for l in lines if l.startswith('\t') and not l.strip().startswith('.')]
+        for k, l in enumerate(ins):
+            t = l.split()
+            if t and ((t[0].startswith('mov') and l.rstrip().endswith('%ss')) or (t[0] in ('pop', 'popw') and
+                                                                                 t[-1] == '%ss')):
+                nxt = ins[k + 1].split() if k + 1 < len(ins) else []
+                if not (nxt and ((nxt[0].startswith('mov') and ins[k + 1].rstrip().endswith('%sp')) or
+                                 (nxt[0] in ('pop', 'popw') and nxt[-1] == '%sp'))):
+                    raise Err('%s: %s: ss is written and the next instruction does not write sp (%s): an '
+                              'interrupt between them would use a stack that is not there' %
+                              (self.fname, p.base, l.strip()))
 
     def written_regs(self, p):
         """the registers p may change: those its statements write, those the
@@ -1849,6 +1898,7 @@ class A88:
         o += ['\tpopw\t%%%s' % r for r in reversed(save)]
         o.append('\tret')
         o.append('\t.size\t%s, .-%s' % (p.name, p.name))
+        self.check_ss(p, o)
         self.put_tables(p, o)
         self.pieces.append((p.base, o))
 
@@ -1858,6 +1908,7 @@ class A88:
              '%s:' % p.name]
         o += p.body
         o.append('\t.size\t%s, .-%s' % (p.name, p.name))
+        self.check_ss(p, o)
         self.put_tables(p, o)
         self.isrs.add(p.base)
         self.pieces.append((p.base, o))
@@ -1904,6 +1955,7 @@ class A88:
                   '\t.global\t%s_keepds' % p.base, '\t.type\t%s_keepds, @function' % p.base,
                   '%s_keepds:' % p.base, '\tmovw\t%%ds,\t%%cs:%s__dsk' % p.name, '\t%s' % ret,
                   '\t.size\t%s_keepds, .-%s_keepds' % (p.base, p.base)]
+        self.check_ss(p, o)
         self.put_tables(p, o)
         self.isrs.add(p.base)
         self.pieces.append((p.base, o))
@@ -2045,6 +2097,227 @@ def flat_runtime():
     return [x for x in out if x != '']
 
 
+# -- the listing (-l): bytes and 8088 cycles, estimated
+
+def ea_cycles(op):
+    """the 8086 effective address time of a memory operand (AT&T text)"""
+    m = re.match(r'(%[cdes]s:)?([^(]*)(\(([^)]*)\))?$', op)
+    if not m:
+        return 6
+    seg, disp, regs = m.group(1), m.group(2).strip(), m.group(4) or ''
+    regs = [r.strip('% ') for r in regs.split(',') if r.strip()]
+    if not regs:
+        t = 6
+    elif len(regs) == 1:
+        t = 9 if disp else 5
+    else:
+        slow = set(regs) in ({'bp', 'si'}, {'bx', 'di'})
+        t = (12 if slow else 11) if disp else (8 if slow else 7)
+    return t + (2 if seg else 0)
+
+
+def est_cycles(line, nbytes):
+    """an estimate of the 8088 cycles of one instruction: the execution
+    time of Intel's tables with the 8088's 4 cycles for each word moved
+    over its 8-bit bus, and at least 4 cycles a byte to fetch it; a jump
+    gives taken/not taken. The prefetch queue makes the real time vary."""
+    t = line.strip()
+    if not t or t.endswith(':') or t.startswith('.'):
+        return None
+    parts = t.split(None, 1)
+    m = parts[0]
+    ops = [o.strip() for o in re.split(r',(?![^(]*\))', parts[1])] if len(parts) > 1 else []
+    if m in ('rep', 'repe', 'repne', 'repz', 'repnz'):
+        s2 = ops[0] if ops else (parts[1] if len(parts) > 1 else '')
+        base = re.sub(r'[bw]$', '', s2.split()[0]) if s2 else ''
+        per = {'movs': 17, 'stos': 10, 'cmps': 22, 'scas': 15, 'lods': 13}.get(base, 17)
+        w = s2.split()[0].endswith('w') if s2 else False
+        per += (8 if base in ('movs', 'cmps') else 4) if w else 0
+        return '9+%dn' % per
+    word = m.endswith('w') and m not in ('xchgw',) or m in ('xchgw',)
+    b = m if m in ('sub', 'sbb', 'lodsb', 'lodsw', 'stosb', 'stosw', 'movsb', 'movsw', 'cmpsb', 'cmpsw', 'scasb',
+                   'scasw', 'cbw', 'cwd', 'jmp', 'jb', 'jnb', 'popfw', 'pushfw') else re.sub(r'[bw]$', '', m)
+    mem = [o for o in ops if not o.startswith(('%', '$', '*%'))]
+    memop = mem[0].lstrip('*') if mem else None
+    ea = ea_cycles(memop) if memop else 0
+    wpen = 4 if word else 0                     # each word over the 8-bit bus
+    dst_mem = len(ops) == 2 and not ops[1].startswith(('%', '$'))
+    regsrc = ops and ops[0].startswith('%')
+    imm = ops and ops[0].startswith('$')
+    eu = None
+    if b == 'mov':
+        if ops and ops[-1] in ('%ds', '%es', '%ss', '%cs') or (ops and ops[0] in ('%ds', '%es', '%ss', '%cs')):
+            eu = (8 + ea + 4) if memop else 2
+        elif not memop:
+            eu = 4 if imm else 2
+        elif dst_mem:
+            eu = (10 if imm else 9) + ea + wpen
+        else:
+            eu = 8 + ea + wpen
+    elif b in ('add', 'sub', 'and', 'or', 'xor', 'adc', 'sbb'):
+        eu = (17 if imm else 16) + ea + 2 * wpen if dst_mem else (9 + ea + wpen if memop else (4 if imm else 3))
+    elif b in ('cmp', 'test'):
+        eu = (10 if imm else 9) + ea + wpen if memop else (4 if imm else 3)
+    elif b in ('inc', 'dec'):
+        eu = 15 + ea + 2 * wpen if memop else (2 if word else 3)
+    elif b in ('neg', 'not'):
+        eu = 16 + ea + 2 * wpen if memop else 3
+    elif b in ('shl', 'shr', 'sar', 'sal', 'rol', 'ror', 'rcl', 'rcr'):
+        bycl = ops and ops[0] == '%cl'
+        k = 1
+        if ops and ops[0].startswith('$'):
+            try:
+                k = int(ops[0][1:], 0)
+            except ValueError:
+                k = 1
+        if bycl:
+            return ('%d+4n' % (20 + ea + 2 * wpen)) if memop else '8+4n'
+        eu = (15 + ea + 2 * wpen if memop else 2) if k == 1 else ((5 + 4 * k) if not memop else 17 + ea + 4 * k)
+    elif b in ('push', 'pushw'):
+        eu = 24 + ea if memop else 15
+    elif b in ('pop', 'popw'):
+        eu = 25 + ea if memop else 12
+    elif m in ('pushfw', 'pushf'):
+        eu = 14
+    elif m in ('popfw', 'popf'):
+        eu = 12
+    elif b == 'xchg':
+        eu = 17 + ea + 2 * wpen if memop else 4
+    elif m == 'lea':
+        eu = 2 + ea
+    elif m in ('les', 'lds'):
+        eu = 24 + ea
+    elif m == 'jmp':
+        eu = (18 + ea + 4 if memop else 11) if ops and ops[0].startswith('*') else 15
+    elif m == 'ljmp':
+        eu = 24 + ea + 8
+    elif m in ('call',):
+        eu = (29 + ea if memop else 20) if ops and ops[0].startswith('*') else 23
+    elif m == 'lcall':
+        eu = 53 + ea
+    elif m == 'ret':
+        eu = 20
+    elif m == 'lret':
+        eu = 34
+    elif m == 'iret':
+        eu = 44
+    elif m == 'int':
+        eu = 71
+    elif m.startswith('j') and m != 'jmp':
+        return '16/4' if m != 'jcxz' else '18/6'
+    elif m == 'loop':
+        return '17/5'
+    elif b in ('mul', 'imul', 'div', 'idiv'):
+        tab = {('mul', 0): 74, ('mul', 1): 126, ('imul', 0): 89, ('imul', 1): 141,
+               ('div', 0): 85, ('div', 1): 153, ('idiv', 0): 107, ('idiv', 1): 175}
+        eu = tab[(b, int(word))] + (ea + wpen if memop else 0)
+    elif m in ('lodsb', 'lodsw'):
+        eu = 12 + (4 if m.endswith('w') else 0)
+    elif m in ('stosb', 'stosw'):
+        eu = 11 + (4 if m.endswith('w') else 0)
+    elif m in ('movsb', 'movsw'):
+        eu = 18 + (8 if m.endswith('w') else 0)
+    elif m in ('cmpsb', 'cmpsw'):
+        eu = 22 + (8 if m.endswith('w') else 0)
+    elif m in ('scasb', 'scasw'):
+        eu = 15 + (4 if m.endswith('w') else 0)
+    elif m in ('inb', 'inw', 'outb', 'outw'):
+        eu = (10 if ops and ops[0].startswith('$') or (len(ops) > 1 and ops[1].startswith('$')) else 8) + \
+            (4 if m.endswith('w') else 0)
+    elif m in ('cbw', 'clc', 'stc', 'cmc', 'cld', 'std', 'cli', 'sti', 'hlt'):
+        eu = 2
+    elif m == 'cwd':
+        eu = 5
+    elif m in ('lahf', 'sahf'):
+        eu = 4
+    elif m == 'nop':
+        eu = 3
+    if eu is None:
+        return '?'
+    return str(max(eu, 4 * nbytes))
+
+
+def listing(text, assembler, flat, fname, srcmap):
+    """the listing: for each instruction its offset, bytes, size, the
+    estimated 8088 cycles and the a88 line it came from; per routine the
+    size and the cycles of a pass straight through (jumps not taken)"""
+    import os
+    import subprocess
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        sp = os.path.join(d, 'a.s')
+        open(sp, 'w').write(text)
+        lp = os.path.join(d, 'a.lst')
+        r = subprocess.run([assembler] + ([] if flat else ['--32-segelf']) + ['-al=' + lp, '-o', os.path.join(d, 'a.o'),
+                           sp], capture_output=True, text=True)
+        if r.returncode:
+            raise Err('assembler: ' + r.stderr)
+        info = {}
+        for l in open(lp):
+            mm = re.match(r'^\s*(\d+) ([0-9a-f]{4}) ([0-9A-F]+)\s', l)
+            if mm:
+                info[int(mm.group(1)) - 1] = (int(mm.group(2), 16), mm.group(3))
+                continue
+            mm = re.match(r'^\s*(\d+)\s+([0-9A-F]+)\s*$', l)      # the rest of a long instruction's bytes
+            if mm and int(mm.group(1)) - 1 in info:
+                a, hx = info[int(mm.group(1)) - 1]
+                info[int(mm.group(1)) - 1] = (a, hx + mm.group(2))
+    out = ['; a88 listing of %s: offset, bytes, size, 8088 cycles (an estimate: Intel\'s execution times, 4 more '
+           'for each word over the 8-bit bus, at least 4 a byte to fetch; a/b: a jump taken/not taken; n: repeats), '
+           'a88 line' % fname, '']
+    lines = text.split('\n')
+    cur, ptr, body = None, 0, []
+    tot_b = tot_c = 0
+
+    def close():
+        if cur:
+            out.append('; %s: %d bytes, %d cycles straight through' % (cur, tot_b, tot_c))
+            out.append('')
+    for k, l in enumerate(lines):
+        t = l.strip()
+        if re.match(r'^[A-Za-z_]\w*:$', l) and l[:-1] in srcmap:
+            close()
+            cur, ptr, body = l[:-1], 0, srcmap[l[:-1]]
+            tot_b = tot_c = 0
+            out.append('%s:' % cur)
+            continue
+        if t.startswith('.size') and cur:
+            close()
+            cur = None
+            continue
+        if not l.startswith('\t') or t.startswith('.'):
+            if t.endswith(':') and cur:
+                out.append('%s' % t)
+            continue
+        addr, hx = info.get(k, (None, ''))
+        n = len(hx) // 2
+        c = est_cycles(t.replace('\t# far', ''), n)
+        src = ''
+        clean = l.replace('\t# far', '')
+        while ptr < len(body) and body[ptr][0].endswith(':') and not body[ptr][0].startswith('\t'):
+            ptr += 1
+        # the routine's own line, or one a few further on (a stepping stone
+        # or a LOOP made DEC and JNZ comes in between), or the same jump
+        # aimed at a stepping stone
+        for look in range(ptr, min(ptr + 4, len(body))):
+            bl = body[look][0]
+            if bl == clean or (bl.split()[:1] == clean.split()[:1] and clean.split()[:1] and
+                               clean.split()[0].startswith('j') and look == ptr):
+                src = str(body[look][1])
+                ptr = look + 1
+                break
+        if cur:
+            tot_b += n
+            try:
+                tot_c += int(str(c).split('/')[-1].split('+')[0])
+            except ValueError:
+                pass
+        out.append('%-5s %-14s %2s %7s %5s   %s' % ('%04x' % addr if addr is not None else '', hx, n or '',
+                                                c if c is not None else '', src, ' '.join(t.split())))
+    close()
+    return '\n'.join(out) + '\n'
+
+
 def near_jumps(text, assembler, flat=False):
     """A conditional jump of the 8086 reaches 127 bytes. The assembler turns
     a farther one into the opposite jump over a JMP, which costs a taken
@@ -2156,6 +2429,7 @@ def main():
     defs = {}
     model = 'small'
     want_runtime = False
+    lst = None
     while args:
         a = args.pop(0)
         if a in ('-m8088', '-m8086'):
@@ -2174,6 +2448,8 @@ def main():
             want_runtime = True
         elif a == '-o':
             out = args.pop(0)
+        elif a == '-l':
+            lst = args.pop(0)
         elif a == '--as':
             assembler = args.pop(0)
         elif a.startswith('-D'):            # -DNAME=value: a constant
@@ -2185,7 +2461,7 @@ def main():
         open(out, 'w').write(runtime(model))
         return
     if not src or not out:
-        sys.exit('usage: a88.py [-m8088 | -m186 | -mauto] [-msmall | -mmedium | -mflat] [-DNAME=value] '
+        sys.exit('usage: a88.py [-m8088 | -m186 | -mauto] [-msmall | -mmedium | -mflat] [-DNAME=value] [-l out.lst] '
                  '[--as ia16-elf-as] in.a88 -o out.s\n       a88.py --runtime [-mmedium] -o a88rt.s')
     sys.setrecursionlimit(4000)
     try:
@@ -2202,6 +2478,13 @@ def main():
         text = assemble(builds, model)
         if assembler:
             text = near_jumps(text, assembler, flat=model == 'flat')
+        if lst:
+            if not assembler:
+                raise Err('-l needs --as (the bytes come from the assembler)')
+            srcmap = {}
+            for b in builds:
+                srcmap.update(b.srcmap)
+            open(lst, 'w').write(listing(text, assembler, model == 'flat', src, srcmap))
     except Err as e:
         sys.exit(str(e))
     except RecursionError:

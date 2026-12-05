@@ -9,9 +9,15 @@
 # FZFLAT=1: the routines in a flat module (a88 -mflat), built three ways
 # (8088, 186, auto) and called far by a C program that loads it.
 set -e
+# the places it needs, each from the environment when set (see README):
+# ALCI_ROOT the folder holding all of them; ELKS_TREE the Alci tree (with
+# cross/bin and elks/tools/bin); MPC_DIR MartyPC's folder with
+# martypc.toml and martypc-v20.toml; MARTYPC the martypc_headless binary;
+# OUT where the programs are built
 ROOT=${ALCI_ROOT:-/home/claude}
 TREE=${ELKS_TREE:-$ROOT/elks}
-MPC=$ROOT/mpc
+MPC=${MPC_DIR:-$ROOT/mpc}
+MARTYPC=${MARTYPC:-$ROOT/martypc/target/release/martypc_headless}
 D=$(cd "$(dirname "$0")" && pwd)
 SEED=$1; N=${2:-100}; CASES=${3:-24}
 W=${OUT:-$ROOT/work/fuzz}/$SEED
@@ -74,7 +80,7 @@ done
 cd $MPC
 run() {
   ELKS_FD=$W/fz-$2.img ELKS_MAXSEC=1500 ELKS_CMDS="fz$2" ELKS_SCREEN=1 \
-    timeout 3000 $ROOT/martypc/target/release/martypc_headless --config_file $1 --base_dir . --benchmark-mode 2>&1 \
+    timeout 3000 $MARTYPC --config_file $1 --base_dir . --benchmark-mode 2>&1 \
     | grep -E 'SCR\|(fuzz|FAIL)' | sed "s/^SCR|/$3 /"
 }
 if [ -n "$ONLY8088" ]; then
