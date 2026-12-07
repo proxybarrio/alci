@@ -189,8 +189,12 @@ if os.environ.get('SCREEN'):
         typeline(c + '; echo @@S""%d@@' % n)
         q('step 200')
         t0 = q('status')['ms']
+        # PROF=<n>:<file>: exact cycle profile of command n (86box-prof.patch)
+        pn, _, pf = os.environ.get('PROF', '').partition(':')
+        if pn and int(pn) == n: q('prof clear'); q('prof start')
         typeline('\n')
         r = q('wait text %d @@S%d@@' % (int(os.environ.get('CMD_MS', 600000)), n))
+        if pn and int(pn) == n: q('prof stop'); q('prof dump %s' % pf)
         if not r.get('matched'): q('screenshot /tmp/t86-timeout.png')
         print('=== ' + c + (' [%.2f s]' % ((r['ms'] - t0) / 1000) if times else '') + ('' if r.get('matched') else ' TIMEOUT'))
         q('step 500')

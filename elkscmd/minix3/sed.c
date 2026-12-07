@@ -1050,9 +1050,7 @@ int gf;
 
   if (gf) {
 	if (*expbuf) return(FALSE);
-	p1 = linebuf;
-	p2 = genbuf;
-	while (*p1++ = *p2++);
+	strcpy(linebuf, genbuf);	/* (ALCI) libc's string copy */
 	locs = p1 = loc2;
   } else {
 	p1 = linebuf;
@@ -1246,9 +1244,11 @@ char *rhsbuf;			/* where to put the result */
   int c;
 
   /* Copy linebuf to genbuf up to location  1 */
-  lp = linebuf;
-  sp = genbuf;
-  while (lp < loc1) *sp++ = *lp++;
+  /* (ALCI) the copies of the line go through libc's memcpy and strlen
+   * (rep movsw, repne scasb): a character at a time they were about a
+   * fifth of sed's time on an 8088 */
+  sp = genbuf + (loc1 - linebuf);
+  memcpy(genbuf, linebuf, loc1 - linebuf);
 
   for (rp = rhsbuf; c = *rp++;) {
 	if (c == '&') {
@@ -1263,12 +1263,17 @@ char *rhsbuf;			/* where to put the result */
   }
   lp = loc2;
   loc2 = sp - genbuf + linebuf;
-  while (*sp++ = *lp++)
-	if (sp >= genbuf + MAXBUF) fprintf(stderr, LTLMSG);
-  lp = linebuf;
-  sp = genbuf;
-  while (*lp++ = *sp++);
-  spend = lp - 1;
+  c = strlen(lp);
+  if (sp + c >= genbuf + MAXBUF) {	/* cut, not past the buffers */
+	fprintf(stderr, LTLMSG);
+	c = genbuf + MAXBUF - 1 - sp;
+	if (c < 0) c = 0, sp = genbuf + MAXBUF - 1;
+  }
+  memcpy(sp, lp, c);
+  sp[c] = 0;
+  c += sp - genbuf;
+  memcpy(linebuf, genbuf, c + 1);
+  spend = linebuf + c;
 }
 
 static char *place(asp, al1, al2)	/* uses genbuf */
@@ -1554,18 +1559,27 @@ static char *ourgetline(buf)
 /* Get next line of text to be edited, return pointer to end */
 register char *buf;		/* where to send the input */
 {
+  register int ch;
+
   if (c == EOF) return BAD;
 
   lnum++;			/* we can read a new line */
 
-  do {
-	if (c == '\n') {
-		get();
-		break;
+  /* (ALCI) the line is read with getchar() in this loop, not one call of
+   * get() per character, which was about a quarter of sed's time on an
+   * 8088; the look-ahead c is set again at the end of the line */
+  for (ch = c; ch != '\n'; ch = getchar()) {
+	if (ch == EOF) {
+		if (--eargc < 0) break;
+		openfile(*eargv++);	/* the files run as through cat */
+		continue;
 	}
-	if (buf <= linebuf + MAXBUF) *buf++ = c;
+	if (buf <= linebuf + MAXBUF) *buf++ = ch;
+  }
+  if (ch == '\n')
 	get();
-  } while (c != EOF);
+  else
+	c = EOF;
 
   if (c == EOF) lastline = TRUE;
 
