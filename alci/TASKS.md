@@ -28,7 +28,8 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   `pwd`: 2.00 s -> 1.58 s cold, 1.68 s -> 1.30 s warm. Three-stage pipe
   4.75 s -> 4.33 s. No extra RAM. Shell behaviour checked identical
   (background jobs, pipes, subshells, command substitution, `sh -c`).
-- [ ] A1b `HUMAN` The remaining fork cost (~17% of the `pwd` loop) is the
+- [x] A1b `DONE` (with M9, 2026-11-28: ash starts plain commands and
+  plain pipeline stages with vfork, see M9) The remaining fork cost (~17% of the `pwd` loop) is the
   shell's real data and bss, 8.3 KB per fork. Option: `vfork` in ash for
   simple commands. Risky: the child must not touch shared data before
   `exec`. Study how dash does it before trying. Code changes wait for the
@@ -164,7 +165,7 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   warm (-28%). Output compared with the old `sed` on the host on 20
   scripts. `uniq` needed nothing: 0.16 s warm on the same data, its
   `getc` is the inline macro.
-- [ ] A1c `TODO` Study for A1b, no code changes: how dash uses `vfork`
+- [x] A1c `SUPERSEDED` by the vfork work in M9. Study for A1b, no code changes: how dash uses `vfork`
   for simple commands and what the child may touch before `exec`; whether
   the ELKS kernel has `vfork` or what it would need; the expected gain on
   the 10 runs of `pwd` and on pipes, estimated from the A1 profile (8.3 KB

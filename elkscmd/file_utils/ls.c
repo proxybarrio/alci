@@ -202,6 +202,48 @@ toolong:
 
 
 /*
+ * (ALCI) Fast fields for ls -l. sprintf with %lu divides 32-bit numbers in
+ * software for every digit; a number that fits in 16 bits uses the 8088's
+ * own division. Right-justified in width, then a space.
+ */
+static char *putnum(char *cp, unsigned long v, int width)
+{
+    char tmp[12];
+    char *t = tmp + sizeof(tmp);
+    unsigned int w;
+
+    while (v > 0xFFFFUL) {
+        *--t = '0' + (int)(v % 10);
+        v /= 10;
+    }
+    w = (unsigned int)v;
+    do {
+        *--t = '0' + w % 10;
+        w /= 10;
+    } while (w);
+    width -= tmp + sizeof(tmp) - t;
+    while (width-- > 0)
+        *cp++ = ' ';
+    while (t < tmp + sizeof(tmp))
+        *cp++ = *t++;
+    *cp++ = ' ';
+    return cp;
+}
+
+/* a string left-justified in width, then a space (as "%-8s ") */
+static char *putstr(char *cp, const char *str, int width)
+{
+    while (*str) {
+        *cp++ = *str++;
+        width--;
+    }
+    while (width-- > 0)
+        *cp++ = ' ';
+    *cp++ = ' ';
+    return cp;
+}
+
+/*
  * Do an LS of a particular file name according to the flags.
  */
 static void lsfile(char *name, struct stat *statbuf, int flags)
@@ -241,7 +283,7 @@ static void lsfile(char *name, struct stat *statbuf, int flags)
         strcpy(cp, modestring(statbuf->st_mode));
         cp += strlen(cp);
 
-        cp += sprintf(cp, "%3lu ", (unsigned long)statbuf->st_nlink);
+        cp = putnum(cp, (unsigned long)statbuf->st_nlink, 3);
 
         if (!useridknown || (statbuf->st_uid != userid)) {
             pwd = getpwuid(statbuf->st_uid);
@@ -253,7 +295,7 @@ static void lsfile(char *name, struct stat *statbuf, int flags)
             useridknown = 1;
         }
 
-        cp += sprintf(cp, "%-8s ", username);
+        cp = putstr(cp, username, 8);
 
         if (!groupidknown || (statbuf->st_gid != groupid)) {
             grp = getgrgid(statbuf->st_gid);
@@ -265,18 +307,23 @@ static void lsfile(char *name, struct stat *statbuf, int flags)
             groupidknown = 1;
         }
 
-        cp += sprintf(cp, "%-8s ", groupname);
+        cp = putstr(cp, groupname, 8);
 
         if (S_ISBLK(statbuf->st_mode) || S_ISCHR(statbuf->st_mode))
-            cp += sprintf(cp, "%3lu, %3lu ", (unsigned long)(statbuf->st_rdev >> 8),
-                    (unsigned long)(statbuf->st_rdev & 0xff));
+        {
+            cp = putnum(cp, (unsigned long)(statbuf->st_rdev >> 8), 3);
+            cp[-1] = ',';
+            *cp++ = ' ';
+            cp = putnum(cp, (unsigned long)(statbuf->st_rdev & 0xff), 3);
+        }
         else
-            cp += sprintf(cp, "%8lu ", (unsigned long)statbuf->st_size);
+            cp = putnum(cp, (unsigned long)statbuf->st_size, 8);
 
-        sprintf(cp, " %-12s ", timestring(statbuf->st_mtime));
+        *cp++ = ' ';
+        cp = putstr(cp, timestring(statbuf->st_mtime), 12);
     }
 
-    fputs(buf, stdout);
+    fwrite(buf, 1, cp - buf, stdout);
 
     class = '\0';
     if (flags & LSF_CLASS) {
@@ -403,11 +450,17 @@ static char *modestring(int mode)
  */
 static char *timestring(time_t t)
 {
-    time_t  now;
+    static time_t now, last = -1;
     char  *str;
     static char buf[26];
 
-    time(&now);
+    /* (ALCI) the files of a directory often share their time (a disk
+     * written in one go): ctime and its divisions only for a new one */
+    if (t == last)
+        return buf;
+    last = t;
+    if (!now)
+        time(&now);
 
     str = ctime(&t);
 
