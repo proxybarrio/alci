@@ -19,6 +19,7 @@
 #include <linuxmt/fcntl.h>
 #include <linuxmt/stat.h>
 #include <linuxmt/mm.h>
+#include <linuxmt/memory.h>
 #include <linuxmt/debug.h>
 
 #define ACC_MODE(x) ("\000\004\002\006"[(x)&O_ACCMODE])
@@ -168,8 +169,13 @@ static int dir_namei(const char *pathname, size_t *namelen,
     }
     do {
         thisname = pathname;
+#ifndef CONFIG_EXEC_LOWMEM
+        pathname = fs_pathend(pathname, current->t_regs.ds);
+        c = get_user_char(pathname++);
+#else
         while ((c = get_user_char(pathname++)) && (c != '/'))
             /* Do nothing */ ;
+#endif
         len = pathname - thisname - 1;
         if (!c) {
             if (!base->i_op || !base->i_op->lookup) {

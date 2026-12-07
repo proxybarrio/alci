@@ -9,6 +9,8 @@
 #define ARG3	8
 #define ARG4	10
 
+#include <linuxmt/config.h>
+
 	.arch	i8086, nojumps
 	.code16
 	.text
@@ -19,6 +21,9 @@
 	.global fmemsetw
 	.global fmemcmpb
 	.global fmemcmpw
+#ifndef CONFIG_EXEC_LOWMEM
+	.global fs_pathend
+#endif
 	.global fmemcpy_text
 
 // void fmemcpyb (void * dst_off, seg_t dst_seg, void * src_off, seg_t src_seg,
@@ -206,3 +211,28 @@ fmemcpy_text:
 	pop    %di
 	pop    %si
 	ret
+
+#ifndef CONFIG_EXEC_LOWMEM
+// (ALCI) char *fs_pathend(const char *p, seg_t seg): the first '/' or NUL
+// at or after the far string p, for the path walk in namei (it fetched a
+// byte at a time through a function call)
+
+fs_pathend:
+	mov    %si,%dx
+	mov    %sp,%bx
+	mov    %ds,%cx
+	mov    ARG0(%bx),%si
+	mov    ARG1(%bx),%ds
+	cld
+fs_pathend_loop:
+	lodsb
+	test   %al,%al
+	jz     fs_pathend_done
+	cmp    $'/',%al
+	jne    fs_pathend_loop
+fs_pathend_done:
+	lea    -1(%si),%ax
+	mov    %cx,%ds
+	mov    %dx,%si
+	ret
+#endif

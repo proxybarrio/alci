@@ -5,6 +5,7 @@
 #include <linuxmt/types.h>
 #include <linuxmt/sched.h>
 #include <linuxmt/mm.h>
+#include <linuxmt/memory.h>
 #include <linuxmt/errno.h>
 #include <arch/segment.h>
 
@@ -90,10 +91,20 @@ int fs_memcmp(const void *s, const void *d, size_t len)
 {
     register const unsigned char *p1 = s;
     register const unsigned char *p2 = d;
+#ifdef CONFIG_EXEC_LOWMEM
     int c = 0;
+#endif
 
+#ifndef CONFIG_EXEC_LOWMEM
+    /* (ALCI) REPZ CMPSB instead of a call per byte; callers only test for
+     * zero (equal) */
+    if (!len)
+        return 0;
+    return fmemcmpb((void *)p2, kernel_ds, (void *)p1, current->t_regs.ds, len);
+#else
     while (len-- && !c)
         c = get_user_char(p1++) - *p2++;
 
     return c;
+#endif
 }

@@ -26,6 +26,7 @@ size_t fmemcpy_text (void * dst_off, seg_t dst_seg, const char * src, word_t att
 void fmemcpyw (void * dst_off, seg_t dst_seg, void * src_off, seg_t src_seg, size_t count);
 
 word_t fmemcmpb (void * dst_off, seg_t dst_seg, void * src_off, seg_t src_seg, size_t count);
+char *fs_pathend(const char *p, seg_t seg);    /* (ALCI) first '/' or NUL */
 word_t fmemcmpw (void * dst_off, seg_t dst_seg, void * src_off, seg_t src_seg, size_t count);
 
 /* unreal mode, A20 gate management */
