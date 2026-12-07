@@ -1666,7 +1666,7 @@ static void INITPROC config_types(void)
      * Olivetti M24) have no CMOS drive types, whatever port 0x70 answers:
      * as many 720k drives as the BIOS equipment word has floppies */
     if (!(sys_caps & CAP_PC_AT)) {
-        unsigned int equip = *(unsigned int __far *)_MK_FP(0x40, 0x10);
+        unsigned int equip = *(unsigned int __far *)_MK_FP(BIOSSEG, 0x10);
         type_byte = !(equip & 1)? 0: (equip & 0xC0)? 0x33: 0x30;
     }
 #endif
@@ -1813,10 +1813,10 @@ static void DFPROC floppy_deregister(void)
     outb(0x08, FD_DOR);
     delay_loop(1000);
     outb(0x0c, FD_DOR);
-    *(unsigned char __far *)_MK_FP(0x40, 0x3E) = 0;
+    *(unsigned char __far *)_MK_FP(BIOSSEG, 0x3E) = 0;
     if (sys_caps & CAP_PC_AT) {         /* and finds the data rate again */
-        *(unsigned char __far *)_MK_FP(0x40, 0x90) = 0;
-        *(unsigned char __far *)_MK_FP(0x40, 0x91) = 0;
+        *(unsigned char __far *)_MK_FP(BIOSSEG, 0x90) = 0;
+        *(unsigned char __far *)_MK_FP(BIOSSEG, 0x91) = 0;
     }
 #endif
 }
