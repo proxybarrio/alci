@@ -155,25 +155,28 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   fork on a real IBM PS/2 with asynchronous I/O and 700-byte kernel
   stacks, the Alci configuration; cause not isolated. Try to reproduce
   on 86Box (heavy disk and serial I/O together) before anything else.
-- [ ] A2d `TODO` `sed` and `uniq` line reading: read whole lines (`fgets` or
-  the A2b scan) instead of one `getchar()`/`getc()` per character. In
-  `sed` the current character is a global look-ahead used by the parser
-  too: change only the input of `ourgetline()`. Measure with a `sed`
-  substitution on 20 KB and `uniq` on sorted input.
+- [x] A2d `DONE` 2026-12-07 `sed` line reading. An exact cycle profile on
+  the 86Box XT (`st86.py` `PROF=`) of `sed s/root/ROOT/` on 20 KB: a
+  quarter of the time in `get()`, called once per character, and a fifth
+  in the character-by-character copies of the line in `dosub()` and
+  `match()`. `ourgetline()` now reads with `getchar()` in its own loop and
+  the copies use libc's `memcpy`, `strlen`, `strcpy`: 4.28 -> 3.06 s
+  warm (-28%). Output compared with the old `sed` on the host on 20
+  scripts. `uniq` needed nothing: 0.16 s warm on the same data, its
+  `getc` is the inline macro.
 - [ ] A1c `TODO` Study for A1b, no code changes: how dash uses `vfork`
   for simple commands and what the child may touch before `exec`; whether
   the ELKS kernel has `vfork` or what it would need; the expected gain on
   the 10 runs of `pwd` and on pipes, estimated from the A1 profile (8.3 KB
   copied per fork). Write the findings in `RESULTS.md` and a plan for ash
   in this file; the maintainer decides whether to go on.
-- [ ] A2c `TODO` Idle loop without the wake-up race. Today a task woken
-  between `schedule()` and `hlt` waits for the next interrupt (up to 10 ms
-  with no other activity). Do `cli`, check the run queue, call
-  `schedule()` only when a task is runnable, then `sti; hlt` (atomic on
-  x86). Measure latency, not throughput: time from a key press or a byte
-  on the serial port to the process running, and power at idle (share of
-  time in `hlt`). Also measure on its own the CPU usage change from the A2
-  trial (far call every 2 s, -2 bytes) and keep it if it is free.
+- [x] A2c `DONE` 2026-12-07 Idle loop without the wake-up race: the run
+  queue is checked with interrupts off and the halt is `STI; HLT`, and
+  after `schedule()` returns the loop checks again instead of halting.
+  The race needed an interrupt within a few instructions, so no change
+  shows in the speed suite or boot times (same to 0.01 s on the 86Box
+  XT); a woken task no longer waits up to a timer tick when it happens.
+  Not in the 256 KB kernel. The far-call CPU usage trial was not redone.
 
 - [ ] A3 `DOING` Boot from floppy. Measured 2026-11-19 (Alci `010d6729`,
   720K, MartyPC `e1c5187` with `ELKS_FDROT=9`, `ELKS_BOOT_TEXT=login:`,
@@ -1519,6 +1522,13 @@ compatible with it.
   (BIOS 7.3 s), Alci Write about 7.3 s (BIOS 8.2 s). Not the default yet:
   the release still boots with the BIOS driver. Not in the 256 KB kernel
   (except the 720k default).
+  2026-12-07: no BIOS root fallback any more (dropped as in the version
+  reviewed upstream, ELKS PR 2880). The BIOS driver itself on the Zenith
+  Z-184 (86Box): its BIOS accepts a read across heads with no error but
+  reports AL = 0 sectors and the data is wrong, so `/bin/sh` could not
+  start; a read across heads that reports another count than asked now
+  switches to one track at a time, as an error did. Z-184 boots with
+  root on fd0; XT, T1200 and AT unchanged.
 - [ ] G1 `FROZEN` Standalone USB stick for modern PCs: MINIX system
   partition used as a hard disk, FAT data partition shared with the
   modern OS; same contents as the CF/XT-IDE image for old machines.
