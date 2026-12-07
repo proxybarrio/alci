@@ -1530,6 +1530,17 @@ compatible with it.
   start; a read across heads that reports another count than asked now
   switches to one track at a time, as an error did. Z-184 boots with
   root on fd0; XT, T1200 and AT unchanged.
+- [x] B14 `DONE` 2026-12-07 Everyday commands, measured with exact cycle
+  profiles (`st86.py` `PROF=`) on the 86Box IBM XT. `ls -l`: half of its
+  time was `sprintf` with `%lu` (32-bit division in software per digit)
+  and `ctime` per file; now small field writers (16-bit division when
+  the number fits), one `fwrite` per line, `ctime` only for a new time:
+  `ls -l /bin` warm 3.36 -> 2.35 s. Kernel path walk: `dir_namei()` and
+  `fs_memcmp()` no longer fetch a byte per function call (`LODSB`,
+  `REPZ CMPSB`): 2.35 -> 2.26 s, pwd loop -2%. `sed`: A2d. Left: a hash
+  for `iget()` (a miss scans all 96 inodes, about 5% of `ls -l`); `grep`
+  and `cat` of large programs are bound by the floppy (60% of the time
+  halted), see A3.
 - [ ] G1 `FROZEN` Standalone USB stick for modern PCs: MINIX system
   partition used as a hard disk, FAT data partition shared with the
   modern OS; same contents as the CF/XT-IDE image for old machines.
