@@ -122,6 +122,9 @@ static unsigned char DDPT[14];  /* our copy of diskette drive parameter table*/
 static unsigned long __far *vec1E = _MK_FP(0, 0x1E << 2);
 #define SETTLE          9       /* DDPT offset of head settle time (ms)*/
 static unsigned char settle_ms; /* (ALCI) the BIOS's own head settle time*/
+#ifndef CONFIG_EXEC_LOWMEM
+unsigned char bios_fd_sectors;  /* (ALCI) sectors the last floppy read reported */
+#endif
 static int settle_drive = -1;   /* (ALCI) drive and cylinder of the last floppy access*/
 static unsigned settle_cyl;
 
@@ -248,6 +251,9 @@ notMFM1024:
         settle_drive = drive;
         settle_cyl = cylinder;
         error = call_bios(&bdt);
+#ifndef CONFIG_EXEC_LOWMEM
+        bios_fd_sectors = BD_AX;
+#endif
         if (error)
             settle_drive = -1;
         return error;

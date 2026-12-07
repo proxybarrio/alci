@@ -755,6 +755,14 @@ static void BFPROC do_readtrack(struct drive_infot *drivep, sector_t start)
         error = bios_disk_rw(BIOSHD_READ, num_sectors, drive,
                                 cylinder, head, sector, tc_seg,
                                 u * TC_UNIT * drivep->sector_size, drivep);
+#ifndef CONFIG_EXEC_LOWMEM
+        /* (ALCI) some BIOSes (Zenith Z-184) accept a read across heads and
+         * report no error, but transfer fewer sectors than asked (AL) and the
+         * data in the buffer is wrong: then one track at a time, as below */
+        if (!error && num_sectors > drivep->sectors - sector + 1 &&
+            bios_fd_sectors != num_sectors)
+            error = 1;
+#endif
         if (error) {
             printk("bioshd(%x): track read retry #%d CHS %d/%d/%d count %d\n",
                 drive, errs + 1, cylinder, head, sector, num_sectors);
