@@ -226,17 +226,25 @@ static void idle_loop(void)
             idle_task->kstack_magic = KSTACK_MAGIC;
         }
 #endif
-        /* (ALCI) nothing else to run: no call to schedule, which would
-         * only find the idle task again (at every interrupt, about 0.8%
-         * of an XT's time) */
-#ifndef CONFIG_EXEC_LOWMEM      /* (the 256 KB kernel keeps its size) */
-        if (idle_task->next_run != idle_task)
-#endif
+#if !defined(CONFIG_EXEC_LOWMEM) && !defined(CONFIG_TIMER_INT0F)
+        /* (ALCI) schedule only when a task is runnable (otherwise it would
+         * only find the idle task again, at every interrupt about 0.8% of an
+         * XT's time), and check and halt with interrupts off, so a task
+         * woken in between runs at once instead of at the next interrupt */
+        clr_irq();
+        if (idle_task->next_run == idle_task)
+            idle_sti_halt();    /* STI; HLT */
+        else {
+            set_irq();
             schedule();
+        }
+#else
+        schedule();
 #ifdef CONFIG_TIMER_INT0F
         int0F();        /* simulate timer interrupt hooked on IRQ 7 */
 #else
         idle_halt();    /* halt until interrupt to save power */
+#endif
 #endif
     }
 }

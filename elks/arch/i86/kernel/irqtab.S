@@ -437,6 +437,18 @@ idle_halt:
         hlt
         ret
 
+#ifndef CONFIG_EXEC_LOWMEM
+// (ALCI) Enable interrupts and halt: called with interrupts off, after the
+// run queue was found empty. STI takes effect after the next instruction,
+// so an interrupt that wakes a task cannot slip in between and leave the
+// CPU halted until the next one (up to a timer tick).
+        .global idle_sti_halt
+idle_sti_halt:
+        sti
+        hlt
+        ret
+#endif
+
 //------------------------------------------------------------------------------
 // Save BIOS IRQ 0 timer vector
 // void save_timer_irq(void)

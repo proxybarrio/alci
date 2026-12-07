@@ -27,6 +27,7 @@ int free_irq(int irq);
 void _irqit (void);
 void int_vector_set(unsigned int vect, word_t proc, seg_t seg);
 void idle_halt(void);
+void idle_sti_halt(void);
 
 void div0_handler(int irq, struct pt_regs *regs);
 void nmi_handler(int irq, struct pt_regs *regs);
