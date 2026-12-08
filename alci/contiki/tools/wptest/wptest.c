@@ -6,13 +6,49 @@
  * make -C alci/contiki/tools/wptest
  */
 #include "stub.h"
+unsigned long fm_used, fm_limit, fm_peak;
+/* the files a run writes, its own (runs in parallel): /tmp/wpt<pid>-<n> */
+static char *
+T(const char *n)
+{
+  static char b[4][64]; static int k;
+  k = (k + 1) & 3;
+  sprintf(b[k], "/tmp/wpt%d-%s", (int)getpid(), n);
+  return b[k];
+}
+/* far memory (malloc, a word in front: an area of text or not) */
+void *
+fmemalloc(unsigned long n)
+{
+  size_t *p = malloc(n + 16);
+  if (p == NULL) return NULL;
+  p[0] = 0;
+  return (char *)p + 16;
+}
+/* an area of text, WPMEM bytes of them at most (then the work file) */
+void *
+area_alloc(unsigned long n)
+{
+  size_t *p;
+  if (!fm_limit) fm_limit = getenv("WPMEM") ? atol(getenv("WPMEM")) : ~0UL;
+  if (fm_used + n > fm_limit || (p = malloc(n + 16)) == NULL) return NULL;
+  p[0] = n; fm_used += n; if (fm_used > fm_peak) fm_peak = fm_used;
+  return (char *)p + 16;
+}
+void
+fmemfree(void *q)
+{
+  size_t *p = (size_t *)((char *)q - 16);
+  fm_used -= p[0];
+  free(p);
+}
 #include "../../wp.c"
 void desk_hook_add(struct desk_hook *h){} void desk_hook_remove(struct desk_hook *h){}
 
 /* the window: a run of the document's blocks, its length and place right,
    its start a paragraph's (or out of any code), the formatting there as
    the document has it */
-static unsigned long wmoves;
+static unsigned long wmoves, spilled;
 static int
 window_bad(int step)
 {
@@ -23,9 +59,14 @@ window_bad(int step)
   if (n != DLEN || m != len) { printf("step %d: document %lu/%lu, window %lu/%lu\n", step, n, DLEN, m, (unsigned long)len); return 1; }
   for (n = 0, i = 0; i < wb; ++i) n += al[i];
   if (n != wbase) { printf("step %d: window at %lu, blocks say %lu\n", step, wbase, n); return 1; }
+  for (i = 0; i < nblk; ++i) if (ONDISK(blk[i])) { printf("step %d: window block %u in the work file\n", step, i); return 1; }
+  for (i = 0; i < an; ++i) if (ONDISK(ab[i])) ++spilled;
   if (!hf_on && wbase) {
     struct st s = d_state(wbase);
-    if (!st_eq(&s, &wst)) { printf("step %d: formatting at the window's start differs\n", step); return 1; }
+    if (!st_eq(&s, &wst)) {
+      struct st b = plain; unsigned short keep = npg; npg = 1; b = d_state(wbase); npg = keep;
+      printf("step %d: formatting at the window's start differs: wst %d/%d/%d L%u, d_state %d/%d/%d L%u, back %d/%d/%d L%u (wbase %lu)\n", step,
+        wst.fam, wst.pt, wst.sty, wst.r.left, s.fam, s.pt, s.sty, s.r.left, b.fam, b.pt, b.sty, b.r.left, wbase); return 1; }
     if (d_clean(wbase) != wbase) { printf("step %d: window starts inside a code\n", step); return 1; }
   }
   if (!hf_on && wafter && d_clean(wbase + len) != wbase + len) { printf("step %d: window ends inside a code\n", step); return 1; }
@@ -170,7 +211,10 @@ roundtrip(int seed)
     if (getenv("WPHD")) { unsigned long q; printf("hf %lu: ", i); for (q = 0; q < len && q < 400; ++q) { unsigned char c = char_at(q); if (c < 32 || c > 126) printf("\\%x", c); else putchar(c); } printf("\n"); }
     hf_swap_out(); }
   tp = titlepg = seed & 1; p1 = pg1 = 1 + seed % 3;
-  strcpy(filename, "/tmp/wptest.rtf"); rtf = 1; store();      /* (saved through the window) */
+  { unsigned long q, h1 = 5381, h2 = 5381, l1 = DLEN; for (q = 0; q < DLEN; ++q) h1 = h1 * 33 + d_at(q);
+  strcpy(filename, T("a.rtf")); rtf = 1; store();      /* (saved through the window) */
+    for (q = 0; q < DLEN; ++q) h2 = h2 * 33 + d_at(q);
+    if (h1 != h2 || l1 != DLEN) { printf("seed %d: saving changed the text (%lu -> %lu bytes)\n", seed, l1, DLEN); return 1; } }
   if (window_bad(99997)) return 1;
   a = signature(&n1);
   wmax = wsmall;
@@ -181,6 +225,7 @@ roundtrip(int seed)
   if (titlepg != tp || pg1 != p1) { printf("seed %d: title page %d/%d, first number %u/%u\n", seed, tp, titlepg, p1, pg1); return 1; }
   for (i = 0; i < 2; ++i) if (same_hf(seed, h, hn, i)) return 1;
   if (n1 != n2) printf("seed %d: %lu letters, %lu read back\n", seed, n1, n2);
+
   for (i = 0; i < n1 && i < n2; ++i)
     if (a[i].c != b[i].c || a[i].fam != b[i].fam || a[i].pt != b[i].pt || a[i].sty != b[i].sty
         || memcmp(&a[i].r, &b[i].r, sizeof(a[i].r))) {
@@ -211,6 +256,14 @@ roundtrip(int seed)
   return check(99999);
 }
 
+/* (seed 0 with WPBWOUT: the text saved there at the end, as ctk -Bw with a file does) */
+static void
+bw_save(void)
+{
+  strcpy(filename, getenv("WPBWOUT"));
+  store();
+  printf("saved %lu bytes: %s; moves %lu, windows set %lu, blocks out %lu (written %lu), read %lu, read by d_at %lu; wmax %lu\n", DLEN, message ? message : "", n_move, n_set, n_spill, wf.writes, n_load, n_dread, wmax);
+}
 int
 main(int argc, char **argv)
 {
@@ -236,7 +289,7 @@ main(int argc, char **argv)
     for (p = 0; p < len && p < 600; ++p) { unsigned char c = char_at(p); if (c < 32 && c != '\n') printf("<%x>", c); else putchar(c); }
     printf("\n");
     if (getenv("WPPIC")) {              /* a picture put in at the cursor: a ring */
-      unsigned short w = 80, h = 60, bw = 10, x, y; unsigned char *b = calloc(bw * h, 1);
+      unsigned short w = 80, h = 60, bw = 10, x, y; unsigned char *b = fmemalloc(bw * h); memset(b, 0, bw * h);
       for (y = 0; y < h; ++y) for (x = 0; x < w; ++x) { int dx = x - 40, dy = y - 30, r = dx * dx + dy * dy;
         if ((r > 400 && r < 800) || x == 0 || y == 0 || x == w - 1 || y == h - 1) b[y * bw + x / 8] |= 0x80 >> (x % 8); }
       cur = out_of_code(atoi(getenv("WPPIC"))); pic_put(b, w, h);
@@ -254,6 +307,9 @@ main(int argc, char **argv)
                                           after part n) */
     const char *s = "The quick brown fox jumps over the dogs. ", *p; int k;
     int ph = getenv("WPB") ? atoi(getenv("WPB")) : 9;
+    if (getenv("WPBWIN")) load(getenv("WPBWIN"));     /* (ctk -Bw with a file: its keys on that file) */
+    if (getenv("WPBWOUT")) atexit(bw_save);
+    if (getenv("WPBWIN")) printf("opened: moves %lu, windows set %lu, blocks out %lu (written %lu), read %lu, read by d_at %lu\n", n_move, n_set, n_spill, wf.writes, n_load, n_dread);
     if (ph < 1) return 0;
     for (p = s; *p; ++p) key(*p);
     if (ph < 2) return 0;
@@ -267,7 +323,7 @@ main(int argc, char **argv)
     return 0;
   }
   if (getenv("WPBIG")) {                /* a long text to start from (WPBIG bytes), read as plain text */
-    long n = atol(getenv("WPBIG")), m = 0; FILE *o = fopen("/tmp/wpbig.txt", "w");
+    long n = atol(getenv("WPBIG")), m = 0; FILE *o = fopen(T("big.txt"), "w");
     while (m < n) {
       int w = 3 + rand() % 60, j, l;
       for (j = 0; j < w && m < n; ++j) {
@@ -277,7 +333,7 @@ main(int argc, char **argv)
       fputc(rand() % 30 ? '\n' : '\f', o); ++m;
     }
     fclose(o);
-    load("/tmp/wpbig.txt");
+    load(T("big.txt"));
     filename[0] = 0;
   }
   for (i = 0; i < steps; ++i) {
@@ -338,9 +394,10 @@ main(int argc, char **argv)
     if (getenv("WPK") && i >= atoi(getenv("WPK"))) printf("step %d: key %u cur %lu len %lu hf %d at %lu of %lu\n", i, k, (unsigned long)(cur), (unsigned long)(len), hf_on, wbase, DLEN);
     if (k == 2004) {                    /* a picture, made up */
       unsigned short w = 1 + rand() % 120, h = 1 + rand() % 60, bw = (w + 7) / 8, j;
-      unsigned char *b = malloc(bw * h);
-      for (j = 0; j < bw * h; ++j) b[j] = rand();
-      cursor_off(); pic_put(b, w, h); cursor_show(); cursor_off(); k = 0;
+      unsigned char *b = fmemalloc(bw * h);
+      for (j = 0; j < bw * h; ++j) { unsigned char v = rand(); if (b) b[j] = v; }
+      if (b) { cursor_off(); pic_put(b, w, h); cursor_show(); cursor_off(); }       /* (no memory: none) */
+      k = 0;
       if (rand() % 4 == 0) { pic_hide = !pic_hide; refresh(ls[0]); cursor_show(); cursor_off(); }
     }
     if (k == 2003) {                    /* an action undone and redone: the text as before, as after */
@@ -349,7 +406,7 @@ main(int argc, char **argv)
       for (j = 0; j < DLEN; ++j) t0[j] = d_at(j);
       { int a = ak[rand() % 12]; if (getenv("WPU")) printf("step %d: action %d, before len %lu cur %lu sel %lu hf %d utyping %d upend %d\n", i, a, (unsigned long)(len), (unsigned long)(cur), (unsigned long)(sel), hf_on, utyping, upend); utyping = 0; key(a); }
       n1 = DLEN; t1 = malloc(DLEN + 1); for (j = 0; j < DLEN; ++j) t1[j] = d_at(j);
-      if (n1 != n0 || memcmp(t0, t1, n0)) {
+      if ((n1 != n0 || memcmp(t0, t1, n0)) && !ufull) {   /* (a change longer than the log: no undo) */
         key(0x1a);
         if (DLEN != n0) { printf("step %d: undone to %lu bytes, was %lu\n", i, DLEN, n0); return 1; }
         for (j = 0; j < DLEN; ++j) if (d_at(j) != t0[j]) { printf("step %d: undone, byte %lu differs\n", i, j); return 1; }
@@ -391,24 +448,35 @@ main(int argc, char **argv)
     }
     if (check(i)) { printf("seed %d after key %u\n", seed, k); return 1; }
     if (wbase != lastbase) { ++wmoves; lastbase = wbase; }
+    if (getenv("WPHASH")) {             /* the document's hash after each key (to compare two runs) */
+      unsigned long q, h = 5381;
+      for (q = 0; q < DLEN; ++q) h = h * 33 + d_at(q);
+      printf("hash %d %lu %lu %lu %lu pages %u pdirty %lu:", i, h, DLEN, wbase, (unsigned long)len, npg, pdirty);
+      for (q = 0; q < npg; ++q) printf(" %lu", pgt[q].pos);
+      printf("\n");
+    }
   }
   if (getenv("WPWIN")) {                /* the whole document, read through the pieces, as it was saved */
     if (hf_on) hf_view(0);
-    printf("seed %d: document %lu, window %lu at %lu, %lu moves\n", seed, DLEN, (unsigned long)len, wbase, wmoves);
+    printf("seed %d: document %lu, window %lu at %lu, %lu moves, blocks in the work file %lu (key average), text areas %lu at most\n", seed, DLEN, (unsigned long)len, wbase, wmoves, spilled / (steps ? steps : 1), fm_peak);
   }
   if (roundtrip(seed)) return 1;
   wmax = wsmall;                        /* (printed through the window) */
-  if (!write_pdf("/tmp/wptest.pdf")) { printf("seed %d: no PDF (%s)\n", seed, message); return 1; }
-  if (system("qpdf --check /tmp/wptest.pdf > /tmp/wptest.qpdf 2>&1") != 0) { printf("seed %d: PDF broken\n", seed); system("tail -5 /tmp/wptest.qpdf"); return 1; }
+  if (!write_pdf(T("a.pdf"))) { printf("seed %d: no PDF (%s)\n", seed, message); return 1; }
+  { char c[200]; sprintf(c, "qpdf --check %s > %s 2>&1", T("a.pdf"), T("q.txt"));
+    if (system(c) != 0) { printf("seed %d: PDF broken\n", seed); sprintf(c, "tail -5 %s", T("q.txt")); system(c); return 1; } }
   if (getenv("WPWIN")) {                /* the same file through the window as with all the text in it */
-    strcpy(filename, "/tmp/wptest1.rtf"); store();
+    strcpy(filename, T("b.rtf")); store();
     if (window_bad(99996)) return 1;
     whole();
-    if (!write_pdf("/tmp/wptest2.pdf")) { printf("seed %d: no PDF (%s)\n", seed, message); return 1; }
-    strcpy(filename, "/tmp/wptest2.rtf"); store();
-    if (system("cmp -s /tmp/wptest.pdf /tmp/wptest2.pdf") != 0) { printf("seed %d: PDF through the window differs\n", seed); return 1; }
-    if (system("cmp -s /tmp/wptest1.rtf /tmp/wptest2.rtf") != 0) { printf("seed %d: RTF through the window differs\n", seed); return 1; }
+    if (!write_pdf(T("c.pdf"))) { printf("seed %d: no PDF (%s)\n", seed, message); return 1; }
+    strcpy(filename, T("c.rtf")); store();
+    { char c[200]; sprintf(c, "cmp -s %s %s", T("a.pdf"), T("c.pdf"));
+      if (system(c) != 0) { printf("seed %d: PDF through the window differs\n", seed); return 1; }
+      sprintf(c, "cmp -s %s %s", T("b.rtf"), T("c.rtf"));
+      if (system(c) != 0) { printf("seed %d: RTF through the window differs\n", seed); return 1; } }
   }
+  { char c[100]; sprintf(c, "rm -f /tmp/wpt%d-*", (int)getpid()); system(c); }
   printf("seed %d ok, len %lu blocks %u sets %u, header %u footer %u, view %s, sideways %lu\n", seed, (unsigned long)(len), nblk, nfs, hf_len(0), hf_len(1), zx ? "wide" : znar == 5 ? "narrow 1.25" : "narrow", hmoves);
   return 0;
 }

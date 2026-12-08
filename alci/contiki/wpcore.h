@@ -18,10 +18,114 @@ typedef unsigned long dpos;
 /* The text: blocks of far memory taken from areas */
 #define BLK 2048                        /* a block of text */
 #define AREA 16384U                     /* far memory taken at a time */
-#define MAXBLK 192                      /* blocks: up to 384 KB of text */
+#define MAXBLK 192                      /* blocks of the document: 384 KB of text read from a file */
 #define MAXAREA (MAXBLK * (unsigned long)BLK / AREA)
-#define FILL (BLK * 3 / 4)              /* a block filled from a file */
+#define LFILL BLK                       /* a block filled from a file (full: a key in it splits it) */
+#define FILL (BLK * 3 / 4)              /* a header's block filled from a file */
 
+
+/* The work file (docs/wp.md, the text in pieces, P4): when far memory runs
+   short, blocks of the document away from the window are written there,
+   a slot of BLK bytes each, and their memory given back; such a block's
+   pointer holds its slot (segment 0) until the window comes back to it.
+   A block read back keeps its slot while it is not changed (bs, its
+   slot + 1): written out again, nothing is written.
+   The text never takes the last RESERVE bytes of far memory (the fonts,
+   the undo log and the clipboard need them). Shared with the importer
+   (wpin.c), which fills the text. */
+#define ONDISK(b) ((unsigned long)(b) < 0x10000UL)
+#define DSLOT(b) ((unsigned short)(unsigned long)(b) - 1)
+#define DISKP(s) ((char __far *)(unsigned long)((s) + 1))
+#define RESERVE 49152UL
+#define NSLOT (MAXBLK - 1)              /* (a slot + 1 fits a byte) */
+struct wfile {
+  int fd;                               /* -1: not open yet */
+  unsigned short wr;                    /* the slot written last */
+  unsigned char used[MAXBLK / 8];       /* slots in use */
+  char name[20];
+#ifdef WPTEST
+  unsigned long writes;                 /* (tools/wptest: blocks written) */
+#endif
+};
+#ifndef area_alloc
+#define area_alloc fmemalloc            /* (tools/wptest counts these) */
+#endif
+/* far memory for blocks, an AREA (the text has n): if RESERVE stays free
+   after it, or one of the first two (the text needs a little to work) */
+static char __far *
+mem_area(unsigned char n)
+{
+  char __far *a = area_alloc(AREA);
+  char __far *r;
+  if(a == NULL || n < 2) {
+    return a;
+  }
+  if((r = fmemalloc(RESERVE)) == NULL) {
+    fmemfree(a);
+    return NULL;
+  }
+  fmemfree(r);
+  return a;
+}
+/* one block of b (lengths l, n blocks; not keep, not lo .. hi - 1: one
+   still in its slot if any, the farthest from that range) written to the work file (unless its slot in
+   bs still holds it), its memory put on the free list; 0 if none can be.
+   chunk: csize bytes of near memory the bytes go through */
+static unsigned char
+wf_spill(struct wfile *w, char __far **b, unsigned short *l, unsigned short n,
+         unsigned short lo, unsigned short hi, unsigned short keep, char __far **freelist,
+         unsigned char __far *bs, char *chunk, unsigned short csize)
+{
+  unsigned short i, s, k, best = 0xffff, bd = 0, d;
+  unsigned char clean = 0, c;
+  char __far *q;
+  for(i = 0; i < n; ++i) {
+    if(!ONDISK(b[i]) && i != keep && (i < lo || i >= hi)) {
+      d = i < lo ? lo - i : i - hi;
+      c = bs != NULL && bs[i] != 0;     /* (a clean copy first: nothing to write) */
+      if(best == 0xffff || c > clean || (c == clean && d >= bd)) {
+        best = i;
+        bd = d;
+        clean = c;
+      }
+    }
+  }
+  if(best == 0xffff) {
+    return 0;
+  }
+  q = b[best];
+  if(bs != NULL && bs[best] != 0) {
+    s = bs[best] - 1;                   /* (its slot still holds it) */
+    bs[best] = 0;
+    goto out;
+  }
+  if(w->fd < 0 && (w->fd = open(w->name, O_RDWR | O_CREAT | O_TRUNC, 0600)) < 0) {
+    return 0;
+  }
+  for(s = 0; s < NSLOT && (w->used[s >> 3] & (1 << (s & 7))); ++s) ;
+  if(s == NSLOT || lseek(w->fd, (long)s * BLK, SEEK_SET) < 0) {
+    return 0;
+  }
+  for(i = 0; i < l[best]; i += k) {
+    k = l[best] - i < csize ? l[best] - i : csize;
+    for(d = 0; d < k; ++d) {
+      chunk[d] = q[i + d];
+    }
+    if(write(w->fd, chunk, k) != (int)k) {
+      return 0;
+    }
+  }
+  w->used[s >> 3] |= 1 << (s & 7);
+  w->wr = s;
+#ifdef WPTEST
+  ++w->writes;
+#endif
+out:
+  *(char __far * __far *)q = *freelist;
+  *freelist = q;
+  b[best] = DISKP(s);
+  return 1;
+}
 
 /* The header and the footer: texts of their own */
 #define HMB 8                           /* a header or footer: up to 8 blocks */

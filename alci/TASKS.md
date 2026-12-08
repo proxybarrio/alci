@@ -750,8 +750,9 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   decimal tabs, `.docx` import, opening faster (5.1 to 3.6 s on the XT),
   the wide view for CGA, legible fonts scrolled sideways as on the C64,
   and its narrow view a quarter wider (2026-12-08), the toolbar as geoWrite's
-  menu row; next: the text in pieces, 16-bit places (P0 done 2026-12-08,
-  plan in `alci/docs/wp.md` 3t) (`alci/docs/wp.md` 3i to 3r); next, D9, printers later) Office programs: a word
+  menu row, the text in pieces with 16-bit places and a work file for
+  documents larger than the memory (2026-12-08, `alci/docs/wp.md` 3t)
+  (`alci/docs/wp.md` 3i to 3t); next, D9, printers later) Office programs: a word
   processor and a spreadsheet that run on an 8088, at first for
   hard-disk systems. Look for existing free programs that ran on
   8088/8086/80186 and port them before writing new ones. Candidates found

@@ -57,8 +57,11 @@ struct ctk_label { int w; char *t; }; struct ctk_bitmap { int x; };
 /* the importer (wpin.c, linked in): started as the loader would */
 void wpin_init(char *arg);
 #define LOADER_LOAD(n, a) (strcmp(n, "wpin.prg") == 0 ? wpin_init(a) : (void)0)
-#define fmemalloc(n) malloc(n)
-#define fmemfree(p) free(p)
+/* far memory, WPMEM bytes of it at most (the work file when the text runs short) */
+void *fmemalloc(unsigned long n);
+void fmemfree(void *p);
+void *area_alloc(unsigned long n);      /* (blocks of text: these count against WPMEM) */
+#define area_alloc area_alloc
 #define fmemset memset
 static inline void arg_free(char *a) {}
 static int ctk_signal_pointer_move = 7, ctk_signal_keypress = 1, ctk_signal_pointer_button = 2, ctk_signal_widget_activate = 3, ctk_signal_window_close = 4;

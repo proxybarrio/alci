@@ -1050,7 +1050,12 @@ main(int argc, char **argv)
          Enter; a paragraph of five lines, then letters at its start, which
          move every line of it */
       const char *s = "The quick brown fox jumps over the dogs. ";
+#ifdef WPBENCH_FILE
+      /* (a test build only: a file opened, and saved at the end) */
+      LOADER_LOAD("wp.prg", argc > 2 ? argv[2] : NULL);
+#else
       LOADER_LOAD("wp.prg", NULL);
+#endif
       t[6] = clock_time();              /* (read and started; then drawn) */
       settle();
       t[1] = clock_time();
@@ -1082,6 +1087,14 @@ main(int argc, char **argv)
         settle();
       }
       t[5] = clock_time();
+#ifdef WPBENCH_FILE
+      if(argc > 2) {
+        push(0x13);                     /* Ctrl-S */
+        settle();
+        t[7] = clock_time();
+        say(1, "ctk ms: wp save %lu\n", t[7] - t[5]);
+      }
+#endif
       ctk_cga_exit();
       tcsetattr(0, TCSANOW, &saved);
       say(1, "ctk ms: wp open %lu (loaded %lu) key %lu enter %lu key-at-paragraph-start %lu\n",

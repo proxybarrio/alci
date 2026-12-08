@@ -683,6 +683,7 @@ png(void)
 #define pgw (rq->pgw)
 #define in() in_byte()
 
+static unsigned short lb_;              /* the block being filled */
 static char __far *
 new_block(void)
 {
@@ -690,24 +691,29 @@ new_block(void)
   if(*rq->freelist == NULL) {
     unsigned short i;
     char __far *a;
-    if(*rq->nareas == MAXAREA || (a = fmemalloc(AREA)) == NULL) {
-      return NULL;
-    }
-    rq->area[(*rq->nareas)++] = a;
-    for(i = 0; i < AREA / BLK; ++i) {
-      *(char __far * __far *)(a + i * BLK) = *rq->freelist;
-      *rq->freelist = a + i * BLK;
+    if(*rq->nareas == MAXAREA || (a = mem_area(*rq->nareas)) == NULL) {
+      /* memory short: a block of the text filled before this one to the
+         work file (the latest: the first ones stay for the first window) */
+      static char chunk[128];
+      if(!wf_spill(rq->wf, blk, blen, nblk, 0, 0, lb_, rq->freelist, NULL, chunk, sizeof(chunk))) {
+        return NULL;
+      }
+    } else {
+      rq->area[(*rq->nareas)++] = a;
+      for(i = 0; i < AREA / BLK; ++i) {
+        *(char __far * __far *)(a + i * BLK) = *rq->freelist;
+        *rq->freelist = a + i * BLK;
+      }
     }
   }
   b = *rq->freelist;
   *rq->freelist = *(char __far * __far *)b;
   return b;
 }
-static unsigned short lb_;              /* the block being filled */
 static unsigned char
 emit(unsigned char c)
 {
-  if(blen[lb_] == FILL) {
+  if(blen[lb_] == LFILL) {
     if(nblk == MAXBLK || (blk[nblk] = new_block()) == NULL) {
       return 0;
     }

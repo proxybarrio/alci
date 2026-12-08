@@ -27,7 +27,8 @@ measured separately on MartyPC (`alci/scripts`).
   486DX 33 MHz, 4 MB) or `586` (SiS 5501, Pentium 75 MHz, 8 MB, serial port
   off: use `st86.py`). `FPU=8087|287|387` adds a maths coprocessor. Hard disk
   images go on an XT-IDE controller. `--times` prints emulated seconds per
-  command. Needs 86Box 7.0 built with `-DAUTOMATION=ON` (`B86`) and the
+  command; on a timeout it leaves the screen in `/tmp/t86-timeout.png`.
+  Needs 86Box 7.0 built with `-DAUTOMATION=ON` (`B86`) and the
   86Box ROM set (`R86`), see `alci/scripts/setup.sh`.
 
 - `EMSKB=<kb>` (and `EMSFRAME=E0000|D0000`) for `t86.py` and `st86.py`: adds

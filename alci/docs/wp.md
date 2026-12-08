@@ -110,7 +110,7 @@ attribute elements, the page table and the glyph cache go in far memory
   edit moves bytes only inside one block, and a full block is split. On
   512-640 KB this keeps a document of a few hundred KB in memory; above
   that, blocks go to a work file on disk (the GEOS large format, the
-  C64's streaming), a later step.
+  C64's streaming): done with the text in pieces (3t).
 - Formatting: three run arrays (characters, paragraphs, images) with
   shared, counted attribute elements (from GEOS). A run array is small: a
   normal document has a few hundred runs.
@@ -781,41 +781,155 @@ Done in this step:
   shadow under them and on the right, a pixel down and right of the
   box's sides (the light from the top left).
 
-## 3t. The text in pieces (plan, 2026-12-08)
+## 3t. The text in pieces (2026-12-08)
 
-Every place in the text is a 32-bit number today (the whole document in
+Every place in the text was a 32-bit number (the whole document in
 memory, up to 384 KB). On the 8088 each sum, comparison and step on such
-a number costs several instructions: compiled with 16-bit places the
-program is 6.7 KB smaller (an upper bound: 58,502 bytes of code against
-51,773), and faster. A 16-bit place reaches 64 KB only, so the document
-goes in pieces, as geoWrite's on the C64: there each page is a record of
-at most 7 KB, the page being edited the only one in memory, the places
-in it 16-bit. Documents from elsewhere (RTF, .docx, text) of any length
-keep opening: they are cut in pieces as they are read and written back
-whole.
+a number costs several instructions, and the document had to fit in
+memory. Now the document is in pieces, as geoWrite's on the C64 (each
+page a record of at most 7 KB, the page being edited the only one in
+memory, the places in it 16-bit): the engine works in a window on the
+document, its places 16-bit; documents from elsewhere (RTF, .docx, text)
+of any length still open, cut in pieces as they are read and written
+back whole.
 
-The text is already in blocks of 2 KB. The plan:
+- P0: the type `tpos` (`wpcore.h`) for every place in the text, apart
+  from the program's other 32-bit numbers.
+- P1: places that must outlive a window are the document's (`dpos`,
+  32-bit): the page table and where the pages are to be found again
+  (`pdirty`), the undo log, search, the header and footer views, printing.
+- P2: the window. The document is a list of blocks (`dblk`, `dblen`); the
+  window is a run of them (`blk = ab + wb`, `nblk`, `len`), `wbase` bytes
+  from the document's start, `wafter` bytes before its end. Its start and
+  end are a paragraph's, made the start of a block by cutting one
+  (`w_start_at`: about the distance wanted before the place, else the
+  next paragraph's start before it, else the start of its own paragraph
+  if the window still holds the place well); the formatting in force at
+  its start is kept (`wst`, which `state_at` starts from). Only inside a
+  paragraph longer than three quarters of the window does it start
+  elsewhere (a place out of any code, `d_clean`; `wpara` 0): its lines
+  are laid out from there, and changing that paragraph's ruler there is
+  refused ("A paragraph too long for this"). It moves:
+  - before each key (`w_keep`) when the cursor, the view or a selection
+    comes within a quarter of it from an edge with more text beyond;
+    every place the view holds (cursor, selection, lines, the justified
+    spaces) moves with it (`w_shift`);
+  - when the cursor goes far (`w_at`: a page, a match found, undo);
+  - along a walk through the document (`w_fwd`: the pages, search,
+    saving, printing), parked (`w_park`): the view's places are left
+    alone and the window put back after (`w_unpark`).
+  Neighbouring small blocks are made one as it moves (`d_merge`), as the
+  moves cut blocks. A header or a footer is a document of its own (the
+  engine's `ab` and `al` point to its blocks), always whole in the
+  window; the far copy of the text's block table that switching to it
+  needed is gone. A selection longer than the window allows is cut to
+  what fits around the cursor; Ctrl-A on a text longer than the window
+  selects as much as it holds ("A long text: part selected").
+- P3: `tpos` is 16-bit, the window at most 56 KB (`WMAX`), no change ever
+  taking it past `WCAP` (0xff00): the window moves before each key, undo
+  and replace all move it as they go, and so does a long paste.
+- P4: the work file. When far memory runs short, a block away from the
+  window is written to `/tmp/wp<pid>.tmp`, a slot of 2 KB each, and its
+  memory given back (`spill`, `wf_spill` in `wpcore.h`, also used by the
+  importer); its pointer holds the slot (segment 0) until the window
+  comes back to it (`b_load`). A block read back keeps its slot while it
+  is not changed (`bslot`, in far memory, taken with the work file): sent
+  out again, nothing is written, and such blocks go first. So a walk
+  through the document (saving, printing, counting pages) only reads.
+  Reading a byte of a block outside the window (looking for a
+  paragraph's start) goes through a copy of one block (`d_at`, `dbuf`);
+  the formatting at a new window's start is read forward from the old
+  window's end or from the page known last before it (`d_fwd`), not back
+  through the work file. The text never takes the last 48 KB of far
+  memory (`RESERVE`: fonts, the undo log, the clipboard), but for its
+  first two areas of 16 KB, which it needs to work at all (on a 512 KB
+  XT there may be no more). When memory
+  cannot hold a whole window, or holding it would leave no block for the
+  keys to come (`spare`), the window is read from the place wanted
+  outwards and placed again at a size that fits (`wcut`). Blocks read
+  from a file are filled whole (`LFILL`; a key in a full block splits it),
+  and neighbouring blocks are made one up to a whole block as the window
+  moves, so 192 blocks still hold 384 KB. The work file goes when the
+  program closes.
 
-- P0 (done): the type `tpos` (`wpcore.h`) for every place in the text,
-  apart from the program's other 32-bit numbers (file offsets, sizes,
-  times, the PDF's numbers, the undo log's packed entries).
-- P1: places in the document (`dpos`, 32-bit) where they must outlive a
-  window: the page table, the undo log, search, the header and footer
-  views, printing. The window is the whole text: no change in behaviour.
-- P2: the window: the blocks the engine addresses, a run of the
-  document's blocks starting at `wbase`. When the cursor or the view
-  comes near its edge and there is more text, it moves by half its size
-  and every place it holds (cursor, selection, lines, x_of's memory,
-  the dialogs') is moved by the same amount. All blocks still in memory;
-  tools/wptest runs with a small window so that it moves often.
-- P3: `tpos` 16-bit, the window at most 60 KB. Size and speed measured
-  before and after.
-- P4: blocks out of the window written to a work file when memory is
-  short, so that a document larger than the memory opens on a 256 or 512
-  KB machine (today it must fit whole).
-- Open: a selection is limited to the window (Ctrl-A on a long text:
-  the whole document through the pieces, for copy and format); search
-  and replace walk the window through the document.
+Measured (`ia16-elf-gcc -Os`, `lib/wp.prg`; 86Box XT, 8088 at 4.77 MHz,
+CGA, hard disk, `ctk -Bw`, two runs each):
+
+| | code | data + bss | open | a letter | Enter | a letter at a paragraph's start |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| before (P0) | 56,508 | 15,054 | 4180 ms | 82 ms | 198 ms | 157 ms |
+| P2, 32-bit places | 61,590 | 15,212 | | | | |
+| P3, 16-bit places | 56,575 | 14,932 | 4190 ms | 81 ms | 194 ms | 155 ms |
+| P4, the work file | 61,433 | 15,084 | 4430 ms | 81 ms | 195 ms | 155 ms |
+
+16-bit places pay for the window (with 32-bit places it cost about 5 KB
+of code); typing is a little faster; the work file adds about 5 KB of
+code, and opening takes the time of reading it (about 24 ms a
+kilobyte). Near memory (the desktop's, shared by the open programs) is
+as before: the work file's own tables are in far memory, taken when it
+is first needed.
+
+Long texts, on the same XT (`ctk -Bw <file>` in a test build of the
+desktop, `-DWPBENCH_FILE`: the same keys on the file, then Ctrl-S; the
+file saved compared byte for byte with `tools/wptest` doing the same on
+the PC, `WPBWIN`, `WPBWOUT`):
+
+| | text | memory | open | a letter | Enter | a letter at a paragraph's start | Ctrl-S |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| before (P0) | 100 KB | 640 KB | 46.2 s | 1294 ms | 4266 ms | 185 ms | 37.9 s |
+| P4 | 100 KB | 640 KB | 47.5 s | 1277 ms | 4219 ms | 181 ms | 34.7 s |
+| P4 | 300 KB | 640 KB | 136.1 s | 1282 ms | 4219 ms | 181 ms | 130.9 s |
+| P4 | 300 KB | 512 KB | 144.3 s | 1301 ms | 4219 ms | 181 ms | 142.7 s |
+
+The 300 KB text has about 120 of its 147 blocks in the work file at 640 KB,
+about 145 at 512 KB. Saving it
+took 1480 s in the first version of the work file: every block read
+back was written out again, and the formatting at a new window's start
+was looked for back through the work file. Now a block read back and
+not changed is dropped without writing (its slot still holds it), and
+the formatting is read forward from the window's end or a page known
+(`d_fwd`); `state_at` finds the last code with the string instruction
+(`last_end`), a block at a time.
+
+Typing in a screen full of text costs the drawing of the lines that
+change (a letter that rewraps a paragraph, Enter that moves every line
+below), as before the pieces; the window adds nothing to it.
+
+`tools/wptest` checks it all: long texts (`WPBIG`) in small windows
+(`WPWIN`) that move often, the window checked after every key (its
+blocks, their place, its start, the formatting there, every block of it
+in memory), the pages from scratch, the RTF and the PDF written through
+a small window compared byte for byte with those written through a large
+one; with text memory short (`WPMEM`), blocks going to the work file,
+and the document after every key compared with that of the same keys
+with all of it in memory. Faults it found that were there before: a
+font set in use given away by the cache while a decimal tab measured
+the word after it (more than 12 fonts and sizes near each other: a wrong
+letter drawn; the set is now pinned); replace all finding nothing
+leaving the old selection drawn; undo after a change of more than
+4096 bytes at once (a long paste or cut) going round its log for ever:
+such a change now empties the log ("Nothing to undo"); and a ruler
+change that ran out of memory after copying the ruler to the next
+paragraph leaving the view as it was. Replace all now also keeps the
+cursor where it was (it was left at the last match).
+
+Still open:
+
+- Ctrl-A on a long text selects only what the window holds; copying and
+  formatting the whole document through the pieces is a later step.
+- A paragraph longer than three quarters of the window (42 KB) is laid
+  out from the window's start when the window starts inside it.
+- Undo keeps 4096 changes: a single change longer than that (a paste or
+  cut of more than 4 KB) cannot be undone.
+- Long random runs of `tools/wptest` (`WPBIG`, with a small window or
+  without one) find two faults the window takes no part in, there
+  before P4: seeds 630 and 1365 (`WPBIG=50000 WPPG=1`) a line placed a
+  few pixels off a fresh layout of the pages, seed 1255 (`WPBIG=70000`,
+  80 by 25 with 14-pixel cells) a letter of the footer lost when saved
+  as RTF and read back. Not yet found.
+- With memory too short even for a smaller window (the work file cannot
+  be read back), the window is left empty and the program says "Memory
+  full".
 
 ## 4. Licences
 

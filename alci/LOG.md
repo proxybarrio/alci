@@ -584,3 +584,35 @@
   7 more planted mistakes (64, all found), fuzz.py with cli and t.w[k]
   on MartyPC and 86Box.
 
+
+## 2026-12-08
+
+- Alci Write, the text in pieces (`alci/docs/wp.md` 3t), P1 to P4: the
+  engine works in a window on the document, its places 16-bit; places
+  that outlive the window (pages, undo, search, printing) are the
+  document's; the window moves before a key, when the cursor goes far,
+  and along walks through the document; blocks away from it go to a work
+  file in `/tmp` when far memory runs short (a block read back and not
+  changed is not written again), so a document larger than the memory
+  opens (up to 384 KB from a file). `wp.prg` code 56,508 bytes before,
+  61,433 after (32-bit places with the window would have cost 5 KB
+  more); near data as before. On the 86Box XT a letter 82 -> 81 ms,
+  Enter 198 -> 195, opening 4.18 -> 4.43 s; a 100 KB text opened, typed
+  in and saved as before or faster (saving 37.9 -> 34.7 s), a 300 KB one
+  in 136 s and saved in 131 s at 640 KB, the files saved equal byte for
+  byte to those of `tools/wptest` doing the same keys on the PC.
+- `tools/wptest`: long texts in small windows, text memory short, the
+  RTF and PDF through the window compared byte for byte, the document
+  after every key compared with all of it in memory; `WPBWIN`/`WPBWOUT`
+  do `ctk -Bw`'s keys on a file. Older faults found and fixed: a font set
+  given away while a decimal tab measured its word; replace all leaving
+  an old selection drawn; undo after a change of more than 4096 bytes
+  going round its log for ever (the desktop hung); a ruler change out of
+  memory leaving the view stale. Three more found, not yet fixed (wp.md
+  3t, still open).
+- `ctk -Bw <file>` in a test build of the desktop (`-DWPBENCH_FILE`; the
+  release build is unchanged); `t86.py` leaves the screen in
+  `/tmp/t86-timeout.png` on a timeout.
+- Release images rebuilt: the 256 KB kernel unchanged (76,541 bytes, at
+  its ceiling); disk 1 of the 720K set unchanged (52 KB free); disk 2
+  21 -> 18 KB free, disk 3 34 -> 30 KB, 1.2M 23 -> 17 KB, 1.44M 19 -> 14 KB.

@@ -179,6 +179,7 @@ for n, c in enumerate(l for l in open(cmdf).read().split('\n') if l.strip() and 
     out, ms = wait(mark, int(os.environ.get('CMD_MS', 600000)))
     if out is None:
         print('=== %s\nTIMEOUT' % c)
+        q('screenshot /tmp/t86-timeout.png')    # (the screen as the command left it)
         rest = bytes.fromhex(q('serial read 1 %d' % pos).get('data', '')).decode('latin1').replace('\r', '')
         if rest.strip(): print('## output after the command line: ' + repr(rest[-400:]))
         # HANGREGS=<n>: sample the CPU registers n times, 50 ms apart

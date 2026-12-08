@@ -182,6 +182,9 @@ static unsigned short wb, nblk;
 static tpos len;                        /* the window's length */
 static dpos wbase, wafter;              /* the bytes before it, after it */
 static struct st wst = {1, 12, 0, {8, 8, 8, A_LEFT, 0, {0}}};   /* the formatting at its start (plain) */
+static unsigned char wpara = 1;         /* it starts a paragraph (0: only inside a paragraph
+                                           longer than the window can go back) */
+#define PSTART(p) ((p) == 0 ? wpara : char_at((p) - 1) == '\n')   /* p starts a paragraph */
 #define WD(p) (wbase + (p))             /* a place in the window, in the document */
 #define DLEN (wbase + len + wafter)     /* the document's length */
 static unsigned char xc_ok;             /* x_of's memory (below) still good */
@@ -190,6 +193,16 @@ static unsigned short cb;               /* the last block found */
 static tpos cbstart;                    /* where it starts */
 static unsigned short dcb;              /* the same for d_at, in the document */
 static dpos dcbs;
+static struct wfile wf = {-1};          /* the work file (wpcore.h) */
+/* the text's window while a header is in the engine (hf_swap_in) */
+static struct {
+  unsigned short an, wb, nblk, cb;
+  tpos len, cbstart;
+  dpos wbase, wafter;
+} sv;
+static unsigned short wkeep = 0xffff;   /* a block not to be written out now */
+static char __far *dbuf;                /* d_at's copy of a block in the work file */
+static unsigned short dbslot = 0xffff;  /* its slot */
 static unsigned char hf_on;             /* the text in the engine: 0 the text, 1 the header, 2 the footer */
 static struct hftext hf[2];
 static struct pic pics[MAXPIC];
@@ -247,6 +260,7 @@ bcopy_(char __far *d, const char __far *s, unsigned short n)
   }
 }
 
+static unsigned char spill(void);
 static char __far *
 new_block(void)
 {
@@ -254,13 +268,16 @@ new_block(void)
   if(freelist == NULL) {
     unsigned short i;
     char __far *a;
-    if(nareas == MAXAREA || (a = fmemalloc(AREA)) == NULL) {
-      return NULL;
-    }
-    area[nareas++] = a;
-    for(i = 0; i < AREA / BLK; ++i) {
-      *(char __far * __far *)(a + i * BLK) = freelist;
-      freelist = a + i * BLK;
+    if(nareas == MAXAREA || (a = mem_area(nareas)) == NULL) {
+      if(!spill()) {                    /* (a block away from the window to the work file) */
+        return NULL;
+      }
+    } else {
+      area[nareas++] = a;
+      for(i = 0; i < AREA / BLK; ++i) {
+        *(char __far * __far *)(a + i * BLK) = freelist;
+        freelist = a + i * BLK;
+      }
     }
   }
   b = freelist;
@@ -273,6 +290,42 @@ free_block(char __far *b)
   *(char __far * __far *)b = freelist;
   freelist = b;
 }
+static char chunk[256];                 /* far bytes to and from files go through here */
+static unsigned char __far *bslot;      /* a block in memory still in its slot: the slot + 1
+                                           (far: taken when the work file is first needed) */
+/* the clean copies follow the blocks: an entry put in at k (before an
+   grows), taken out at k (before it shrinks); block k changed */
+static void
+bs_dirty(unsigned short k)
+{
+  unsigned char s;
+  if(!hf_on && bslot != NULL && (s = bslot[k]) != 0) {
+    --s;
+    wf.used[s >> 3] &= ~(1 << (s & 7)); /* (its slot free again) */
+    bslot[k] = 0;
+  }
+}
+static void
+bs_ins(unsigned short k)
+{
+  unsigned short i;
+  if(!hf_on && bslot != NULL) {
+    for(i = an; i > k; --i) {
+      bslot[i] = bslot[i - 1];
+    }
+    bslot[k] = 0;
+  }
+}
+static void
+bs_del(unsigned short k)
+{
+  if(!hf_on && bslot != NULL) {
+    bs_dirty(k);
+    for(; k + 1 < an; ++k) {
+      bslot[k] = bslot[k + 1];
+    }
+  }
+}
 /* the engine on the document, its window empty (no blocks) */
 static void
 w_reset(void)
@@ -284,6 +337,7 @@ w_reset(void)
   len = 0;
   wbase = wafter = 0;
   wst = plain;
+  wpara = 1;
   cb = dcb = 0;
   cbstart = dcbs = 0;
   xc_ok = 0;
@@ -297,6 +351,11 @@ free_all(void)
   freelist = NULL;
   w_reset();
   hf[0].n = hf[1].n = 0;
+  memset(wf.used, 0, sizeof(wf.used));
+  if(bslot != NULL) {
+    fzero(bslot, MAXBLK);
+  }
+  dbslot = 0xffff;
   while(npic > 0) {
     if(pics[--npic].bits != NULL) {
       fmemfree(pics[npic].bits);
@@ -341,6 +400,13 @@ char_at(tpos p)
   b = find(p, &o);
   return blk[b][o];
 }
+#ifdef WPTEST
+static unsigned long n_spill, n_load, n_dread, n_move, n_set;   /* (tools/wptest: the work file's traffic) */
+#define COUNT(n) (++(n))
+#else
+#define COUNT(n)
+#endif
+static unsigned char read_at(int fd, long where, void __far *to, unsigned short n);
 /* the byte at document place p (p < DLEN), the window or not */
 static unsigned char
 d_at(dpos p)
@@ -353,7 +419,72 @@ d_at(dpos p)
     dcbs += al[dcb];
     ++dcb;
   }
+  if(ONDISK(ab[dcb])) {                 /* in the work file: read into dbuf */
+    unsigned short s = DSLOT(ab[dcb]);
+    if(dbuf == NULL) {                  /* (no memory for it: the byte alone) */
+      lseek(wf.fd, (long)s * BLK + (unsigned short)(p - dcbs), SEEK_SET);
+      return read(wf.fd, chunk, 1) == 1 ? chunk[0] : 0;
+    }
+    if(dbslot != s) {
+      COUNT(n_dread);
+      if(!read_at(wf.fd, (long)s * BLK, dbuf, al[dcb])) {
+        return 0;
+      }
+      dbslot = s;
+    }
+    return dbuf[(unsigned short)(p - dcbs)];
+  }
   return ab[dcb][(unsigned short)(p - dcbs)];
+}
+/* a block of the document written to the work file (not one of the
+   window's, not wkeep: the farthest from the window); 0 if none can be */
+static unsigned char
+spill(void)
+{
+  unsigned char r;
+  COUNT(n_spill);
+  if(bslot == NULL && (bslot = fmemalloc(MAXBLK)) != NULL) {
+    fzero(bslot, MAXBLK);               /* (the clean copies: from the first block out) */
+  }
+  if(dbuf == NULL) {
+    dbuf = fmemalloc(BLK);              /* (d_at's copy: taken now, while there is memory) */
+  }
+  if(hf_on) {                           /* (the text's window as it waits) */
+    r = wf_spill(&wf, dblk, dblen, sv.an, sv.wb, sv.wb + sv.nblk, 0xffff, &freelist, bslot, chunk, sizeof(chunk));
+  } else {
+    r = wf_spill(&wf, ab, al, an, wb, wb + nblk, wkeep, &freelist, bslot, chunk, sizeof(chunk));
+  }
+  if(r && dbslot == wf.wr) {
+    dbslot = 0xffff;                    /* (its slot written again) */
+  }
+  return r;
+}
+/* block i of the document in memory again, if it is in the work file; 0 if
+   it cannot be */
+static unsigned char
+b_load(unsigned short i)
+{
+  char __far *n;
+  unsigned short s;
+  if(!ONDISK(ab[i])) {
+    return 1;
+  }
+  s = DSLOT(ab[i]);
+  COUNT(n_load);
+  if((n = new_block()) == NULL) {
+    return 0;
+  }
+  if(!read_at(wf.fd, (long)s * BLK, n, al[i])) {
+    free_block(n);
+    return 0;
+  }
+  if(bslot != NULL) {
+    bslot[i] = s + 1;                   /* (the slot kept while the block is not changed) */
+  } else {
+    wf.used[s >> 3] &= ~(1 << (s & 7));
+  }
+  ab[i] = n;
+  return 1;
 }
 /* block b split in two halves; 0 when there is no memory */
 static unsigned char
@@ -368,6 +499,8 @@ split(unsigned short b)
     ab[i] = ab[i - 1];
     al[i] = al[i - 1];
   }
+  bs_dirty(wb + b);
+  bs_ins(wb + b + 1);
   ++an;
   ++nblk;
   bcopy_(n, blk[b] + h, blen[b] - h);
@@ -398,6 +531,7 @@ split(unsigned short b)
 static unsigned long __far *ulog;
 static unsigned short uhead, utail, utop;       /* the end, the oldest, the end of what can be redone */
 static unsigned char urec = 1, utyping, upend;  /* upend: a step begun, its mark not yet written */
+static unsigned char ufull;             /* a step longer than the log: not kept */
 static dpos upcur;
 #define U_MARKAT(p) ((U_MARK << 30) | (p))
 /* the history forgotten (another text in the engine, a file read) */
@@ -410,7 +544,7 @@ u_clear(void)
 static void
 u_add(unsigned long e)
 {
-  if(!urec) {
+  if(!urec || ufull) {
     return;
   }
   if(ulog == NULL && (ulog = fmemalloc(ULOG * sizeof(unsigned long))) == NULL) {
@@ -427,6 +561,10 @@ u_add(unsigned long e)
     do {
       utail = (utail + 1) % ULOG;
     } while(utail != uhead && U_TYPE(ulog[utail]) != U_MARK);
+    if(utail == uhead) {                /* (this step alone fills it: it cannot be undone) */
+      u_clear();
+      ufull = 1;
+    }
   }
 }
 /* a change at p: the pages from there on to be found again */
@@ -447,7 +585,7 @@ insert_at(tpos p, unsigned char c)
 {
   unsigned short o, b;
   char __far *q;
-  if(len >= WCAP) {
+  if(len >= WCAP || nblk == 0) {
     message = "Memory full";
     return 0;
   }
@@ -460,6 +598,7 @@ insert_at(tpos p, unsigned char c)
     b = find(p, &o);
   }
   changed(p);
+  bs_dirty(wb + b);
   q = blk[b];
   fmove(q + o + 1, q + o, blen[b] - o);
   q[o] = c;
@@ -474,6 +613,7 @@ static void
 put_at(tpos p, unsigned char c)
 {
   unsigned short o, b = find(p, &o);
+  bs_dirty(wb + b);
   u_add(U_ENTRY(U_PUT, blk[b][o] ^ c, WD(p)));
   blk[b][o] = c;
   changed(p);
@@ -503,6 +643,7 @@ delete_at(tpos p)
   }
   changed(p);
   b = find(p, &o);
+  bs_dirty(wb + b);
   q = blk[b];
   u_add(U_ENTRY(U_DEL, q[o], WD(p)));
   n = --blen[b];
@@ -510,6 +651,7 @@ delete_at(tpos p)
   --len;
   if(n == 0 && nblk > 1) {              /* an empty block goes */
     free_block(blk[b]);
+    bs_del(wb + b);
     for(i = wb + b; i + 1 < an; ++i) {
       ab[i] = ab[i + 1];
       al[i] = al[i + 1];
@@ -524,12 +666,8 @@ delete_at(tpos p)
 /* The header and the footer (geoWrite's, on every page, in its top and
    bottom margins) are texts of their own, edited with the same engine:
    it works on their blocks while the text's window waits as it was. */
-static struct {
-  unsigned short an, wb, nblk, cb;
-  tpos len, cbstart;
-  dpos wbase, wafter;
-} sv;
 static struct st sv_wst;
+static unsigned char sv_wpara;
 /* header (w 1) or footer (w 2) into the engine, the text aside; 0: no memory */
 static unsigned char
 hf_swap_in(unsigned char w)
@@ -552,6 +690,8 @@ hf_swap_in(unsigned char w)
   sv.wbase = wbase;
   sv.wafter = wafter;
   sv_wst = wst;
+  sv_wpara = wpara;
+  wpara = 1;
   ab = blk = h->b;
   al = blen = h->l;
   an = nblk = h->n;
@@ -587,6 +727,7 @@ hf_swap_out(void)
   wbase = sv.wbase;
   wafter = sv.wafter;
   wst = sv_wst;
+  wpara = sv_wpara;
   dcb = 0;
   dcbs = 0;
   xc_ok = 0;
@@ -760,6 +901,27 @@ out_of_code(tpos p)
   }
   return p;
 }
+/* where the last END in q[0 .. n) is: its index + 1; 0 if none */
+static unsigned short
+last_end(const char __far *q, unsigned short n)
+{
+#if defined(__ia16__)
+  unsigned short seg = (unsigned short)((unsigned long)q >> 16);
+  unsigned short di = (unsigned short)(unsigned long)q + n - 1;
+  if(n == 0) {
+    return 0;
+  }
+  __asm__ volatile ("push %%es\n\tmov %%dx,%%es\n\tstd\n\trepne scasb\n\tcld\n\t"
+                    "jne 1f\n\tinc %%cx\n\tjmp 2f\n1:\txor %%cx,%%cx\n2:\tpop %%es"
+                    : "+D" (di), "+c" (n) : "d" (seg), "a" ((unsigned short)END) : "memory", "cc");
+  return n;
+#else
+  while(n > 0 && q[n - 1] != END) {
+    --n;
+  }
+  return n;
+#endif
+}
 /* the formatting in force at p: the last font code and the last ruler
    code before it */
 static struct st
@@ -767,18 +929,26 @@ state_at(tpos p)
 {
   struct st s = wst, t;                 /* (at the window's start: what was in force there) */
   unsigned char font = 0, rul = 0;
+  unsigned short b, o, k;
   while(p > 0 && !(font && rul)) {
-    if(char_at(p - 1) == END) {
-      if(!font && code_before(p, &t)) {
-        s.fam = t.fam;
-        s.pt = t.pt;
-        s.sty = t.sty;
-        font = 1;
-      } else if(!rul && ruler_before(p)) {
-        code_at(p - RLEN, &t);
-        s.r = t.r;
-        rul = 1;
-      }
+    /* the codes end with END: the last one before p looked for a block
+       at a time (with the string instruction), not a byte at a time */
+    b = find(p - 1, &o);
+    k = last_end(blk[b], o + 1);
+    if(k == 0) {
+      p -= o + 1;                       /* (none in this block: the one before) */
+      continue;
+    }
+    p -= o + 1 - k;                     /* (just past it) */
+    if(!font && code_before(p, &t)) {
+      s.fam = t.fam;
+      s.pt = t.pt;
+      s.sty = t.sty;
+      font = 1;
+    } else if(!rul && ruler_before(p)) {
+      code_at(p - RLEN, &t);
+      s.r = t.r;
+      rul = 1;
     }
     --p;
   }
@@ -940,7 +1110,6 @@ pick_size(unsigned char fam, unsigned char pt, unsigned char bold)
 static unsigned char
 read_at(int fd, long where, void __far *to, unsigned short n)
 {
-  static char chunk[256];
   unsigned short k, i;
   unsigned char __far *q = to;
   lseek(fd, where, SEEK_SET);
@@ -1819,30 +1988,42 @@ d_para(dpos q, dpos m)
   }
   return d_clean(q);
 }
-/* the formatting in force at document place p (state_at's, through the
-   whole document) */
-static struct st
-d_state(dpos p)
+static struct st d_state(dpos p);
+static void d_fwd(struct st *s, dpos q, dpos p);
+/* a paragraph's start at q or before it, not more than m before; DNONE
+   if none */
+static dpos
+d_pstart(dpos q, dpos m)
 {
-  struct st s = plain;
-  unsigned char font = 0, rul = 0, a[RLEN], k, c;
-  dpos q = p;
-  while(q > 0 && !(font && rul)) {
-    c = d_at(--q);
-    if(c == ESC && !font && q + CODE <= p && d_at(q + CODE - 1) == END) {
-      s.fam = d_at(q + 1) - 32;
-      s.pt = d_at(q + 2) - 32;
-      s.sty = d_at(q + 3) - 64;
-      font = 1;
-    } else if(c == RULER && !rul && q + RLEN <= p && d_at(q + RLEN - 1) == END) {
-      for(k = 0; k < RLEN - 2; ++k) {
-        a[k] = d_at(q + 1 + k);
-      }
-      ruler_get(&s.r, a);
-      rul = 1;
+  dpos k;
+  for(k = 0; k <= m; ++k) {
+    if(q == k || d_at(q - k - 1) == '\n') {
+      return q - k;
     }
   }
-  return s;
+  return DNONE;
+}
+/* where a window holding d starts: a paragraph's start about back bytes
+   before d (within a quarter of the window); else the start of the next
+   paragraph before d; else the start of d's own paragraph, if the window
+   can still hold d well (3/4 of it before d at most); else (a paragraph
+   longer than that) a place out of any code a little before d */
+static dpos
+w_start_at(dpos d, dpos back)
+{
+  dpos t = d > back ? d - back : 0, s, q;
+  if((s = d_pstart(t, wmax / 4)) != DNONE) {
+    return s;
+  }
+  for(q = t; q < d; ++q) {
+    if(d_at(q) == '\n') {
+      return q + 1;
+    }
+  }
+  if((s = d_pstart(t, wmax / 4 * 3 - (d - t))) != DNONE) {
+    return s;
+  }
+  return d_clean(t);
 }
 /* neighbouring blocks that fit in one made one, but not across s or e */
 static void
@@ -1852,10 +2033,12 @@ d_merge(dpos s, dpos e)
   dpos b = 0, m;
   while(i + 1 < an) {
     m = b + al[i];
-    if(m != s && m != e && al[i] + al[i + 1] <= FILL) {
+    if(m != s && m != e && al[i] + al[i + 1] <= BLK && !ONDISK(ab[i]) && !ONDISK(ab[i + 1])) {
       bcopy_(ab[i] + al[i], ab[i + 1], al[i + 1]);
       al[i] += al[i + 1];
       free_block(ab[i + 1]);
+      bs_dirty(i);
+      bs_del(i + 1);
       for(k = i + 1; k + 1 < an; ++k) {
         ab[k] = ab[k + 1];
         al[k] = al[k + 1];
@@ -1885,11 +2068,15 @@ d_split(dpos *at, unsigned char after)
     return i;
   }
   o = (unsigned short)(s - b);
-  if(an < amax && (n = new_block()) != NULL) {
+  wkeep = i;                            /* (it stays in memory while it is cut) */
+  if(an < amax && b_load(i) && (n = new_block()) != NULL) {
+    wkeep = 0xffff;
     for(k = an; k > i + 1; --k) {
       ab[k] = ab[k - 1];
       al[k] = al[k - 1];
     }
+    bs_dirty(i);
+    bs_ins(i + 1);
     ++an;
     bcopy_(n, ab[i] + o, al[i] - o);
     ab[i + 1] = n;
@@ -1899,6 +2086,7 @@ d_split(dpos *at, unsigned char after)
     dcbs = 0;
     return i + 1;
   }
+  wkeep = 0xffff;
   if(after) {
     do {
       b += al[i++];
@@ -1912,12 +2100,38 @@ d_split(dpos *at, unsigned char after)
   return i;
 }
 static void w_shift(dpos ob);
-/* the window made s .. e, the formatting *st in force at s */
-static void
-w_set(dpos s, dpos e, struct st *st)
+/* two blocks can still be had (taken and given back); 0 if not */
+static unsigned char
+spare(void)
 {
-  dpos ob = wbase, dl = DLEN, s0 = s;
-  unsigned short i, j;
+  char __far *a = new_block();
+  char __far *b;
+  if(a == NULL) {
+    return 0;
+  }
+  b = new_block();
+  free_block(a);
+  if(b == NULL) {
+    return 0;
+  }
+  free_block(b);
+  return 1;
+}
+/* the window made s .. e (d in it), the formatting *st in force at s
+   (ob: where the window was). Its blocks in the work file are read back,
+   from the one holding d outwards: if memory cannot hold them all, the
+   window is what could be read (its ends at block starts out of any code,
+   wmax made that size); 0 if not even d's block could be (an empty
+   window). wcut: it was cut. */
+static unsigned char wcut;
+static unsigned char
+w_set(dpos s, dpos e, struct st *st, dpos d)
+{
+  dpos dl = DLEN, s0 = s, b;
+  unsigned short i, j, k, lo, hi;
+  COUNT(n_set);
+  wb = an;                              /* (the old window's blocks may go to the work file now) */
+  nblk = 0;
   d_merge(s, e);
   i = d_split(&s, 0);
   if(s != s0) {
@@ -1928,6 +2142,59 @@ w_set(dpos s, dpos e, struct st *st)
     i = 0;
     j = an;
   }
+  for(k = i, b = s; k + 1 < j && b + al[k] <= d; ++k) {
+    b += al[k];                         /* (k: the block holding d) */
+  }
+  wb = i;                               /* (the blocks wanted kept from spill) */
+  nblk = j - i;
+  lo = k;
+  hi = k;
+  if(k < j && b_load(k)) {
+    for(hi = k + 1; lo > i || hi < j; ) {
+      if(hi < j && (lo == i || hi - k <= k - lo)) {
+        if(!b_load(hi)) {
+          break;
+        }
+        ++hi;
+      } else {
+        if(!b_load(lo - 1)) {
+          break;
+        }
+        --lo;
+      }
+    }
+  }
+  if(lo == hi && dl != 0) {
+    wb = an;                            /* (nothing could be read: the window empty) */
+    blk = ab + an;
+    blen = al + an;
+    nblk = 0;
+    len = 0;
+    wbase = dl;
+    wafter = 0;
+    return 0;
+  }
+  wcut = lo > i || hi < j;
+  if(wcut) {                            /* memory short: what could be read */
+    s0 = s;
+    for(; i < lo; ++i) {
+      s += al[i];
+    }
+    while(lo < k && d_clean(s) != s) {
+      s += al[lo++];
+    }
+    d_fwd(st, s0, s);                   /* (the formatting at the new start) */
+    for(e = s, j = lo; j < hi; ++j) {
+      e += al[j];
+    }
+    while(hi > k + 1 && d_clean(e) != e) {
+      e -= al[--hi];
+    }
+    wmax = e - s > 5 * BLK ? (e - s) / 8 * 7 : 4 * BLK;  /* (with room: placed again, it fits) */
+    message = "Memory short: a smaller window";
+    i = lo;
+    j = hi;
+  }
   wb = i;
   nblk = j - i;
   blk = ab + wb;
@@ -1936,34 +2203,56 @@ w_set(dpos s, dpos e, struct st *st)
   wbase = s;
   wafter = dl - e;
   wst = *st;
+  wpara = s == 0 || d_at(s - 1) == '\n';
   cb = 0;
   cbstart = 0;
   xc_ok = 0;
-  if(!wpark) {
-    w_shift(ob);
-  }
+  return 1;
 }
-/* the window moved so that document place d is in it, back bytes from its
-   start (as far as the document allows) */
+/* the window moved so that document place d is in it, wmax / div bytes
+   from its start (div 0: none; as far as the document allows); smaller if
+   memory cannot hold it */
 static void
-w_move(dpos d, dpos back)
+w_move(dpos d, unsigned char div)
 {
-  dpos dl = DLEN, s, e;
+  dpos dl = DLEN, s, e, back, ob = wbase;
   struct st st;
+  unsigned char tries = 3;
   if(hf_on) {
     return;                             /* (a header: always whole) */
   }
-  dcb = 0;
-  dcbs = 0;
-  s = d > back ? d_para(d - back, wmax / 16) : 0;
-  e = s + wmax;
-  e = e >= dl ? dl : d_para(e, wmax / 16);
-  if(s >= wbase && s <= wbase + len) {
-    st = state_at((tpos)(s - wbase));   /* (from the window as it is) */
-  } else {
-    st = d_state(s);
+  COUNT(n_move);
+  do {
+    dcb = 0;
+    dcbs = 0;
+    back = div ? wmax / div : 0;
+    s = w_start_at(d, back);
+    e = s + wmax;
+    e = e >= dl ? dl : d_para(e, wmax / 8);
+    if(s >= wbase && s <= wbase + len && nblk) {
+      st = state_at((tpos)(s - wbase)); /* (from the window as it is) */
+    } else if(s > wbase + len && s - (wbase + len) < 4 * BLK && nblk) {
+      st = state_at(len);               /* (a little past it: read on to s) */
+      d_fwd(&st, wbase + len, s);
+    } else {
+      st = d_state(s);
+    }
+    if(!w_set(s, e, &st, d)) {
+      message = "Memory full";          /* (the work file could not be read) */
+      break;
+    }
+    /* cut (memory short): placed again at the size that fits, so that its
+       ends are a paragraph's again; and so if it leaves no block for the
+       keys to come (a full block cut in two, a header begun) */
+    if(!wcut && !spare() && len > 4 * BLK) {
+      wmax = len / 4 * 3;
+      wcut = 1;
+      message = "Memory short: a smaller window";
+    }
+  } while(wcut && --tries);
+  if(!wpark) {
+    w_shift(ob);
   }
-  w_set(s, e, &st);
 }
 /* a place held by the view moved with the window: NONE if out of it */
 static tpos
@@ -2003,31 +2292,37 @@ static void
 w_unpark(void)
 {
   if(wpark == 1 && (wbase != wps || wbase + len != wpe)) {
-    w_set(wps, wpe, &wpst);
+    w_set(wps, wpe, &wpst, wps + cur);
+    if(wbase != wps || wbase + len != wpe) {
+      wpark = 0;                        /* (memory short: not all of it came back) */
+      w_shift(wps);
+      return;
+    }
   }
   --wpark;
 }
-/* walking forward: document place d in the window, with room after it;
-   its place there */
+/* document place d in the window, well inside it (a quarter of it after,
+   and before it as much unless walking forward, div 8: a little), the
+   window moved if needed (div: as w_move); its place there, NONE if
+   memory could not bring it */
 static tpos
-w_fwd(dpos d)
+w_to(dpos d, unsigned char div)
 {
-  if(d < wbase + (wbase ? 64 : 0) || d > wbase + len || (wafter && wbase + len - d < wmax / 4)
-     || len > wmax) {
-    w_move(d, wmax / 8);
+  dpos m = wmax / 4, b = wbase ? (div == 8 ? 64 : m) : 0;
+  if(d < wbase + b || d > WD(len) || (wafter && WD(len) - d < m) || len > wmax + 2 * BLK) {
+    w_move(d, div);                     /* (a window a block or two longer, its ends where
+                                           no block could be cut: left as it is) */
   }
-  return (tpos)(d - wbase);
+  return d >= wbase && d <= WD(len) ? (tpos)(d - wbase) : NONE;
 }
-/* the cursor going to document place d: in the window, well inside */
+#define w_fwd(d) w_to(d, 8)                /* walking forward */
+/* walking forward: where in the window it has to move on (NONE: never) */
 static tpos
-w_at(dpos d)
+w_lim(void)
 {
-  if((wbase && d < wbase + wmax / 4) || d > wbase + len || (wafter && wbase + len - d < wmax / 4)
-     || len > wmax) {
-    w_move(d, wmax / 2);
-  }
-  return (tpos)(d - wbase);
+  return !wafter ? NONE : len > wmax / 4 ? len - (tpos)(wmax / 4) : 0;
 }
+#define w_at(d) w_to(d, 2)                 /* the cursor going there */
 /* document place d in the window, else o */
 static tpos
 w_in(dpos d, tpos o)
@@ -2067,7 +2362,13 @@ w_keep(void)
       hi = sel;
     }
   }
-  if(hf_on || !((wbase && lo < WM) || (wafter && len - hi < WM) || len > wmax)) {
+  if(hf_on) {
+    return;
+  }
+  if((wbase || wafter) && len > 4 * BLK && !spare()) {
+    wmax = len / 4 * 3;                 /* (memory short: a smaller window, blocks for the key) */
+    message = "Memory short: a smaller window";
+  } else if(!((wbase && lo < WM) || (wafter && len - hi < WM) || len > wmax + 2 * BLK)) {
     return;
   }
   /* (the view ran into the window's end: laid out again after, there is
@@ -2075,10 +2376,10 @@ w_keep(void)
   short_ = nv < MAXL && ls[nv] == NONE && wafter;
   ds = sel != NONE ? WD(sel) : DNONE;
   if(ds != DNONE && hi - lo <= wmax / 8 * 3) {
-    w_move(WD(lo), WM);                 /* all of it, and the view */
+    w_move(WD(lo), 4);                  /* all of it, and the view */
     sel = (tpos)(ds - wbase);
   } else {
-    w_move(WD(cur), wmax / 2);
+    w_move(WD(cur), 2);
     if(ds != DNONE) {                   /* what fits of it */
       sel = ds < wbase + (wbase ? WM : 0) ? (wbase ? WM : 0)
         : ds > WD(len) - (wafter ? WM : 0) ? len - (wafter ? WM : 0) : (tpos)(ds - wbase);
@@ -2157,7 +2458,7 @@ wid(struct fset *f, unsigned char c, unsigned short x, const struct st *t, tpos 
 static unsigned char
 para_start(tpos s, struct st *t)
 {
-  if(s != 0 && (s > len || char_at(s - 1) != '\n')) {
+  if(s > len || !PSTART(s)) {
     return 0;
   }
   if(s < len && char_at(s) == RULER) {
@@ -2457,6 +2758,66 @@ pg_note(unsigned short pg, dpos p, const struct st *st)
     ++npg;
   }
 }
+/* the codes from document place q up to p applied to *s (read forward) */
+static void
+d_fwd(struct st *s, dpos q, dpos p)
+{
+  unsigned char a[RLEN], k, c;
+  while(q < p) {
+    c = d_at(q);
+    if((c == ESC || c == PIC) && q + CODE <= p && d_at(q + CODE - 1) == END) {
+      if(c == ESC) {
+        s->fam = d_at(q + 1) - 32;
+        s->pt = d_at(q + 2) - 32;
+        s->sty = d_at(q + 3) - 64;
+      }
+      q += CODE;
+    } else if(c == RULER && q + RLEN <= p && d_at(q + RLEN - 1) == END) {
+      for(k = 0; k < RLEN - 2; ++k) {
+        a[k] = d_at(q + 1 + k);
+      }
+      ruler_get(&s->r, a);
+      q += RLEN;
+    } else {
+      ++q;
+    }
+  }
+}
+/* the formatting in force at document place p (state_at's, through the
+   whole document): from the page known last before p when it is near
+   (its codes up to p read forward), else back from p until a font code
+   and a ruler are found */
+static struct st
+d_state(dpos p)
+{
+  struct st s = plain;
+  unsigned char font = 0, rul = 0, a[RLEN], k, c;
+  unsigned short i;
+  dpos q = p;
+  pg_fix();
+  for(i = npg; i > 1 && pgt[i - 1].pos > p; --i) ;
+  if(pgt != NULL && p - pgt[i - 1].pos < 4 * BLK) {
+    s = pgt[i - 1].st;
+    d_fwd(&s, pgt[i - 1].pos, p);
+    return s;
+  }
+  while(q > 0 && !(font && rul)) {
+    c = d_at(--q);
+    if(c == ESC && !font && q + CODE <= p && d_at(q + CODE - 1) == END) {
+      s.fam = d_at(q + 1) - 32;
+      s.pt = d_at(q + 2) - 32;
+      s.sty = d_at(q + 3) - 64;
+      font = 1;
+    } else if(c == RULER && !rul && q + RLEN <= p && d_at(q + RLEN - 1) == END) {
+      for(k = 0; k < RLEN - 2; ++k) {
+        a[k] = d_at(q + 1 + k);
+      }
+      ruler_get(&s.r, a);
+      rul = 1;
+    }
+  }
+  return s;
+}
 /* the start of the line holding position p (p < len) */
 static tpos
 line_start(tpos p, struct st *s0)
@@ -2496,7 +2857,9 @@ pg_walk(dpos s, unsigned short want, unsigned short *pg, unsigned short *py)
   t = pgt[i - 1].st;
   w_park();
   for(;;) {
-    q = w_fwd(p);
+    if((q = w_fwd(p)) == NONE) {
+      break;                            /* (no memory for the window) */
+    }
     t2 = t;
     e = next_start(q, &t2);
     t3 = t;
@@ -3476,7 +3839,7 @@ typed(unsigned char c)
   unsigned char fast, atend;
   /* at a paragraph's start the letter takes the paragraph's look: past
      the codes that open it (the bar stays where it was) */
-  if(cur == 0 || char_at(cur - 1) == '\n') {
+  if(PSTART(cur)) {
     unsigned char n;
     while((n = code_at(cur, &s)) != 0 && char_at(cur) != PIC) {
       cur += n;
@@ -3628,7 +3991,7 @@ change(struct st *x, unsigned char what, unsigned char v)
 static tpos
 past_ruler(tpos p)
 {
-  if((p == 0 || char_at(p - 1) == '\n') && p < len && char_at(p) == RULER) {
+  if(p < len && PSTART(p) && char_at(p) == RULER) {
     p += RLEN;
   }
   return p;
@@ -3759,6 +4122,10 @@ set_ruler(const struct ruler *r)
   while(q > 0 && char_at(q - 1) != '\n') {
     --q;
   }
+  if(!PSTART(q)) {
+    message = "A paragraph too long for this";   /* (its start out of the window) */
+    return;
+  }
   sel = NONE;                           /* (positions move) */
   t = state_at(q);
   para_start(q, &t);
@@ -3780,6 +4147,7 @@ set_ruler(const struct ruler *r)
   } else {
     if(!put_ruler(q, r)) {
       message = "No memory";
+      refresh(top);                     /* (the next paragraph may have its copy already) */
       return;
     }
     if(cur >= q) {
@@ -3868,7 +4236,7 @@ cut_part(tpos a, tpos b)
   for(k = b - a; k; --k) {
     delete_at(a);
   }
-  if(a < len && char_at(a) == RULER && a > 0 && char_at(a - 1) != '\n') {
+  if(a < len && char_at(a) == RULER && !PSTART(a)) {
     for(k = 0; k < RLEN; ++k) {         /* a ruler inside a paragraph: gone */
       delete_at(a);
     }
@@ -4003,7 +4371,7 @@ paste(void)
   p = cur;
   if(isrich && n >= CODE + RLEN && src[CODE] == RULER) {
     i = CODE + RLEN;
-    if(p == 0 || char_at(p - 1) == '\n') {
+    if(PSTART(p)) {
       if(!ins(p, src + CODE, RLEN)) {   /* a paragraph's start: its ruler first */
         goto full;
       }
@@ -4016,9 +4384,9 @@ paste(void)
     p += CODE;
   }
   for(; i < n; ++i) {
-    if(len > wmax + BLK && !hf_on) {   /* a long paste: the window moves on with it */
+    if(len > wmax + 3 * BLK && !hf_on) {   /* a long paste: the window moves on with it */
       dpos d = WD(p);
-      w_move(d, wmax / 2);
+      w_move(d, 2);
       p = (tpos)(d - wbase);
     }
     c = src[i];
@@ -4189,7 +4557,9 @@ find_from(dpos d, dpos e, dpos *end)
     return DNONE;
   }
   while(d < e) {
-    p = w_fwd(d);
+    if((p = w_fwd(d)) == NONE) {
+      break;
+    }
     q = e - wbase < len ? (tpos)(e - wbase) : len;
     if(wafter && len > wmax / 8 && q > len - wmax / 8) {
       q = len - wmax / 8;               /* (the window moves on before the end) */
@@ -4312,7 +4682,7 @@ find_all(void)
   char *q;
   find_scope(&s, &e);
   cursor_off();
-  sel = NONE;
+  sel_clear();                          /* (drawn again: none may be found) */
   for(a = s; (a = find_from(a, e, &b)) != DNONE; ++n) {
     dpos l0 = DLEN;
     if(first == DNONE) {
@@ -4394,6 +4764,7 @@ u_step(unsigned char typing)
   }
   utyping = typing;
   upend = 1;
+  ufull = 0;
   upcur = WD(cur);
 }
 /* a step played back (undo) or forward (redo); its changes may be
@@ -4416,6 +4787,9 @@ u_play(unsigned char back)
   }
   for(;;) {
     if(back) {
+      if(uhead == utail) {
+        break;                          /* (nothing older kept) */
+      }
       uhead = (uhead + ULOG - 1) % ULOG;
     } else if(uhead == utop || U_TYPE(ulog[uhead]) == U_MARK) {
       break;
@@ -4427,7 +4801,10 @@ u_play(unsigned char back)
       c = p;                            /* (back) the cursor as it was */
       break;
     }
-    q = w_at(p);
+    if((q = w_at(p)) == NONE) {
+      message = "Memory full";
+      break;
+    }
     if(t == U_PUT) {
       put_at(q, char_at(q) ^ U_BYTE(e));
       c = p;
@@ -4844,12 +5221,16 @@ write_rtf(void)
 static void
 write_text(void)
 {
-  tpos p;
+  tpos p, lim;
   unsigned char c, n, start = 1;
   struct st t = plain;
-  for(p = w_fwd(0); p < len; ++p) {
-    if(wafter && len - p < wmax / 4) {
-      p = w_fwd(WD(p));
+  for(p = w_fwd(0), iobad |= p == NONE, lim = w_lim(); p < len; ++p) {
+    if(p >= lim) {                      /* (near the window's end: it moves on) */
+      if((p = w_fwd(WD(p))) == NONE) {
+        iobad = 1;                      /* (no memory for the window) */
+        break;
+      }
+      lim = w_lim();
     }
     c = char_at(p);
     if(start) {                         /* a paragraph's start: its ruler, the font */
@@ -4897,12 +5278,16 @@ write_text(void)
 static void
 write_txt(void)
 {
-  tpos p;
+  tpos p, lim;
   unsigned char c, n;
   struct st t;
-  for(p = w_fwd(0); p < len; ++p) {
-    if(wafter && len - p < wmax / 4) {
-      p = w_fwd(WD(p));
+  for(p = w_fwd(0), iobad |= p == NONE, lim = w_lim(); p < len; ++p) {
+    if(p >= lim) {
+      if((p = w_fwd(WD(p))) == NONE) {
+        iobad = 1;
+        break;
+      }
+      lim = w_lim();
     }
     c = char_at(p);
     if(ISCODE(c) && (n = code_at(p, &t)) != 0) {
@@ -4985,8 +5370,14 @@ static dpos ldoc;                       /* the document's length, as it is read 
 static unsigned char
 emit(unsigned char c)
 {
-  if(dblen[lb_] == FILL) {
-    if(an == MAXBLK || (dblk[an] = new_block()) == NULL) {
+  if(dblen[lb_] == LFILL) {
+    if(an == MAXBLK) {
+      return 0;
+    }
+    wkeep = lb_;                        /* (not written out: being filled) */
+    dblk[an] = new_block();
+    wkeep = 0xffff;
+    if(dblk[an] == NULL) {
       return 0;
     }
     dblen[an] = 0;
@@ -5010,7 +5401,11 @@ load(char *name)
   if(hf_on) {
     hf_view(0);
   }
-  start_text();
+  if(!start_text()) {
+    close(iofd);
+    message = "No memory";
+    return;
+  }
   u_clear();
   sel = NONE;
   titlepg = 0;
@@ -5039,6 +5434,7 @@ load(char *name)
       rq.area = area;
       rq.nareas = &nareas;
       rq.freelist = &freelist;
+      rq.wf = &wf;
       rq.hf = hf;
       rq.pics = pics;
       rq.npic = &npic;
@@ -5071,7 +5467,9 @@ load(char *name)
   if(iofd >= 0) {
     close(iofd);
   }
-  strcpy(filename, name);
+  if(name != filename) {
+    strcpy(filename, name);
+  }
   {
     unsigned short k = strlen(filename);
     if(rtf && k > 5 && filename[k - 5] == '.' && (filename[k - 4] | 32) == 'd'
@@ -5128,7 +5526,9 @@ pr_lines(unsigned short n, unsigned short y0, unsigned short ymax)
   }
   tfb = 0;
   for(; len;) {
-    ls[0] = w_fwd(WD(ls[0]));
+    if((ls[0] = w_fwd(WD(ls[0]))) == NONE) {
+      break;
+    }
     t = lst[0];
     ls[1] = next_start(ls[0], &t);
     lst[1] = t;
@@ -6502,6 +6902,14 @@ bufs_free(void)
     fmemfree(ink);
     ink = NULL;
   }
+  if(bslot != NULL) {
+    fmemfree(bslot);
+    bslot = NULL;
+  }
+  if(dbuf != NULL) {
+    fmemfree(dbuf);
+    dbuf = NULL;
+  }
 }
 static void
 wp_quit(void)
@@ -6510,6 +6918,11 @@ wp_quit(void)
   ctk_gfx_bitmap_rows(NULL);
   ctk_tabkey_window = NULL;
   free_all();
+  if(wf.fd >= 0) {                      /* the work file goes */
+    close(wf.fd);
+    unlink(wf.name);
+    wf.fd = -1;
+  }
   fonts_free();
   bufs_free();
   hf_on = 0;
@@ -6971,6 +7384,16 @@ LOADER_INIT_FUNC(wp_init, arg)
     }
     for(i = 0; i < NFAM; ++i) {
       nsizes[i] = 255;
+    }
+    {                                   /* the work file's name: /tmp/wp<pid>.tmp */
+      char *q = wf.name + 7;
+      unsigned short n = getpid(), m;
+      memcpy(wf.name, "/tmp/wp", 7);
+      for(m = 10000; m > 1 && m > n; m /= 10) ;
+      for(; m; m /= 10) {
+        *q++ = '0' + n / m % 10;
+      }
+      strcpy(q, ".tmp");
     }
     /* pixels twice as tall as wide or more (640 by 200: CGA, Tandy) and
        a window wide enough: the wide view */

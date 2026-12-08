@@ -33,6 +33,7 @@ struct wpin {
   char __far **area;                    /* where blocks come from */
   unsigned char *nareas;
   char __far **freelist;
+  struct wfile *wf;                     /* the work file, for blocks when memory is short */
   struct hftext *hf;                    /* the header, the footer */
   struct pic *pics;
   unsigned char *npic;
