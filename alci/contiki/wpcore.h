@@ -9,6 +9,11 @@
    every text position, kept apart from the program's other numbers, so
    that it can change: see docs/wp.md, the text in pieces) */
 typedef unsigned long tpos;
+/* A place in the whole document (the text in the engine is a window on
+   it): what must outlive a move of the window (the page table, undo,
+   search, printing) */
+typedef unsigned long dpos;
+#define DNONE 0xffffffffUL
 
 /* The text: blocks of far memory taken from areas */
 #define BLK 2048                        /* a block of text */

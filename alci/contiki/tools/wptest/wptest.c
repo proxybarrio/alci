@@ -9,6 +9,36 @@
 #include "../../wp.c"
 void desk_hook_add(struct desk_hook *h){} void desk_hook_remove(struct desk_hook *h){}
 
+/* the window: a run of the document's blocks, its length and place right,
+   its start a paragraph's (or out of any code), the formatting there as
+   the document has it */
+static unsigned long wmoves;
+static int
+window_bad(int step)
+{
+  unsigned short i; unsigned long n = 0, m = 0;
+  for (i = 0; i < an; ++i) n += al[i];
+  for (i = 0; i < nblk; ++i) m += blen[i];
+  if (blk != ab + wb || blen != al + wb || wb + nblk > an) { printf("step %d: window blocks %u+%u of %u\n", step, wb, nblk, an); return 1; }
+  if (n != DLEN || m != len) { printf("step %d: document %lu/%lu, window %lu/%lu\n", step, n, DLEN, m, (unsigned long)len); return 1; }
+  for (n = 0, i = 0; i < wb; ++i) n += al[i];
+  if (n != wbase) { printf("step %d: window at %lu, blocks say %lu\n", step, wbase, n); return 1; }
+  if (!hf_on && wbase) {
+    struct st s = d_state(wbase);
+    if (!st_eq(&s, &wst)) { printf("step %d: formatting at the window's start differs\n", step); return 1; }
+    if (d_clean(wbase) != wbase) { printf("step %d: window starts inside a code\n", step); return 1; }
+  }
+  if (!hf_on && wafter && d_clean(wbase + len) != wbase + len) { printf("step %d: window ends inside a code\n", step); return 1; }
+  return 0;
+}
+static dpos lastbase, wsmall = WMAX;
+/* the window made the whole document (to compare texts) */
+static void
+whole(void)
+{
+  wmax = 0x7fffffffUL;
+  if (!hf_on) w_move(WD(cur), wmax / 2);
+}
 static int
 check(int step)
 {
@@ -42,15 +72,16 @@ check(int step)
     static struct pgent save[MAXPG]; unsigned short pg, py, keepn = npg, a1 = tpe, a2 = tpg; unsigned char a3 = tfb, jj;
     unsigned long kd = pdirty;
     memcpy(save, pgt, sizeof(save));
-    npg = 1; pdirty = NONE;
+    npg = 1; pdirty = DNONE;
     for (jj = 0; jj < nv; ++jj) {
-      pg_walk(ls[jj], 0, &pg, &py);
+      pg_walk(WD(ls[jj]), 0, &pg, &py);
       if (pg != lpg[jj] || py != lpy[jj]) { printf("step %d: line %d (%lu): page %u at %u, from scratch %u at %u\n", step, jj, ls[jj], lpg[jj], lpy[jj], pg, py); return 1; }
     }
     memcpy(pgt, save, sizeof(save)); npg = keepn; pdirty = kd;
     tpe = a1; tpg = a2; tfb = a3;
   }
   if (out_of_code(cur) != cur) { printf("step %d: cursor %lu inside a code\n", step, cur); return 1; }
+  if (window_bad(step)) return 1;
   bm = fresh; ink = sink;
   view_from(sls[0], slst[0]);
   for (j = 0; j < snv; ++j) {
@@ -127,10 +158,15 @@ roundtrip(int seed)
     if (getenv("WPHD")) { unsigned long q; printf("hf %lu: ", i); for (q = 0; q < len && q < 400; ++q) { unsigned char c = char_at(q); if (c < 32 || c > 126) printf("\\%x", c); else putchar(c); } printf("\n"); }
     hf_swap_out(); }
   tp = titlepg = seed & 1; p1 = pg1 = 1 + seed % 3;
+  strcpy(filename, "/tmp/wptest.rtf"); rtf = 1; store();      /* (saved through the window) */
+  if (window_bad(99997)) return 1;
+  whole();
   a = signature(&n1);
-  strcpy(filename, "/tmp/wptest.rtf"); rtf = 1; store();
-  load(filename);
+  wmax = wsmall;
+  load(filename);                       /* (read into the window) */
+  if (window_bad(99998)) return 1;
   if (!rtf) { printf("seed %d: not read as RTF\n", seed); return 1; }
+  whole();
   b = signature(&n2);
   if (titlepg != tp || pg1 != p1) { printf("seed %d: title page %d/%d, first number %u/%u\n", seed, tp, titlepg, p1, pg1); return 1; }
   for (i = 0; i < 2; ++i) if (same_hf(seed, h, hn, i)) return 1;
@@ -146,6 +182,7 @@ roundtrip(int seed)
   free(a); free(b);
   if (n1 != n2) return 1;
   /* everything copied and pasted at the end: the same letters twice, in the same fonts */
+  if (DLEN > 60000) return check(99999);        /* (more than a copy takes) */
   a = signature(&n1);
   key(0x01); key(0x03); sel = NONE; cur = len; key(0x16);
   b = signature(&n2);
@@ -166,6 +203,7 @@ main(int argc, char **argv)
 {
   int i, seed = argc > 1 ? atoi(argv[1]) : 1, steps = argc > 2 ? atoi(argv[2]) : 20000;
   srand(seed);
+  if (getenv("WPWIN")) wsmall = wmax = atol(getenv("WPWIN"));
   wp_init(NULL);
   wp_eventhandler(EK_EVENT_INIT, NULL);
   if (getenv("WPIMG")) {                /* a picture read by the importer, to /tmp/wpimg.pbm */
@@ -215,8 +253,27 @@ main(int argc, char **argv)
     for (p = s; *p; ++p) key(*p);
     return 0;
   }
+  if (getenv("WPBIG")) {                /* a long text to start from (WPBIG bytes), read as plain text */
+    long n = atol(getenv("WPBIG")), m = 0; FILE *o = fopen("/tmp/wpbig.txt", "w");
+    while (m < n) {
+      int w = 3 + rand() % 60, j, l;
+      for (j = 0; j < w && m < n; ++j) {
+        for (l = 1 + rand() % 9; l > 0; --l, ++m) fputc("etaoinshrdlucmfwypvbgkqjxz"[rand() % (rand() % 3 ? 10 : 26)], o);
+        fputc(rand() % 40 ? ' ' : '\t', o); ++m;
+      }
+      fputc(rand() % 30 ? '\n' : '\f', o); ++m;
+    }
+    fclose(o);
+    load("/tmp/wpbig.txt");
+    filename[0] = 0;
+  }
   for (i = 0; i < steps; ++i) {
     int r = rand() % 100; unsigned short k;
+    if (getenv("WPBIG") && rand() % 200 == 0) {      /* a long way through the text */
+      int j, m = 5 + rand() % 30; unsigned short kk = rand() % 3 ? CH_PGDN : CH_PGUP;
+      if (rand() % 4 == 0) kk = rand() & 1 ? CH_F8 : CH_F7;
+      for (j = 0; j < m; ++j) { key(kk); if (check(i)) { printf("seed %d after a long way (%u)\n", seed, kk); return 1; } }
+    }
     if (r < 50) k = "abcdefghij klmnop qrstuvwxyz ABC.,WMi"[rand() % 37];
     else if (r < 52) k = (unsigned char)"\xe0\xe8\xe9\xec\xf2\xf9\xc8\xe7\xf1\xa3\xb0\xdf"[rand() % 12];
     else if (r < 59) k = ' ';
@@ -264,7 +321,7 @@ main(int argc, char **argv)
       cursor_show(); cursor_off(); k = 0;
       if (cur > len) { printf("step %d: cursor %lu past %lu\n", i, cur, len); return 1; }
     }
-    if (getenv("WPK") && i >= atoi(getenv("WPK"))) printf("step %d: key %u cur %lu len %lu hf %d\n", i, k, cur, len, hf_on);
+    if (getenv("WPK") && i >= atoi(getenv("WPK"))) printf("step %d: key %u cur %lu len %lu hf %d at %lu of %lu\n", i, k, cur, len, hf_on, wbase, DLEN);
     if (k == 2004) {                    /* a picture, made up */
       unsigned short w = 1 + rand() % 120, h = 1 + rand() % 60, bw = (w + 7) / 8, j;
       unsigned char *b = malloc(bw * h);
@@ -274,18 +331,18 @@ main(int argc, char **argv)
     }
     if (k == 2003) {                    /* an action undone and redone: the text as before, as after */
       static const unsigned short ak[] = {CH_ENTER, CH_DEL, CH_DELFWD, 0x02, 0x16, 0x18, CH_TAB, 'x', 0x05, 0x10, 0x07, CH_F2};
-      unsigned long n0 = len, n1, j; unsigned char *t0 = malloc(len + 1), *t1;
-      for (j = 0; j < len; ++j) t0[j] = char_at(j);
+      unsigned long n0 = DLEN, n1, j; unsigned char *t0 = malloc(DLEN + 1), *t1;
+      for (j = 0; j < DLEN; ++j) t0[j] = d_at(j);
       { int a = ak[rand() % 12]; if (getenv("WPU")) printf("step %d: action %d, before len %lu cur %lu sel %lu hf %d utyping %d upend %d\n", i, a, len, cur, sel, hf_on, utyping, upend); utyping = 0; key(a); }
-      n1 = len; t1 = malloc(len + 1); for (j = 0; j < len; ++j) t1[j] = char_at(j);
+      n1 = DLEN; t1 = malloc(DLEN + 1); for (j = 0; j < DLEN; ++j) t1[j] = d_at(j);
       if (n1 != n0 || memcmp(t0, t1, n0)) {
         key(0x1a);
-        if (len != n0) { printf("step %d: undone to %lu bytes, was %lu\n", i, len, n0); return 1; }
-        for (j = 0; j < len; ++j) if (char_at(j) != t0[j]) { printf("step %d: undone, byte %lu differs\n", i, j); return 1; }
+        if (DLEN != n0) { printf("step %d: undone to %lu bytes, was %lu\n", i, DLEN, n0); return 1; }
+        for (j = 0; j < DLEN; ++j) if (d_at(j) != t0[j]) { printf("step %d: undone, byte %lu differs\n", i, j); return 1; }
         if (check(i)) { printf("after undo\n"); return 1; }
         key(0x19);
-        if (len != n1) { printf("step %d: redone to %lu bytes, was %lu\n", i, len, n1); return 1; }
-        for (j = 0; j < len; ++j) if (char_at(j) != t1[j]) { printf("step %d: redone, byte %lu differs\n", i, j); return 1; }
+        if (DLEN != n1) { printf("step %d: redone to %lu bytes, was %lu\n", i, DLEN, n1); return 1; }
+        for (j = 0; j < DLEN; ++j) if (d_at(j) != t1[j]) { printf("step %d: redone, byte %lu differs\n", i, j); return 1; }
       }
       free(t0); free(t1); k = 0;
     }
@@ -319,10 +376,25 @@ main(int argc, char **argv)
       for (jj = 0; jj < nv + 1; ++jj) printf(" ls[%d]=%lu ly %u py %u pg %u ce %u gap %u fb %u\n", jj, ls[jj], ly[jj], lpy[jj], lpg[jj], lce[jj], lgp[jj], lfb[jj]);
     }
     if (check(i)) { printf("seed %d after key %u\n", seed, k); return 1; }
+    if (wbase != lastbase) { ++wmoves; lastbase = wbase; }
+  }
+  if (getenv("WPWIN")) {                /* the whole document, read through the pieces, as it was saved */
+    if (hf_on) hf_view(0);
+    printf("seed %d: document %lu, window %lu at %lu, %lu moves\n", seed, DLEN, (unsigned long)len, wbase, wmoves);
   }
   if (roundtrip(seed)) return 1;
+  wmax = wsmall;                        /* (printed through the window) */
   if (!write_pdf("/tmp/wptest.pdf")) { printf("seed %d: no PDF (%s)\n", seed, message); return 1; }
   if (system("qpdf --check /tmp/wptest.pdf > /tmp/wptest.qpdf 2>&1") != 0) { printf("seed %d: PDF broken\n", seed); system("tail -5 /tmp/wptest.qpdf"); return 1; }
+  if (getenv("WPWIN")) {                /* the same file through the window as with all the text in it */
+    strcpy(filename, "/tmp/wptest1.rtf"); store();
+    if (window_bad(99996)) return 1;
+    whole();
+    if (!write_pdf("/tmp/wptest2.pdf")) { printf("seed %d: no PDF (%s)\n", seed, message); return 1; }
+    strcpy(filename, "/tmp/wptest2.rtf"); store();
+    if (system("cmp -s /tmp/wptest.pdf /tmp/wptest2.pdf") != 0) { printf("seed %d: PDF through the window differs\n", seed); return 1; }
+    if (system("cmp -s /tmp/wptest1.rtf /tmp/wptest2.rtf") != 0) { printf("seed %d: RTF through the window differs\n", seed); return 1; }
+  }
   printf("seed %d ok, len %lu blocks %u sets %u, header %u footer %u, view %s, sideways %lu\n", seed, len, nblk, nfs, hf_len(0), hf_len(1), zx ? "wide" : znar == 5 ? "narrow 1.25" : "narrow", hmoves);
   return 0;
 }
