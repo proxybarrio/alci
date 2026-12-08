@@ -818,17 +818,7 @@ font_open5(unsigned char fam, char last, long *base)
 static int
 font_open(unsigned char fam, long *base)
 {
-  char name[13];
-  int fd;
-  strcpy(name, famfile[fam]);
-  if(famfx[fam]) {
-    name[strlen(name) - 1] = '2';       /* x.wpf: x.wp2 */
-  }
-  fd = ldr_open(name);
-  if(fd >= 0) {
-    *base = lseek(fd, 0L, SEEK_CUR);
-  }
-  return fd;
+  return font_open5(fam, famfx[fam] ? '2' : 'f', base);
 }
 /* the directory of font file fam */
 static void
@@ -858,9 +848,8 @@ read_sizes(unsigned char fam)
       z->h = e[2];
       z->base = e[3];
       z->under = e[4];
-      z->stride = e[6] | (e[7] << 8);
-      z->pos = e[8] | ((unsigned long)e[9] << 8) | ((unsigned long)e[10] << 16)
-        | ((unsigned long)e[11] << 24);
+      memcpy(&z->stride, e + 6, 2);     /* (little-endian, as the 8086) */
+      memcpy(&z->pos, e + 8, 4);
     }
     nsizes[fam] = i;
   }
@@ -1232,9 +1221,8 @@ s5_file(struct fset *f)
     close(fd);
     return 0;
   }
-  st = e[6] | (e[7] << 8);
-  pos = e[8] | ((unsigned long)e[9] << 8) | ((unsigned long)e[10] << 16)
-    | ((unsigned long)e[11] << 24);
+  memcpy(&st, e + 6, 2);
+  memcpy(&pos, e + 8, 4);
   sz = st * f->h + 2;
   while(stripmem + sz + 225 * 2 > STRIPS && drop_strip(f)) ;
   if((f->o5 = fmemalloc(225 * 2)) == NULL) {
@@ -2586,6 +2574,24 @@ at_x(unsigned char j, unsigned short want_)
   return q;
 }
 /* the view moved by one line: up (n > 0, the text goes up) or down */
+/* line from's layout copied to line to (the view moved a line) */
+static void
+line_copy(unsigned char to, unsigned char from)
+{
+  ls[to] = ls[from];
+  lst[to] = lst[from];
+  lh[to] = lh[from];
+  lb[to] = lb[from];
+  lx[to] = lx[from];
+  lq[to] = lq[from];
+  lrm[to] = lrm[from];
+  ljl[to] = ljl[from];
+  lpy[to] = lpy[from];
+  lpg[to] = lpg[from];
+  lce[to] = lce[from];
+  lgp[to] = lgp[from];
+  lfb[to] = lfb[from];
+}
 static void
 scroll(signed char n)
 {
@@ -2613,19 +2619,7 @@ scroll(signed char n)
     tpg = lpg[0];
     tfb = lfb[0];
     for(j = 0; j < MAXL; ++j) {
-      ls[j] = ls[j + 1];
-      lst[j] = lst[j + 1];
-      lh[j] = lh[j + 1];
-      lb[j] = lb[j + 1];
-      lx[j] = lx[j + 1];
-      lq[j] = lq[j + 1];
-      lrm[j] = lrm[j + 1];
-      ljl[j] = ljl[j + 1];
-      lpy[j] = lpy[j + 1];
-      lpg[j] = lpg[j + 1];
-      lce[j] = lce[j + 1];
-      lgp[j] = lgp[j + 1];
-      lfb[j] = lfb[j + 1];
+      line_copy(j, j + 1);
     }
     for(j = 0, ly[0] = 0; j < MAXL; ++j) {
       ly[j + 1] = ly[j] + lh[j];
@@ -2654,19 +2648,7 @@ scroll(signed char n)
       return;
     }
     for(j = MAXL; j > 0; --j) {
-      ls[j] = ls[j - 1];
-      lst[j] = lst[j - 1];
-      lh[j] = lh[j - 1];
-      lb[j] = lb[j - 1];
-      lx[j] = lx[j - 1];
-      lq[j] = lq[j - 1];
-      lrm[j] = lrm[j - 1];
-      ljl[j] = ljl[j - 1];
-      lpy[j] = lpy[j - 1];
-      lpg[j] = lpg[j - 1];
-      lce[j] = lce[j - 1];
-      lgp[j] = lgp[j - 1];
-      lfb[j] = lfb[j - 1];
+      line_copy(j, j - 1);
     }
     ls[0] = line_start(ls[1] - 1, &s0);
     lst[0] = s0;
@@ -3217,16 +3199,86 @@ erased(unsigned long p, unsigned char n)
   /* a new line gone: the line after it is no longer a paragraph's first */
   layout_from(back_from(r), r, nl ? r + 1 : r);
 }
+/* Formatting, for the cursor (format) and for a selection (format_sel):
+   what: b i u o r d (bold ... subscript), t plain, f the next font, s the
+   next size */
+static const unsigned char pts[] = {9, 10, 12, 14, 18, 24};
+/* the next family after fam whose file is there (on a floppy, only some) */
+static unsigned char
+next_fam(unsigned char fam)
+{
+  unsigned char k;
+  for(k = 0; k < NFAM; ++k) {
+    fam = (fam + 1) % NFAM;
+    if(nsizes[fam] == 255) {
+      read_sizes(fam);
+    }
+    if(nsizes[fam] != 0) {
+      break;
+    }
+  }
+  return fam;
+}
+/* what the change sets, seen from s: a style on (1) or off, a family, a size */
+static unsigned char
+change_to(unsigned char what, const struct st *s)
+{
+  static const char w[] = "biuord";
+  static const unsigned char bit[] = {S_BOLD, S_ITALIC, S_UNDER, S_OUTLINE, S_SUPER, S_SUB};
+  unsigned char k;
+  for(k = 0; k < 6; ++k) {
+    if(w[k] == what) {
+      return !(s->sty & bit[k]);
+    }
+  }
+  if(what == 'f') {
+    return next_fam(s->fam);
+  }
+  for(k = 0; k < sizeof(pts) && pts[k] <= s->pt; ++k) ;
+  return k < sizeof(pts) ? pts[k] : pts[0];
+}
+static void
+change(struct st *x, unsigned char what, unsigned char v)
+{
+  switch(what) {
+  case 'b': x->sty = v ? x->sty | S_BOLD : x->sty & ~S_BOLD; break;
+  case 'i': x->sty = v ? x->sty | S_ITALIC : x->sty & ~S_ITALIC; break;
+  case 'u': x->sty = v ? x->sty | S_UNDER : x->sty & ~S_UNDER; break;
+  case 'o': x->sty = v ? x->sty | S_OUTLINE : x->sty & ~S_OUTLINE; break;
+  case 'r': x->sty = v ? (x->sty | S_SUPER) & ~S_SUB : x->sty & ~S_SUPER; break;
+  case 'd': x->sty = v ? (x->sty | S_SUB) & ~S_SUPER : x->sty & ~S_SUB; break;
+  case 't': x->sty = 0; break;
+  case 'f': x->fam = v; break;
+  case 's': x->pt = v; break;
+  }
+}
+/* p, or past the ruler that opens a paragraph there (a ruler stays first) */
+static unsigned long
+past_ruler(unsigned long p)
+{
+  if((p == 0 || char_at(p - 1) == '\n') && p < len && char_at(p) == RULER) {
+    p += RLEN;
+  }
+  return p;
+}
+/* the font code for s */
+static void
+make_code(unsigned char *cd, const struct st *s)
+{
+  cd[0] = ESC;
+  cd[1] = s->fam + 32;
+  cd[2] = s->pt + 32;
+  cd[3] = s->sty + 64;
+  cd[4] = END;
+}
 /* the formatting from the cursor on: a code put there, or the one just
    before it changed (taken out if the formatting is as before it again) */
 static void
 format(unsigned char what)
 {
   struct st now, before;
-  unsigned char r = curl, k;
-  if((cur == 0 || char_at(cur - 1) == '\n') && char_at(cur) == RULER && cur < len) {
-    cur += RLEN;                        /* the ruler stays first in its paragraph */
-  }
+  unsigned char r = curl;
+  cur = past_ruler(cur);                /* the ruler stays first in its paragraph */
   x_of(r, cur, &now);
   if(code_before(cur, &now)) {
     cur -= CODE;                        /* the code just before: changed */
@@ -3242,39 +3294,13 @@ format(unsigned char what)
     x_of(r, cur, &now);
     before = now;
   }
-  switch(what) {
-  case 'b': now.sty ^= S_BOLD; break;
-  case 'i': now.sty ^= S_ITALIC; break;
-  case 'u': now.sty ^= S_UNDER; break;
-  case 'o': now.sty ^= S_OUTLINE; break;
-  case 'r': now.sty = (now.sty ^ S_SUPER) & ~S_SUB; break;
-  case 'd': now.sty = (now.sty ^ S_SUB) & ~S_SUPER; break;
-  case 't': now.sty = 0; break;
-  case 'f':
-    /* the next family whose file is there (on a floppy, only some are) */
-    for(k = 0; k < NFAM; ++k) {
-      now.fam = (now.fam + 1) % NFAM;
-      if(nsizes[now.fam] == 255) {
-        read_sizes(now.fam);
-      }
-      if(nsizes[now.fam] != 0) {
-        break;
-      }
-    }
-    break;
-  case 's': {
-      static const unsigned char pts[] = {9, 10, 12, 14, 18, 24};
-      for(k = 0; k < sizeof(pts) && pts[k] <= now.pt; ++k) ;
-      now.pt = k < sizeof(pts) ? pts[k] : pts[0];
-    }
-    break;
-  }
+  change(&now, what, change_to(what, &now));
   if(font_eq(&now, &before)) {
     return;                             /* as before: no code */
   }
   {
     unsigned char cd[CODE];
-    cd[0] = ESC; cd[1] = now.fam + 32; cd[2] = now.pt + 32; cd[3] = now.sty + 64; cd[4] = END;
+    make_code(cd, &now);
     if(!ins(cur, cd, CODE)) {
       layout_from(back_from(r), r, r);  /* (the old code may have gone) */
       return;
@@ -3317,7 +3343,7 @@ para_after(unsigned long p)
 static unsigned char
 put_ruler(unsigned long p, const struct ruler *r)
 {
-  unsigned char a[RLEN], k;
+  unsigned char a[RLEN];
   struct st t;
   t.r = *r;
   ruler_put(&t.r, a);
@@ -3476,12 +3502,10 @@ cut_part(unsigned long a, unsigned long b)
     }
   }
   q = a;
-  if((q == 0 || char_at(q - 1) == '\n') && q < len && char_at(q) == RULER) {
-    q += RLEN;                          /* (after the ruler opening a paragraph) */
-  }
+  q = past_ruler(q);
   fa = state_at(q);
   if(!font_eq(&fa, &fb) && !(q < len && char_at(q) == ESC)) {
-    c[0] = ESC; c[1] = fb.fam + 32; c[2] = fb.pt + 32; c[3] = fb.sty + 64; c[4] = END;
+    make_code(c, &fb);
     ins(q, c, CODE);
   }
   cur = a;
@@ -3499,6 +3523,24 @@ cut_range(unsigned long a, unsigned long b)
   refresh(top > a ? a : top);
   cursor_show();                        /* the cursor's line and x known again */
   cursor_off();
+}
+/* the selection cut, if there is one; 1 if there was */
+static unsigned char
+cut_sel(void)
+{
+  unsigned long a, b;
+  if(sel_range(&a, &b)) {
+    cut_range(a, b);
+    return 1;
+  }
+  return 0;
+}
+/* c typed, in the selection's place */
+static void
+type_over(unsigned char c)
+{
+  cut_sel();
+  typed(c);
 }
 /* the selection to the clipboards; 0: none, or no memory */
 static unsigned char
@@ -3528,8 +3570,13 @@ copy_sel(void)
     return 0;
   }
   t = font_at(a);                       /* the font it starts with */
-  rich[0] = ESC; rich[1] = t.fam + 32; rich[2] = t.pt + 32; rich[3] = t.sty + 64; rich[4] = END;
-  n = CODE;
+  {
+    unsigned char cd[CODE];
+    make_code(cd, &t);
+    for(n = 0; n < CODE; ++n) {
+      rich[n] = cd[n];
+    }
+  }
   for(p = a; p < b; ++p) {
     unsigned char c = char_at(p);
     rich[n++] = c;
@@ -3560,13 +3607,10 @@ paste(void)
 {
   const unsigned char __far *src;
   unsigned short n, i = 0;
-  unsigned char isrich, c, rulers = 0, k, cd[CODE];
+  unsigned char isrich, c, rulers = 0, cd[CODE];
   unsigned long p, top = ls[0];
   struct st fc, t, pr;
-  unsigned long a, b;
-  if(sel_range(&a, &b)) {
-    cut_range(a, b);
-  }
+  cut_sel();
   isrich = rich != NULL && clip_version() == rich_ver;
   if(isrich) {
     src = rich;
@@ -3577,9 +3621,7 @@ paste(void)
   if(n == 0) {
     return;
   }
-  if((cur == 0 || char_at(cur - 1) == '\n') && cur < len && char_at(cur) == RULER) {
-    cur += RLEN;                        /* the paragraph's ruler stays first */
-  }
+  cur = past_ruler(cur);                /* the paragraph's ruler stays first */
   x_of(curl, cur, &fc);                 /* the font at the cursor */
   for(p = cur; p > 0 && char_at(p - 1) != '\n'; --p) ;
   pr = state_at(p);
@@ -3627,7 +3669,7 @@ paste(void)
   if(isrich) {                          /* the font after it as before */
     t = state_at(p);
     if(!font_eq(&t, &fc)) {
-      cd[0] = ESC; cd[1] = fc.fam + 32; cd[2] = fc.pt + 32; cd[3] = fc.sty + 64; cd[4] = END;
+      make_code(cd, &fc);
       if(!ins(p, cd, CODE)) {
         goto full;
       }
@@ -3652,35 +3694,18 @@ full:
 static void
 format_sel(unsigned char what)
 {
-  static const unsigned char pts[] = {9, 10, 12, 14, 18, 24};
   unsigned long a, b, p, top = ls[0];
   struct st sa, sb, t;
-  unsigned char k, n, v, cd[CODE];
+  unsigned char n, v, cd[CODE];
   if(!sel_range(&a, &b)) {
     return;
   }
   sa = state_at(a);
   sb = state_at(b);
-  for(k = 0; k < sizeof(pts) && pts[k] <= sa.pt; ++k) ;
-  v = what == 'b' ? !(sa.sty & S_BOLD) : what == 'i' ? !(sa.sty & S_ITALIC) :
-      what == 'u' ? !(sa.sty & S_UNDER) : what == 'o' ? !(sa.sty & S_OUTLINE) :
-      what == 'r' ? !(sa.sty & S_SUPER) : what == 'd' ? !(sa.sty & S_SUB) :
-      what == 'f' ? (sa.fam + 1) % NFAM : what == 's' ? (k < sizeof(pts) ? pts[k] : pts[0]) : 0;
-#define CHANGE(x) do { \
-    switch(what) { \
-    case 'b': x.sty = v ? x.sty | S_BOLD : x.sty & ~S_BOLD; break; \
-    case 'i': x.sty = v ? x.sty | S_ITALIC : x.sty & ~S_ITALIC; break; \
-    case 'u': x.sty = v ? x.sty | S_UNDER : x.sty & ~S_UNDER; break; \
-    case 'o': x.sty = v ? x.sty | S_OUTLINE : x.sty & ~S_OUTLINE; break; \
-    case 'r': x.sty = v ? (x.sty | S_SUPER) & ~S_SUB : x.sty & ~S_SUPER; break; \
-    case 'd': x.sty = v ? (x.sty | S_SUB) & ~S_SUPER : x.sty & ~S_SUB; break; \
-    case 't': x.sty = 0; break; \
-    case 'f': x.fam = v; break; \
-    case 's': x.pt = v; break; \
-    } } while(0)
+  v = change_to(what, &sa);
   for(p = a; p < b; ++p) {              /* the codes inside: changed in place */
     if(char_at(p) == ESC && (n = code_at(p, &t)) == CODE) {
-      CHANGE(t);
+      change(&t, what, v);
       put_at(p + 1, t.fam + 32);
       put_at(p + 2, t.pt + 32);
       put_at(p + 3, t.sty + 64);
@@ -3690,21 +3715,16 @@ format_sel(unsigned char what)
     }
   }
   xc_ok = 0;
-  cd[0] = ESC; cd[4] = END;
-  cd[1] = sb.fam + 32; cd[2] = sb.pt + 32; cd[3] = sb.sty + 64;     /* after: as before */
+  make_code(cd, &sb);                   /* after: as before */
   p = b;
-  if((p == 0 || char_at(p - 1) == '\n') && p < len && char_at(p) == RULER) {
-    p += RLEN;                          /* (after the ruler opening a paragraph) */
-  }
+  p = past_ruler(p);
   if(!ins(p, cd, CODE)) {
     refresh(top > a ? a : top);
     return;
   }
-  if((a == 0 || char_at(a - 1) == '\n') && char_at(a) == RULER) {
-    a += RLEN;                          /* the ruler stays first */
-  }
-  CHANGE(sa);
-  cd[1] = sa.fam + 32; cd[2] = sa.pt + 32; cd[3] = sa.sty + 64;
+  a = past_ruler(a);                    /* the ruler stays first */
+  change(&sa, what, v);
+  make_code(cd, &sa);
   if(!ins(a, cd, CODE)) {
     refresh(top > a ? a : top);
     return;
@@ -3716,7 +3736,6 @@ format_sel(unsigned char what)
   }
   modified = 1;
   refresh(top > a ? a : top);
-#undef CHANGE
 }
 /*---------------------------------------------------------------------------*/
 /* Search and replace, as geoWrite 2.1 has it: the letters matched
@@ -4037,9 +4056,7 @@ pic_put(unsigned char __far *bits, unsigned short w, unsigned char h)
     cut_range(a, b);
     top = ls[0];
   }
-  if((cur == 0 || char_at(cur - 1) == '\n') && cur < len && char_at(cur) == RULER) {
-    cur += RLEN;                        /* (the ruler stays first in its paragraph) */
-  }
+  cur = past_ruler(cur);                /* (the ruler stays first in its paragraph) */
   pics[npic].bits = bits;
   pics[npic].w = w;
   pics[npic].h = h;
@@ -5488,10 +5505,7 @@ key(ctk_arch_key_t k)
     paste();
     break;
   case CH_F2:                           /* a page break; in a header the page's number */
-    if(sel_range(&a, &b)) {
-      cut_range(a, b);
-    }
-    typed(hf_on ? F_PAGE : PB);
+    type_over(hf_on ? F_PAGE : PB);
     break;
   case 0x17:                            /* Ctrl-W: the whole page, as printed */
     sel_clear();
@@ -5512,16 +5526,12 @@ key(ctk_arch_key_t k)
   case CH_F9:                           /* the header, the footer: edited, or left */
   case CH_F10:
     hf_view(k == CH_F9 ? 1 : 2);
-    message = hf_on == 1 ? "Header: F2 page, F7 date, F8 time" :
-              hf_on == 2 ? "Footer: F2 page, F7 date, F8 time" : "The text";
+    message = hf_on ? "F2 page, F7 date, F8 time" : "The text";
     break;
   case CH_F7:                           /* the page before, the page after */
   case CH_F8:
     if(hf_on) {                         /* in a header: the date, the time */
-      if(sel_range(&a, &b)) {
-        cut_range(a, b);
-      }
-      typed(k == CH_F7 ? F_DATE : F_TIME);
+      type_over(k == CH_F7 ? F_DATE : F_TIME);
       break;
     }
     {
@@ -5534,16 +5544,10 @@ key(ctk_arch_key_t k)
     }
     break;
   case CH_ENTER:
-    if(sel_range(&a, &b)) {
-      cut_range(a, b);                  /* what is typed takes the selection's place */
-    }
-    typed('\n');
+    type_over('\n');                    /* what is typed takes the selection's place */
     break;
   case CH_TAB:
-    if(sel_range(&a, &b)) {
-      cut_range(a, b);
-    }
-    typed('\t');
+    type_over('\t');
     break;
   case CH_ESC:                          /* nothing to undo: the File menu */
     if(sel == NONE && !grab) {
@@ -5575,8 +5579,7 @@ key(ctk_arch_key_t k)
     }
     break;
   case CH_DEL:
-    if(sel_range(&a, &b)) {
-      cut_range(a, b);
+    if(cut_sel()) {
       break;
     }
     if(code_before(cur, &s) || (cur >= CODE && char_at(cur - 1) == END && char_at(cur - CODE) == PIC)) {
@@ -5595,8 +5598,7 @@ key(ctk_arch_key_t k)
     }
     break;
   case CH_DELFWD:
-    if(sel_range(&a, &b)) {
-      cut_range(a, b);
+    if(cut_sel()) {
       break;
     }
     while(char_at(cur) == RULER && cur + RLEN < len && code_at(cur, &s)) {
@@ -5647,10 +5649,7 @@ key(ctk_arch_key_t k)
     break;
   default:
     if((k >= 32 && k < 127) || (k >= 0xa0 && k <= 0xff)) {   /* Latin-1 */
-      if(sel_range(&a, &b)) {
-        cut_range(a, b);
-      }
-      typed((unsigned char)k);
+      type_over((unsigned char)k);
     }
     break;
   }
@@ -6013,14 +6012,11 @@ release(void)
 unsigned char wp_unsaved(void);
 static struct desk_hook hook = {NULL, "The text is not saved.", wp_unsaved, NULL, NULL, NULL};
 
+/* the font sets given back */
 static void
-wp_quit(void)
+fonts_free(void)
 {
   unsigned char i;
-  desk_hook_remove(&hook);
-  ctk_gfx_bitmap_rows(NULL);
-  ctk_tabkey_window = NULL;
-  free_all();
   for(i = 0; i < nfs; ++i) {
     if(fs[i].strip != NULL) {
       fmemfree(fs[i].strip);
@@ -6030,6 +6026,11 @@ wp_quit(void)
   }
   nfs = 0;
   stripmem = 0;
+}
+/* the canvas, the bars, the page table, the save buffer given back */
+static void
+bufs_free(void)
+{
   if(bm != NULL) {
     fmemfree(bm);
     bm = NULL;
@@ -6050,11 +6051,21 @@ wp_quit(void)
     fmemfree(svb);
     svb = NULL;
   }
-  hf_on = 0;
   if(ink != NULL) {
     fmemfree(ink);
     ink = NULL;
   }
+}
+static void
+wp_quit(void)
+{
+  desk_hook_remove(&hook);
+  ctk_gfx_bitmap_rows(NULL);
+  ctk_tabkey_window = NULL;
+  free_all();
+  fonts_free();
+  bufs_free();
+  hf_on = 0;
   ek_exit();
   id = EK_ID_NONE;
   LOADER_UNLOAD();
@@ -6474,15 +6485,7 @@ zoom(unsigned char z)
   if(pv_on) {
     return;
   }
-  for(i = 0; i < nfs; ++i) {
-    if(fs[i].strip != NULL) {
-      fmemfree(fs[i].strip);
-    }
-    drop_s5(&fs[i]);
-    fmemfree(fs[i].offs);
-  }
-  nfs = 0;
-  stripmem = 0;
+  fonts_free();
   for(i = 0; i < NFAM; ++i) {
     nsizes[i] = 255;
   }
@@ -6514,26 +6517,7 @@ LOADER_INIT_FUNC(wp_init, arg)
     tb = fmemalloc((unsigned short)wc * ch);
     pgt = fmemalloc(MAXPG * sizeof(struct pgent));
     if(bm == NULL || ink == NULL || rb == NULL || tb == NULL || pgt == NULL) {
-      if(tb != NULL) {
-        fmemfree(tb);
-        tb = NULL;
-      }
-      if(pgt != NULL) {
-        fmemfree(pgt);
-        pgt = NULL;
-      }
-      if(rb != NULL) {
-        fmemfree(rb);
-        rb = NULL;
-      }
-      if(bm != NULL) {
-        fmemfree(bm);
-        bm = NULL;
-      }
-      if(ink != NULL) {
-        fmemfree(ink);
-        ink = NULL;
-      }
+      bufs_free();
       arg_free(arg);
       LOADER_UNLOAD();
       return;                           /* no memory: no word processor */
