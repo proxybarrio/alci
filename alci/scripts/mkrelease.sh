@@ -162,6 +162,9 @@ fonts() {     # fonts <image> <KB kept free> <font>...: the word processor's
   done
 }
 FONTS="universi.wpf berkeley.wpf esquire.wpf bison.wpf alcisans.wpf alciserf.wpf alcimono.wpf"
+# the same twice as wide, for the word processor's wide view on CGA's
+# 640x200 (tools/wpfwide.py; without them it doubles the narrow ones)
+WIDE="alcisans.wp2 alciserf.wp2 alcimono.wp2 universi.wp2 berkeley.wp2 esquire.wp2 bison.wp2"
 DISK2="ctk-t1200 ctk-cga4 ctk-ega ctk-vga ctk-herc ctk-mcga ctk-tandy ctk-tandy4 ctk-att ctk-ega2 ctk-vga2"
 # disk 2 keeps room for Alci Write's Alci Sans and Alci Serif too (the
 # programs that do not fit go to disk 3)
@@ -217,7 +220,7 @@ H=image/hd32-minix.img
 # in extapps/: Alci ships without it (it needs the OS/2 loader)
 for f in /bin/bobcat /etc/lynx.cfg; do ! has $H $f || $MFS $H rm $f > /dev/null; done
 desktop $H must own 32 $ALL
-fonts $H 32 $FONTS
+fonts $H 32 $FONTS $WIDE
 $MFS $H cp $CTK/elksweb-bin /bin/elksweb > /dev/null
 has $H /lib/web || $MFS $H mkdir /lib/web > /dev/null
 for f in welcome.htm keys.htm color.htm elksweb.gif elkswebc.gif chart.gif license.txt; do

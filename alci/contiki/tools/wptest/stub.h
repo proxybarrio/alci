@@ -1,3 +1,4 @@
+#define WPTEST 1
 /* Stand-ins for the desktop and the libc, so that wp.c builds on a PC (wptest.c). */
 #include <stdio.h>
 #include <stdlib.h>

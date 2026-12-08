@@ -1161,8 +1161,8 @@ main(int argc, char **argv)
     LOADER_LOAD("edit.prg", argc > 2 ? argv[2] : NULL);
   }
   if(argc > 1 && strcmp(argv[1], "-W") == 0) {
-    while(ek_run()) ;                   /* the word processor open (D8) */
-    LOADER_LOAD("wp.prg", NULL);
+    while(ek_run()) ;                   /* the word processor open (D8), on a file if one is named */
+    LOADER_LOAD("wp.prg", argc > 2 ? argv[2] : NULL);
   }
   if(argc > 1 && strcmp(argv[1], "-a") == 0) {
     while(ek_run()) ;                   /* the About window open */

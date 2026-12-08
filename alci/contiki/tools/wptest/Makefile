@@ -1,12 +1,13 @@
 # The word processor engine tested on the PC (wptest.c): random keys,
 # formatting among them, each one checked against a layout and a drawing
 # made from scratch, on a 40-column screen with 8-pixel cells and on
-# 80-column ones with 14 and 16; then with no font files (the built-in
-# font). Each run ends with the text saved as RTF and read back.
+# 80-column ones with 8 (CGA's 640x200: the wide view, Ctrl-]), 14 and 16;
+# then with no font files (the built-in font). Each run ends with the text saved as RTF and read back.
 wptest: wptest.c stub.h ../../wp.c ../../wpin.c ../../wpcore.h ../../wpin.h
 	cc -O1 -g -w -fcommon -I inc -I . -I ../.. -c -o wpin.o -include stub.h ../../wpin.c
 	cc -O1 -g -w -fcommon -I inc -I . -o $@ wptest.c wpin.o
 	for s in 1 2 3 4 5 6 7 8; do ./wptest $$s 20000 || exit 1; done
+	for s in 1 2 3; do WPW=80 WPH=25 WPC=8 ./wptest $$s 15000 || exit 1; done
 	for s in 1 2 3; do WPW=80 WPH=25 WPC=14 ./wptest $$s 15000 || exit 1; done
 	for s in 1 2 3; do WPW=80 WPH=30 WPC=16 ./wptest $$s 15000 || exit 1; done
 	for s in 1 2; do WPNOFONT=1 ./wptest $$s 15000 || exit 1; done

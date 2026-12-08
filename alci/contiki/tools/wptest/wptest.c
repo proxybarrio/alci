@@ -25,7 +25,8 @@ check(int step)
   memcpy(mine, bm, n);
   if (cur_on) {
     unsigned short y1 = ly[curl] + lh[curl] > ph ? ph : ly[curl] + lh[curl];
-    unsigned short cx = curx ? curx - 1 : 0;
+    short sx = SX(curx) - 1;            /* (as flip_cursor: the view's pixels) */
+    unsigned short cx = sx < 0 ? 0 : sx >= (short)pw ? pw - 1 : sx;
     for (y = ly[curl]; y < y1; ++y) mine[y * wc + (cx >> 3)] ^= 0x80 >> (cx & 7);
   }
   if (step % 97 == 0 || getenv("WPRUL")) {                /* rulers only open paragraphs */
@@ -235,7 +236,7 @@ main(int argc, char **argv)
       k = sk[rand() % 16]; if (k == 0x01 && rand() % 4) k = CH_SHIFT_RIGHT; }
     else if (r < 97) k = CH_TAB;
     else if (r < 98) { int q = rand() % 6; k = q < 2 ? 0x05 : q < 4 ? 0x10 : q == 4 ? CH_F2 : (rand() & 1 ? CH_F7 : CH_F8); }
-    else if (r < 99) { int q = rand() % 20; k = q < 10 ? 2000 : q < 12 ? 2001 : q < 13 ? CH_F4 : q < 14 ? 2002 : q < 16 ? 2003 : q < 17 ? 2004 : rand() & 1 ? CH_F9 : CH_F10; }
+    else if (r < 99) { int q = rand() % 20; k = q < 9 ? 2000 : q < 10 ? 0x1d : q < 12 ? 2001 : q < 13 ? CH_F4 : q < 14 ? 2002 : q < 16 ? 2003 : q < 17 ? 2004 : rand() & 1 ? CH_F9 : CH_F10; }
     else k = rand() % 3 ? CH_HOME : CH_END;
     if (k == 2000) {                    /* a ruler: margins and tabs at random */
       struct st t; int i, n = rand() % 4, x = 0;
@@ -322,6 +323,6 @@ main(int argc, char **argv)
   if (roundtrip(seed)) return 1;
   if (!write_pdf("/tmp/wptest.pdf")) { printf("seed %d: no PDF (%s)\n", seed, message); return 1; }
   if (system("qpdf --check /tmp/wptest.pdf > /tmp/wptest.qpdf 2>&1") != 0) { printf("seed %d: PDF broken\n", seed); system("tail -5 /tmp/wptest.qpdf"); return 1; }
-  printf("seed %d ok, len %lu blocks %u sets %u, header %u footer %u\n", seed, len, nblk, nfs, hf_len(0), hf_len(1));
+  printf("seed %d ok, len %lu blocks %u sets %u, header %u footer %u, view %s, sideways %lu\n", seed, len, nblk, nfs, hf_len(0), hf_len(1), zx ? "wide" : "narrow", hmoves);
   return 0;
 }

@@ -32,7 +32,7 @@ SRC_www = www.c htmlparser.c html-strings.c http-strings.c \
 	http-user-agent-string.c webclient-elks.c resolv-elks.c
 # C library code a program keeps for itself (tools/mkmod.py, PRIVATE)
 PRIVATE_www = in_gethostbyname.o in_resolv.o in_aton.o
-MODCFLAGS = $(CFLAGS) -DWITH_LOADER_ARCH -fno-jump-tables
+MODCFLAGS = $(CFLAGS) -DWITH_LOADER_ARCH -fno-jump-tables -fno-reorder-functions
 # the heap, where the open programs keep their data: 32 KB, or what the
 # data segment has left (the data segment as large as before the loader)
 HEAP = 0x8000

@@ -714,6 +714,41 @@ Done in this step:
   (0.27 s), the window (0.5 s). A program closed and opened again is
   kept in memory by the loader and opens at once.
 
+## 3r. The wide view for CGA (2026-12-08)
+
+- CGA's 640x200 on a 4:3 monitor has pixels 2.4 times as tall as wide,
+  so a font drawn a pixel a point looks squeezed and its thin letters
+  are hard to read. The C64 has the same problem in a smaller form, and
+  geoWrite answers it by showing only part of the page and scrolling it
+  sideways. Alci Write now does the same on such screens.
+- `tools/wpfwide.py` makes a `.wp2` from each `.wpf`: every letter
+  exactly twice as wide. Letters of the outline fonts (Alci Sans, Serif,
+  Mono) are drawn again by FreeType at 144 by 72 dots an inch, hinted
+  for the wide pixels, so their strokes fall on whole pixels. The GEOS
+  bitmap fonts have their pixels doubled, which gives them the
+  proportions they were drawn for. Byte 21 of the header says 2.
+- The text is still laid out in points: a letter's width is its wide
+  width halved, so the line and page breaks are those of the narrow
+  view, the PDF and the print. Only the drawing changes. A point is two
+  pixels across, and the view's left edge (`hx`) moves when the cursor
+  comes within a quarter of the view of an edge, in steps of 8 points.
+  Synthetic bold, outline, italic slant, underline, the selection,
+  pictures, the cursor and the ruler follow the same rule.
+- A family without its `.wp2` has its `.wpf` letters doubled while they
+  are drawn. Printing and the preview are drawn a pixel a point, with
+  each pair of wide pixels made one.
+- On by default when the cell is 8 pixels high, the window at least 512
+  pixels wide and the screen at least three times as wide as high (CGA,
+  Tandy, T1200). File menu: Zoom, or Ctrl-] (F5 is the desktop's), turns
+  it on and off.
+- The `.wp2` files are on the hard disk image (328 KB more). The
+  floppies have no room for them: there the narrow letters are doubled.
+- `tools/wptest` runs the 640x200 screen too; the check counts how often
+  the view moved sideways (hundreds of times a run).
+- The module was built with `-fno-reorder-functions`: GCC had put two
+  rarely called functions in `.text.unlikely` at the end of the code,
+  more than 32 KB from what they call, which the linker refused.
+
 ## 4. Licences
 
 - PC/GEOS code (Apache 2.0): logic rewritten in C, the file keeps the

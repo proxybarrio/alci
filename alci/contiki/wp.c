@@ -88,13 +88,15 @@ static struct ctk_button m_revert = {CTK_BUTTON(0, 4, 9, "Revert   ")};
 static struct ctk_button m_new = {CTK_BUTTON(0, 5, 9, "New      ")};
 static struct ctk_button m_print = {CTK_BUTTON(0, 6, 9, "Print... ")};
 static struct ctk_button m_pict = {CTK_BUTTON(0, 7, 9, "Picture..")};
-static struct ctk_button m_back = {CTK_BUTTON(0, 8, 9, "Back     ")};
+static struct ctk_button m_zoom = {CTK_BUTTON(0, 8, 9, "Zoom     ")};
+static struct ctk_button m_back = {CTK_BUTTON(0, 9, 9, "Back     ")};
 static struct ctk_button *const mitems[] = {
-  &m_open, &m_save, &m_saveas, &m_rename, &m_revert, &m_new, &m_print, &m_pict, &m_back
+  &m_open, &m_save, &m_saveas, &m_rename, &m_revert, &m_new, &m_print, &m_pict, &m_zoom, &m_back
 };
-#define NMENU 9
+#define NMENU 10
 static unsigned char fmenu_open, fmsel;
 static void ask(unsigned char a);
+static void zoom(unsigned char z);
 static void redisplay(void);
 #define STATUS_MAX 60
 static char statustext[STATUS_MAX];
@@ -755,6 +757,22 @@ struct fsize {                          /* a size in a font file */
 };
 static struct fsize sizes[NFAM][MAXSZ];
 static unsigned char nsizes[NFAM];      /* 255: not read yet */
+/* The wide view (Ctrl-]), for screens whose pixels are twice as tall as wide
+   (CGA's 640 by 200): a point two pixels across, the letters from the
+   .wp2 files (tools/wpfwide.py), each exactly twice as wide as in the
+   .wpf, so a text lays out the same in both views (in points) and only
+   the drawing changes; the page wider than the window scrolls sideways,
+   as geoWrite's on the C64. A family without a .wp2 has its .wpf's
+   pixels doubled. */
+static unsigned char zx;                /* the view asked: 1 wide (Ctrl-], File: Zoom) */
+static unsigned char vz;                /* the drawing now: 1 wide (0 printing) */
+static unsigned short hx;               /* the view's left edge on the page, points */
+static unsigned char famfx[NFAM];       /* the file read: 1 the .wp2 */
+#ifdef WPTEST
+static unsigned long hmoves;            /* (tools/wptest: the view moved sideways) */
+#endif
+/* a doc x in canvas pixels */
+#define SX(x) ((short)(((short)(x) - (short)hx) << vz))
 
 /* a size in use: its widths always (the metrics cache), its strip when
    drawn lately (the strip cache) */
@@ -764,7 +782,8 @@ struct fset {
   unsigned char fam, pt, sty;           /* what was asked */
   unsigned char h, base, under;
   unsigned char synth;                  /* bold drawn from the plain letters */
-  unsigned char outl;                   /* outlined: drawn hollow, 2 pixels wider */
+  unsigned char outl;                   /* outlined: drawn hollow, 2 points wider */
+  unsigned char fx;                     /* its file's letters: 1 twice as wide */
   unsigned short stride;
   unsigned long pos;
   unsigned short __far *offs;           /* 225 words */
@@ -780,7 +799,13 @@ static unsigned short clock_use, stripmem;
 static int
 font_open(unsigned char fam, long *base)
 {
-  int fd = ldr_open(famfile[fam]);
+  char name[13];
+  int fd;
+  strcpy(name, famfile[fam]);
+  if(famfx[fam]) {
+    name[strlen(name) - 1] = '2';       /* x.wpf: x.wp2 */
+  }
+  fd = ldr_open(name);
   if(fd >= 0) {
     *base = lseek(fd, 0L, SEEK_CUR);
   }
@@ -793,12 +818,19 @@ read_sizes(unsigned char fam)
   unsigned char head[22], e[12];
   unsigned char i, n;
   long base;
-  int fd = font_open(fam, &base);
+  int fd = -1;
+  if((famfx[fam] = zx) != 0 && (fd = font_open(fam, &base)) < 0) {
+    famfx[fam] = 0;                     /* no wide file: the narrow one */
+  }
+  if(fd < 0) {
+    fd = font_open(fam, &base);
+  }
   nsizes[fam] = 0;
   if(fd < 0) {
     return;
   }
-  if(read(fd, head, 22) == 22 && memcmp(head, "WPF1", 4) == 0) {
+  if(read(fd, head, 22) == 22 && memcmp(head, "WPF1", 4) == 0
+     && (head[21] == 2) == famfx[fam]) {
     n = head[20] < MAXSZ ? head[20] : MAXSZ;
     for(i = 0; i < n && read(fd, e, 12) == 12; ++i) {
       struct fsize *z = &sizes[fam][i];
@@ -1091,6 +1123,7 @@ get_set(const struct st *s)
   f->base = z->base;
   f->under = z->under;
   f->synth = (s->sty & S_BOLD) && !z->bold;
+  f->fx = famfx[s->fam];
   f->stride = z->stride;
   f->stripsize = (unsigned short)z->h * z->stride + 2;
   f->used = ++clock_use;
@@ -1152,7 +1185,7 @@ cwidth(struct fset *f, unsigned char c)
     return 0;
   }
   k = c - 32;
-  return (unsigned char)(f->offs[k + 1] - f->offs[k]) + f->synth + 2 * f->outl;
+  return (unsigned char)((f->offs[k + 1] - f->offs[k]) >> f->fx) + f->synth + 2 * f->outl;
 }
 
 /*---------------------------------------------------------------------------*/
@@ -1309,6 +1342,22 @@ put8(short x, unsigned short y, unsigned char b)
    the row's address worked out once (no multiply per byte, which on the
    8088 costs more than the drawing) */
 static unsigned short g_sseg, g_dseg;    /* glyph1's segments, for its assembly */
+/* the 8 bits of a strip row from bit b on */
+static unsigned char
+src8(const unsigned char __far *row, unsigned short b)
+{
+  return (unsigned char)(((row[b >> 3] << 8) | row[(b >> 3) + 1]) >> (8 - (b & 7)));
+}
+/* 4 bits each doubled; 8 bits two by two into 4 (either inked) */
+static const unsigned char dbl4[16] = {
+  0x00, 0x03, 0x0c, 0x0f, 0x30, 0x33, 0x3c, 0x3f,
+  0xc0, 0xc3, 0xcc, 0xcf, 0xf0, 0xf3, 0xfc, 0xff
+};
+static unsigned char
+half4(unsigned char b)
+{
+  return ((b & 0xc0) ? 8 : 0) | ((b & 0x30) ? 4 : 0) | ((b & 0x0c) ? 2 : 0) | ((b & 0x03) ? 1 : 0);
+}
 static void
 glyph1(struct fset *f, unsigned char sty, short x, short y, unsigned char c,
        unsigned char clear, unsigned short ylo, unsigned short yhi)
@@ -1320,13 +1369,13 @@ glyph1(struct fset *f, unsigned char sty, short x, short y, unsigned char c,
   unsigned char __far *q;
   o = f->offs[c - 32];
   w = f->offs[c - 31] - o;
-  bold = f->synth;
+  bold = f->synth << vz;                /* pixels the stems are thickened by */
   if(yhi > ph) {
     yhi = ph;
   }
   q = NULL;
 #if defined(__ia16__)
-  if(!(sty & S_ITALIC) && !bold && !clear && x >= 0 && w > 0 &&
+  if(!(sty & S_ITALIC) && !bold && !clear && x >= 0 && w > 0 && f->fx == vz &&
      (x >> 3) + ((w + 7) >> 3) + 1 <= wc) {
     /* the usual letter, whole inside the row: each pixel row in
        assembly, the source bits at the same place in every byte (o & 7)
@@ -1372,53 +1421,81 @@ glyph1(struct fset *f, unsigned char sty, short x, short y, unsigned char c,
     return;
   }
 #endif
-  for(r = 0, row = f->strip; r < f->h; ++r, row += f->stride) {
-    if(y + r < (short)ylo || y + r >= (short)yhi) {
-      continue;
-    }
-    q = q == NULL ? bm + (unsigned short)(y + r) * wc : q + wc;   /* (rows in a row) */
-    px = x;
-    if(sty & S_ITALIC) {
-      px += ((int)f->base - r) / 3;
-      if(px < 0) {
-        px = 0;
-      }
-    }
-    s = px & 7;
-    xb = px >> 3;
-    last = 0;
-    for(i = 0; i < w && xb < wc; i += 8, ++xb) {
-      unsigned short bit = o + i;
-      unsigned char bb = (unsigned char)(((row[bit >> 3] << 8) | row[(bit >> 3) + 1])
-                                         >> (8 - (bit & 7)));
-      n = w - i < 8 ? w - i : 8;
-      bb &= (unsigned char)(0xff << (8 - n));
-      if(bb == 0) {
+  {
+    /* the letter's width on the canvas: its file's, doubled when a narrow
+       letter goes to the wide view, halved when a wide one is printed */
+    unsigned short W = vz > f->fx ? w << 1 : vz < f->fx ? w >> 1 : w;
+    short xs;
+    for(r = 0, row = f->strip; r < f->h; ++r, row += f->stride) {
+      if(y + r < (short)ylo || y + r >= (short)yhi) {
         continue;
       }
-      v = ((unsigned short)bb << 8) >> s;
-      if(bold) {
-        v |= v >> 1;
-      }
-      if(clear) {
-        q[xb] &= ~(v >> 8);
-        if(xb + 1 < wc) {
-          q[xb + 1] &= ~(unsigned char)v;
+      q = q == NULL ? bm + (unsigned short)(y + r) * wc : q + wc;   /* (rows in a row) */
+      px = x;
+      if(sty & S_ITALIC) {
+        px += (((int)f->base - r) / 3) << vz;
+        if(px < 0 && hx == 0) {
+          px = 0;
         }
-        continue;
       }
-      q[xb] |= v >> 8;
-      if((v & 0xff) && xb + 1 < wc) {
-        q[xb + 1] |= (unsigned char)v;
+      s = px & 7;
+      xs = px >> 3;                     /* (the view scrolled: may start left of it) */
+      last = 0;
+      for(i = 0; i < W && xs < (short)wc; i += 8, ++xs) {
+        unsigned char bb, sp = 0;
+        if(vz == f->fx) {
+          bb = src8(row, o + i);
+        } else if(vz > f->fx) {
+          bb = dbl4[src8(row, o + (i >> 1)) >> 4];
+        } else {
+          bb = (half4(src8(row, o + 2 * i)) << 4) | half4(src8(row, o + 2 * i + 8));
+        }
+        if(xs < -2) {
+          continue;
+        }
+        n = W - i < 8 ? W - i : 8;
+        bb &= (unsigned char)(0xff << (8 - n));
+        if(bb == 0) {
+          continue;
+        }
+        v = ((unsigned short)bb << 8) >> s;
+        if(bold) {
+          unsigned short v0 = v;
+          v |= v0 >> 1;
+          if(bold > 1) {
+            v |= v0 >> 2;
+            sp = s == 7 && (bb & 1) ? 0x80 : 0;   /* the bit past the word */
+          }
+        }
+        if(clear) {
+          if(xs >= 0) {
+            q[xs] &= ~(v >> 8);
+          }
+          if(xs >= -1 && xs + 1 < (short)wc) {
+            q[xs + 1] &= ~(unsigned char)v;
+          }
+          continue;
+        }
+        if(xs >= 0) {
+          q[xs] |= v >> 8;
+        }
+        if((v & 0xff) && xs >= -1 && xs + 1 < (short)wc) {
+          q[xs + 1] |= (unsigned char)v;
+        }
+        if(sp && xs + 2 < (short)wc) {
+          q[xs + 2] |= sp;
+        }
+        if(xs + 3 > 0) {
+          last = (unsigned char)(xs + 3);
+        }
       }
-      last = xb + 2;
-    }
-    if(last) {
-      if(last > wc) {
-        last = wc;
-      }
-      if(ink[y + r] < last) {
-        ink[y + r] = last;
+      if(last) {
+        if(last > wc) {
+          last = wc;
+        }
+        if(ink[y + r] < last) {
+          ink[y + r] = last;
+        }
       }
     }
   }
@@ -1430,15 +1507,19 @@ glyph(struct fset *f, unsigned char sty, unsigned short x, unsigned short y,
   if(c <= 32 || f == NULL || !get_strip(f) || y >= ph) {
     return;
   }
+  short px = SX(x), d = 1 << vz;        /* (a point: d pixels across) */
+  if(px >= (short)pw || px + ((short)cwidth(f, c) << vz) <= 0) {
+    return;                             /* off the view, left or right */
+  }
   if(f->outl) {                         /* outlined: around, then hollowed */
-    glyph1(f, sty, x, y, c, 0, y, y + f->h);
-    glyph1(f, sty, x + 2, y, c, 0, y, y + f->h);
-    glyph1(f, sty, x + 1, y - 1, c, 0, y, y + f->h);
-    glyph1(f, sty, x + 1, y + 1, c, 0, y, y + f->h);
-    glyph1(f, sty, x + 1, y, c, 1, y, y + f->h);
+    glyph1(f, sty, px, y, c, 0, y, y + f->h);
+    glyph1(f, sty, px + 2 * d, y, c, 0, y, y + f->h);
+    glyph1(f, sty, px + d, y - 1, c, 0, y, y + f->h);
+    glyph1(f, sty, px + d, y + 1, c, 0, y, y + f->h);
+    glyph1(f, sty, px + d, y, c, 1, y, y + f->h);
     return;
   }
-  glyph1(f, sty, x, y, c, 0, 0, ph);
+  glyph1(f, sty, px, y, c, 0, 0, ph);
 }
 /* raised (superscript, negative) or lowered (subscript) */
 static short
@@ -1448,8 +1529,13 @@ vshift(const struct fset *f, unsigned char sty)
 }
 /* a line of w pixels at x, y: underline */
 static void
-hline(unsigned short x, unsigned short y, unsigned short w)
+hline(unsigned short x0, unsigned short y, unsigned short w0)
 {
+  short x = SX(x0), w = (short)(w0 << vz);
+  if(x < 0) {
+    w += x;
+    x = 0;
+  }
   while(w > 0) {
     unsigned char n = w < 8 ? w : 8;
     put8(x, y, (unsigned char)(0xff << (8 - n)));
@@ -1937,10 +2023,12 @@ page_start(unsigned short n, struct st *st)
 /* rows y0 .. y1 - 1, pixels xa .. xb - 1 inverted (the selection) */
 static unsigned short x_of(unsigned char j, unsigned long p, struct st *s);
 static void
-invert(unsigned short y0, unsigned short y1, unsigned short xa, unsigned short xb)
+invert(unsigned short y0, unsigned short y1, unsigned short xa0, unsigned short xb0)
 {
   unsigned char ba, bb, ma, mb, i;
   unsigned char __far *q;
+  short sa = SX(xa0), sb = SX(xb0);
+  unsigned short xa = sa < 0 ? 0 : sa, xb = sb < 0 ? 0 : sb;
   if(xb > pw) {
     xb = pw;
   }
@@ -1983,13 +2071,14 @@ pic_draw(unsigned short x, unsigned short y, unsigned short y0)
       if(r == 0 || r == q->h - 1) {
         hline(x, y + r, q->w);
       } else {
-        put8(x, y + r, 0x80);
-        put8(x + q->w - 1, y + r, 0x80);
+        hline(x, y + r, 1);
+        hline(x + q->w - 1, y + r, 1);
       }
       continue;
     }
     for(i = 0; i < bw; ++i) {
       unsigned char m = 0xff, k;
+      short px = SX(x + (i << 3));
       if(pv_dx > 1) {
         for(k = 0, m = 0; k < 8; ++k) {
           if((x + (i << 3) + k) % pv_dx == 0) {
@@ -1997,7 +2086,12 @@ pic_draw(unsigned short x, unsigned short y, unsigned short y0)
           }
         }
       }
-      put8(x + (i << 3), y + r, row[i] & m);
+      if(vz) {                          /* the wide view: each pixel twice */
+        put8(px, y + r, dbl4[(row[i] & m) >> 4]);
+        put8(px + 8, y + r, dbl4[(row[i] & m) & 15]);
+      } else {
+        put8(px, y + r, row[i] & m);
+      }
     }
   }
 }
@@ -2080,7 +2174,8 @@ draw_line(unsigned char j)
   }
   if(lgp[j] && y0 + lgp[j] / 2 < y1) {  /* a new page: a dashed line in the gap */
     unsigned char __far *q = bm + (y0 + lgp[j] / 2) * wc;
-    unsigned char i, n = (unsigned char)((pgw + 7) >> 3);
+    short e = SX(pgw);
+    unsigned char i, n = e <= 0 ? 0 : e >= (short)pw ? wc : (unsigned char)((e + 7) >> 3);
     for(i = 0; i < n; ++i) {
       q[i] |= 0xcc;
     }
@@ -2524,7 +2619,8 @@ flip_cursor(void)
 {
   /* one pixel left of the letter: in the gap that ends the one before,
      so the bar does not eat a stem as letters have no left bearing */
-  unsigned short y, y1 = ly[curl] + lh[curl], x = curx ? curx - 1 : 0;
+  short sx = SX(curx) - 1;
+  unsigned short y, y1 = ly[curl] + lh[curl], x = sx < 0 ? 0 : sx >= (short)pw ? pw - 1 : sx;
   unsigned char b = 0x80 >> (x & 7);
   if(y1 > ph) {
     y1 = ph;
@@ -2546,6 +2642,30 @@ cursor_off(void)
     cur_on = 0;
   }
 }
+/* the view's left edge moved so that doc x is in it, well inside (a
+   quarter of the view kept on each side); 1 if it moved */
+static unsigned char
+hscroll_to(unsigned short x)
+{
+  unsigned short vw = pw >> vz, nx = hx, m = vw / 4;
+  unsigned short most = pgw > vw ? pgw + 8 - vw : 0;   /* (the page fits: never) */
+  if(x < hx + (hx ? m : 0) || x + m > hx + vw) {
+    nx = x > vw / 2 ? x - vw / 2 : 0;
+    nx &= ~7;
+    if(nx > most) {
+      nx = most;
+    }
+  }
+  if(nx == hx) {
+    return 0;
+  }
+  hx = nx;
+#ifdef WPTEST
+  ++hmoves;
+#endif
+  return 1;
+}
+static void ruler_again(void);
 /* the cursor on the screen, the view moved to it if needed */
 static void
 cursor_show(void)
@@ -2574,8 +2694,11 @@ cursor_show(void)
   }
   curl = r;
   curx = x_of(r, cur, NULL);
-  if(curx >= pw) {
-    curx = pw - 1;
+  if(hscroll_to(curx)) {                /* the view moved sideways: drawn again */
+    draw_all();
+    r = row_of(cur);
+    curl = r == 255 ? 0 : r;
+    ruler_again();
   }
   flip_cursor();
   cur_on = 1;
@@ -2677,6 +2800,7 @@ typed(unsigned char c)
      the font no taller than the line */
   atend = e == NONE ? cur == len : (cur + 1 == e && char_at(cur) == '\n');
   fast = atend && c >= ' ' && f != NULL && x + cwidth(f, c) <= pgw - s.r.right
+         && SX(x + cwidth(f, c)) + 4 < (short)pw   /* (in the view: else it scrolls) */
          && !has_dec(&s.r)                /* (a decimal tab: the word before moves) */
          && (s.r.align == A_LEFT || s.r.align == A_JUST)
          && f->base - vshift(f, s.sty) <= lb[r]
@@ -2700,7 +2824,12 @@ typed(unsigned char c)
     if(s.sty & S_UNDER) {
       hline(x, top + f->under, w);
     }
-    dirty_px(ly[r], ly[r] + lh[r], x >= 4 ? (x - 4) >> 3 : 0, ((x + w + 8) >> 3) + 1);
+    {
+      short a = SX(x) - 4, b = SX(x + w) + 8;
+      if(b > 0) {
+        dirty_px(ly[r], ly[r] + lh[r], a > 0 ? a >> 3 : 0, (b >> 3) + 1);
+      }
+    }
     /* nothing else moves: the letter fits, the line keeps its first
        word (a longer one cannot go back up) and its height */
     if(ls[r] != NONE && ls[r] <= cur - 1 && (ls[r + 1] == NONE || ls[r + 1] > cur)) {
@@ -4277,6 +4406,7 @@ pr_count(void)
 static unsigned long pr_top;
 static struct st pr_topst;
 static unsigned long pr_sel;
+static unsigned short pr_hx;
 static void
 pr_begin(void)
 {
@@ -4288,11 +4418,15 @@ pr_begin(void)
   pr_topst = lst[0];
   pr_sel = sel;
   sel = NONE;
+  pr_hx = hx;
+  hx = vz = 0;                          /* printed a pixel a point */
 }
 static void
 pr_end(void)
 {
   sel = pr_sel;
+  hx = pr_hx;
+  vz = zx;
   view_from(pr_top, pr_topst);
 }
 
@@ -5033,6 +5167,9 @@ key(ctk_arch_key_t k)
   case 0x06:                            /* Ctrl-F: search and replace */
     find_dialog();
     break;
+  case 0x1d:                            /* Ctrl-]: the wide view and the narrow one */
+    zoom(!zx);
+    break;
   case CH_F4:                           /* the page dialog */
     sel_clear();
     pg_dialog();
@@ -5217,10 +5354,14 @@ shown:
    anywhere else takes a tab away; a click away from the marks sets a
    tab. */
 static void
-rpix(unsigned short x, unsigned char y)
+rpix(unsigned short x0, unsigned char y)
 {
-  if(x < pw && y < ch) {
-    rb[(x >> 3) * ch + y] |= 0x80 >> (x & 7);
+  short x = SX(x0);
+  unsigned char k;
+  for(k = 0; k <= vz; ++k, ++x) {       /* (the wide view: two pixels) */
+    if(x >= 0 && x < (short)pw && y < ch) {
+      rb[(x >> 3) * ch + y] |= 0x80 >> (x & 7);
+    }
   }
 }
 static void
@@ -5238,18 +5379,18 @@ ruler_draw(const struct ruler *r)
   for(i = 0; i < (unsigned short)wc * ch; ++i) {
     rb[i] = 0;
   }
-  for(x = r->left; x <= right && x < pw; ++x) {        /* the line */
-    if((x & 7) == 0 && x + 8 <= right) {
+  for(x = r->left > hx ? r->left : hx; x <= right && x < hx + (pw >> vz); ++x) {
+    if(vz == 0 && hx == 0 && (x & 7) == 0 && x + 8 <= right) {        /* the line */
       rb[(x >> 3) * ch + b] = 0xff;
       x += 7;
     } else {
       rpix(x, b);
     }
   }
-  for(x = 0; x <= pgw && x < pw; x += 8) {     /* the scale, as wide as the page: */
-    rvline(x, b - ((x & 31) ? 1 : 3), b);       /* every 8 pixels, longer every 32 */
+  for(x = hx; x <= pgw && x < hx + (pw >> vz); x += 8) {   /* the scale, as wide as the page: */
+    rvline(x, b - ((x & 31) ? 1 : 3), b);       /* every 8 points, longer every 32 */
   }
-  if(pgw < pw) {
+  if(SX(pgw) < (short)pw) {
     rvline(pgw, 0, b);                  /* the page's right edge */
   }
   for(k = 0; k < 4; ++k) {              /* left margin: a wedge pointing right */
@@ -5275,6 +5416,14 @@ ruler_draw(const struct ruler *r)
   shown = *r;
   shown_ok = 1;
   CTK_WIDGET_REDRAW(&rulerbar);
+}
+/* the ruler drawn again (the view moved sideways) */
+static void ruler_show(void);
+static void
+ruler_again(void)
+{
+  shown_ok = 0;
+  ruler_show();
 }
 /* the ruler of the cursor's paragraph */
 static void
@@ -5359,7 +5508,7 @@ ruler_click(unsigned short x, unsigned char y)
         if(near(x, TABPOS(*tp))) {      /* clicked on it again: left or decimal */
           *tp ^= TAB_DEC;
           said = *tp & TAB_DEC ? "Decimal tab" : "Left tab";
-        } else if(x > 0 && x < pw) {
+        } else if(x > 0 && x < pgw) {
           *tp = x | (*tp & TAB_DEC);
         }
       }
@@ -5415,6 +5564,7 @@ at_pointer(int *py, unsigned long *p)
   if(x < 0 || x >= (int)pw || y < 0) {
     return 0;
   }
+  x = (x >> vz) + hx;                   /* in points on the page */
   for(j = 0; j < nv && ls[j] != NONE; ++j) {
     if((unsigned short)y >= ly[j] && (unsigned short)y < ly[j] + lh[j]) {
       *p = at_x(j, (unsigned short)x);
@@ -5442,7 +5592,7 @@ click(void)
     return;
   }
   if(y < 0 && y >= -(int)ch) {          /* on the ruler */
-    ruler_click((unsigned short)x, (unsigned char)(y + ch));
+    ruler_click((unsigned short)((x >> vz) + hx), (unsigned char)(y + ch));
     return;
   }
   if(grab) {                            /* a tab taken off the ruler: gone */
@@ -5674,6 +5824,7 @@ file_menu(void)
   CTK_WIDGET_ADD(&fmenu, &m_new);
   CTK_WIDGET_ADD(&fmenu, &m_print);
   CTK_WIDGET_ADD(&fmenu, &m_pict);
+  CTK_WIDGET_ADD(&fmenu, &m_zoom);
   CTK_WIDGET_ADD(&fmenu, &m_back);
   fmsel = 0;
   CTK_WIDGET_FOCUS(&fmenu, &m_open);
@@ -5715,6 +5866,8 @@ file_item(struct ctk_button *b)
     pdfname[0] = 0;
     dialog = 5;
     filedlg_open("A picture (PNG, BMP, PBM)", "Put in", pdfname);
+  } else if(b == &m_zoom) {
+    key(0x1d);
   }
 }
 static void
@@ -5961,6 +6114,33 @@ EK_EVENTHANDLER(wp_eventhandler, ev, data)
   }
 }
 
+/* the wide view (1) or the narrow one: the fonts read again from their
+   other files, the text drawn again (laid out the same) */
+static void
+zoom(unsigned char z)
+{
+  unsigned char i;
+  if(pv_on) {
+    return;
+  }
+  for(i = 0; i < nfs; ++i) {
+    if(fs[i].strip != NULL) {
+      fmemfree(fs[i].strip);
+    }
+    fmemfree(fs[i].offs);
+  }
+  nfs = 0;
+  stripmem = 0;
+  for(i = 0; i < NFAM; ++i) {
+    nsizes[i] = 255;
+  }
+  zx = vz = z;
+  hx = 0;
+  xc_ok = 0;
+  draw_all();                           /* (the cursor and the ruler: after the key) */
+  shown_ok = 0;
+  message = z ? "Wide view" : "Narrow view";
+}
 /* arg: a file to open, or nothing */
 LOADER_INIT_FUNC(wp_init, arg)
 {
@@ -6003,6 +6183,10 @@ LOADER_INIT_FUNC(wp_init, arg)
     for(i = 0; i < NFAM; ++i) {
       nsizes[i] = 255;
     }
+    /* pixels twice as tall as wide or more (640 by 200: CGA, Tandy) and
+       a window wide enough: the wide view */
+    zx = vz = ch <= 8 && pw >= 512
+      && (unsigned short)ctk_draw_width() * 8 >= 3U * (ctk_draw_height() - ctk_gfx_bar) * ch;
     fields_now();
     filename[0] = 0;
     if(arg != NULL) {

@@ -38,6 +38,14 @@ their copyright lines) and may not use the Reserved Font Names
 | alciserf.wpf | 9, 10, 12, 14, 18, 24; bold 10, 12, 14 |
 | alcimono.wpf | 9, 10, 12, 14, 18; bold 10, 12, 14 |
 
+The `.wp2` files are the same fonts twice as wide, for the word
+processor's wide view on CGA's 640x200, whose pixels are about twice as
+tall as wide: made by `tools/wpfwide.py`, which doubles the pixels of
+the GEOS fonts and draws the letters of Alci Sans, Serif and Mono again
+from the Liberation fonts with FreeType at 144 by 72 dots an inch. Each
+letter is exactly twice as wide as in the `.wpf`. Same licences as the
+`.wpf` they come from.
+
 The release puts them in `/lib/ctk/`, next to `any.lib`, on the images
 with room for them (the hard disk image has them all), with the licence they come under
 (`apache.txt`, `ofl.txt`). Without them the
