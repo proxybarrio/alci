@@ -781,6 +781,42 @@ Done in this step:
   shadow under them and on the right, a pixel down and right of the
   box's sides (the light from the top left).
 
+## 3t. The text in pieces (plan, 2026-12-08)
+
+Every place in the text is a 32-bit number today (the whole document in
+memory, up to 384 KB). On the 8088 each sum, comparison and step on such
+a number costs several instructions: compiled with 16-bit places the
+program is 6.7 KB smaller (an upper bound: 58,502 bytes of code against
+51,773), and faster. A 16-bit place reaches 64 KB only, so the document
+goes in pieces, as geoWrite's on the C64: there each page is a record of
+at most 7 KB, the page being edited the only one in memory, the places
+in it 16-bit. Documents from elsewhere (RTF, .docx, text) of any length
+keep opening: they are cut in pieces as they are read and written back
+whole.
+
+The text is already in blocks of 2 KB. The plan:
+
+- P0 (done): the type `tpos` (`wpcore.h`) for every place in the text,
+  apart from the program's other 32-bit numbers (file offsets, sizes,
+  times, the PDF's numbers, the undo log's packed entries).
+- P1: places in the document (`dpos`, 32-bit) where they must outlive a
+  window: the page table, the undo log, search, the header and footer
+  views, printing. The window is the whole text: no change in behaviour.
+- P2: the window: the blocks the engine addresses, a run of the
+  document's blocks starting at `wbase`. When the cursor or the view
+  comes near its edge and there is more text, it moves by half its size
+  and every place it holds (cursor, selection, lines, x_of's memory,
+  the dialogs') is moved by the same amount. All blocks still in memory;
+  tools/wptest runs with a small window so that it moves often.
+- P3: `tpos` 16-bit, the window at most 60 KB. Size and speed measured
+  before and after.
+- P4: blocks out of the window written to a work file when memory is
+  short, so that a document larger than the memory opens on a 256 or 512
+  KB machine (today it must fit whole).
+- Open: a selection is limited to the window (Ctrl-A on a long text:
+  the whole document through the pieces, for copy and format); search
+  and replace walk the window through the document.
+
 ## 4. Licences
 
 - PC/GEOS code (Apache 2.0): logic rewritten in C, the file keeps the

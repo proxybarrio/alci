@@ -5,6 +5,11 @@
 #ifndef WPCORE_H
 #define WPCORE_H
 
+/* A place in the text, counted in bytes from its start (the type of
+   every text position, kept apart from the program's other numbers, so
+   that it can change: see docs/wp.md, the text in pieces) */
+typedef unsigned long tpos;
+
 /* The text: blocks of far memory taken from areas */
 #define BLK 2048                        /* a block of text */
 #define AREA 16384U                     /* far memory taken at a time */

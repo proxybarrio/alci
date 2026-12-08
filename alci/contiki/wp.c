@@ -168,11 +168,11 @@ static char __far *freelist;            /* free blocks, linked by their start */
 static char __far *blk[MAXBLK];         /* the text's blocks, in order */
 static unsigned short blen[MAXBLK];
 static unsigned short nblk;
-static unsigned long len;               /* the whole text */
+static tpos len;               /* the whole text */
 static unsigned char xc_ok;             /* x_of's memory (below) still good */
-static unsigned long pdirty = 0xffffffffUL;     /* the first change the pages have not seen */
+static tpos pdirty = 0xffffffffUL;     /* the first change the pages have not seen */
 static unsigned short cb;               /* the last block found */
-static unsigned long cbstart;           /* where it starts */
+static tpos cbstart;           /* where it starts */
 static unsigned char hf_on;             /* the text in the engine: 0 the text, 1 the header, 2 the footer */
 static struct hftext hf[2];
 static struct pic pics[MAXPIC];
@@ -282,7 +282,7 @@ start_text(void)
 }
 /* the block holding position p (p == len: the last one), *o: p in it */
 static unsigned short
-find(unsigned long p, unsigned short *o)
+find(tpos p, unsigned short *o)
 {
   while(p < cbstart) {
     --cb;
@@ -296,7 +296,7 @@ find(unsigned long p, unsigned short *o)
   return cb;
 }
 static unsigned char
-char_at(unsigned long p)
+char_at(tpos p)
 {
   unsigned short o, b;
   if(p >= cbstart && p - cbstart < blen[cb]) {
@@ -347,7 +347,7 @@ split(unsigned short b)
 static unsigned long __far *ulog;
 static unsigned short uhead, utail, utop;       /* the end, the oldest, the end of what can be redone */
 static unsigned char urec = 1, utyping, upend;  /* upend: a step begun, its mark not yet written */
-static unsigned long upcur;
+static tpos upcur;
 #define U_MARKAT(p) ((U_MARK << 30) | (p))
 /* the history forgotten (another text in the engine, a file read) */
 static void
@@ -379,7 +379,7 @@ u_add(unsigned long e)
   }
 }
 static unsigned char
-insert_at(unsigned long p, unsigned char c)
+insert_at(tpos p, unsigned char c)
 {
   unsigned short o, b;
   char __far *q;
@@ -404,10 +404,10 @@ insert_at(unsigned long p, unsigned char c)
   u_add(U_ENTRY(U_INS, c, p));
   return 1;
 }
-static void delete_at(unsigned long p);
+static void delete_at(tpos p);
 /* the byte at p written over with c */
 static void
-put_at(unsigned long p, unsigned char c)
+put_at(tpos p, unsigned char c)
 {
   unsigned short o, b = find(p, &o);
   u_add(U_ENTRY(U_PUT, blk[b][o] ^ c, p));
@@ -420,7 +420,7 @@ put_at(unsigned long p, unsigned char c)
 }
 /* n bytes put in at p, all or none (a code never left half in) */
 static unsigned char
-ins(unsigned long p, const unsigned char __far *a, unsigned char n)
+ins(tpos p, const unsigned char __far *a, unsigned char n)
 {
   unsigned char k;
   for(k = 0; k < n; ++k) {
@@ -434,7 +434,7 @@ ins(unsigned long p, const unsigned char __far *a, unsigned char n)
   return 1;
 }
 static void
-delete_at(unsigned long p)
+delete_at(tpos p)
 {
   unsigned short o, b, i, n;
   char __far *q;
@@ -470,7 +470,7 @@ delete_at(unsigned long p)
 static char __far *__far *svb;          /* the text's blocks aside */
 static unsigned short __far *svl;
 static unsigned short sv_nblk, sv_cb;
-static unsigned long sv_len, sv_cbstart;
+static tpos sv_len, sv_cbstart;
 /* header (w 1) or footer (w 2) into the engine, the text aside; 0: no memory */
 static unsigned char
 hf_swap_in(unsigned char w)
@@ -567,7 +567,7 @@ ruler_get(struct ruler *r, const unsigned char *a)
 /* the code (font or ruler) starting at p read into *s: its length, 0 if
    none starts there */
 static unsigned char
-code_at(unsigned long p, struct st *s)
+code_at(tpos p, struct st *s)
 {
   unsigned char c, a[RLEN], k;
   if(p >= len) {
@@ -595,13 +595,13 @@ code_at(unsigned long p, struct st *s)
 }
 /* a ruler code ends just before p */
 static unsigned char
-ruler_before(unsigned long p)
+ruler_before(tpos p)
 {
   return p >= RLEN && p <= len && char_at(p - 1) == END && char_at(p - RLEN) == RULER;
 }
 /* the code ending at p - 1 read into *s; 0 if p is not just after one */
 static unsigned char
-code_before(unsigned long p, struct st *s)
+code_before(tpos p, struct st *s)
 {
   if(p < CODE || p > len || char_at(p - 1) != END || char_at(p - CODE) != ESC) {
     return 0;
@@ -612,8 +612,8 @@ code_before(unsigned long p, struct st *s)
   return 1;
 }
 /* p moved out of a code it is inside, to the code's end */
-static unsigned long
-out_of_code(unsigned long p)
+static tpos
+out_of_code(tpos p)
 {
   unsigned char k, c;
   unsigned short o, b;
@@ -702,7 +702,7 @@ out_of_code(unsigned long p)
 /* the formatting in force at p: the last font code and the last ruler
    code before it */
 static struct st
-state_at(unsigned long p)
+state_at(tpos p)
 {
   struct st s = plain, t;
   unsigned char font = 0, rul = 0;
@@ -1686,14 +1686,14 @@ hline(unsigned short x0, unsigned short y, unsigned short w0)
 
 #define MAXL 64
 #define NONE 0xffffffffUL
-static unsigned long ls[MAXL + 1];      /* where each line starts */
+static tpos ls[MAXL + 1];      /* where each line starts */
 static struct st lst[MAXL + 1];         /* the formatting in force there */
 static unsigned short ly[MAXL + 1];     /* its top */
 static unsigned char lh[MAXL + 1], lb[MAXL + 1]; /* height, baseline */
 static unsigned short lx[MAXL + 1];     /* where its first letter goes */
 static unsigned short lq[MAXL + 1];     /* justified: pixels added to each space */
 static unsigned char lrm[MAXL + 1];     /* and one more to the first lrm spaces */
-static unsigned long ljl[MAXL + 1];     /* the spaces before this one */
+static tpos ljl[MAXL + 1];     /* the spaces before this one */
 static unsigned short lpy[MAXL + 1];    /* its place on its page */
 static unsigned short lpg[MAXL + 1];    /* its page, from 1 */
 static unsigned char lce[MAXL + 1];     /* its height without the gap */
@@ -1701,10 +1701,10 @@ static unsigned char lgp[MAXL + 1];     /* the gap above it (a new page) */
 static unsigned char lfb[MAXL + 1];     /* it ends with a page break */
 static unsigned short tpe, tpg;         /* the line above the view: where it ends on its page, */
 static unsigned char tfb;               /* its page, whether it ends with a page break */
-static void pg_note(unsigned short pg, unsigned long p, const struct st *st);
+static void pg_note(unsigned short pg, tpos p, const struct st *st);
 static unsigned char nv;                /* lines in the view, the last cut */
-static unsigned long cur;               /* the cursor */
-static unsigned long sel = NONE;        /* the selection's other end; NONE: none */
+static tpos cur;               /* the cursor */
+static tpos sel = NONE;        /* the selection's other end; NONE: none */
 static unsigned short want;             /* its x, kept going up and down */
 static unsigned short curx;
 static unsigned char curl;              /* its line */
@@ -1713,7 +1713,7 @@ static unsigned char cur_on;
 /* how wide the word after the tab at p is up to its decimal point (its
    last '.' or ','; none: the whole word), in the formatting t */
 static unsigned short
-dec_w(unsigned long p, struct st t)
+dec_w(tpos p, struct st t)
 {
   unsigned short w = 0, sep = 0xffff;
   unsigned char c, n, k;
@@ -1739,7 +1739,7 @@ dec_w(unsigned long p, struct st t)
    the ruler's, then every TABW from the left margin; a decimal stop puts
    the decimal point of the word after it there) */
 static unsigned char
-wid(struct fset *f, unsigned char c, unsigned short x, const struct st *t, unsigned long p)
+wid(struct fset *f, unsigned char c, unsigned short x, const struct st *t, tpos p)
 {
   const struct ruler *r = &t->r;
   if(c == '\t') {
@@ -1772,7 +1772,7 @@ wid(struct fset *f, unsigned char c, unsigned short x, const struct st *t, unsig
 /* s starts a paragraph: then the ruler code opening it, if any, read
    into *t; 1 if so */
 static unsigned char
-para_start(unsigned long s, struct st *t)
+para_start(tpos s, struct st *t)
 {
   if(s != 0 && (s > len || char_at(s - 1) != '\n')) {
     return 0;
@@ -1808,10 +1808,10 @@ read_code(unsigned short *b, unsigned short *o, struct st *s)
 }
 /* the line starting at s with formatting *s0 (s < len): where the next one
    would start; *s0 becomes the formatting there */
-static unsigned long
-line_end(unsigned long s, struct st *s0)
+static tpos
+line_end(tpos s, struct st *s0)
 {
-  unsigned long p = s, sp = NONE;
+  tpos p = s, sp = NONE;
   unsigned short x, o, b, right;
   unsigned char c;
   struct st st = *s0;
@@ -1838,7 +1838,7 @@ line_end(unsigned long s, struct st *s0)
       return p + 1;
     }
     if(ISCODE(c)) {                     /* a code: no width, another font */
-      unsigned long q = p;
+      tpos q = p;
       p += read_code(&b, &o, &st);
       f = get_set(&st);
       ++o;
@@ -1883,10 +1883,10 @@ line_end(unsigned long s, struct st *s0)
 }
 /* where the line after the one starting at s starts (NONE: no more lines;
    a line starts at len only after a new line); *s0 as line_end */
-static unsigned long
-next_start(unsigned long s, struct st *s0)
+static tpos
+next_start(tpos s, struct st *s0)
 {
-  unsigned long e;
+  tpos e;
   if(s == NONE || s >= len) {
     return NONE;
   }
@@ -1899,7 +1899,7 @@ next_start(unsigned long s, struct st *s0)
 /* the height of the line from s to e with formatting *t (moved on to
    its end), its ascent in *up; *pb: the line ends with a page break */
 static unsigned char
-line_h(unsigned long s, unsigned long e, struct st *t, unsigned char *upp, unsigned char *pb)
+line_h(tpos s, tpos e, struct st *t, unsigned char *upp, unsigned char *pb)
 {
   struct fset *f = get_set(t);
   short v0 = f ? f->h - f->base + vshift(f, t->sty) : 2;
@@ -1949,7 +1949,7 @@ line_h(unsigned long s, unsigned long e, struct st *t, unsigned char *upp, unsig
 static void
 measure(unsigned char j)
 {
-  unsigned long p = ls[j], e = ls[j + 1] == NONE ? len : ls[j + 1], last = 0;
+  tpos p = ls[j], e = ls[j + 1] == NONE ? len : ls[j + 1], last = 0;
   struct st t = lst[j];
   unsigned char first = p != NONE && para_start(p, &t);
   struct fset *f;
@@ -1994,7 +1994,7 @@ measure(unsigned char j)
     }
     c = blk[b][o];
     if(ISCODE(c)) {
-      unsigned long q = p;
+      tpos q = p;
       p += read_code(&b, &o, &t) - 1;
       f = get_set(&t);
       if(c == PIC) {
@@ -2038,7 +2038,7 @@ measure(unsigned char j)
    on as far as the text has been laid out; a change drops the pages from
    its paragraph on, to be found again when needed. */
 struct pgent {
-  unsigned long pos;
+  tpos pos;
   struct st st;
 };
 #define MAXPG 400
@@ -2047,7 +2047,7 @@ static unsigned short npg;              /* pages known */
 static void
 pg_fix(void)
 {
-  unsigned long q;
+  tpos q;
   if(pdirty == NONE) {
     return;
   }
@@ -2062,7 +2062,7 @@ pg_fix(void)
 }
 /* page pg starts at p with formatting *st (found while laying out) */
 static void
-pg_note(unsigned short pg, unsigned long p, const struct st *st)
+pg_note(unsigned short pg, tpos p, const struct st *st)
 {
   pg_fix();
   if(!hf_on && pgt != NULL && pg == npg + 1 && pg <= MAXPG && p > pgt[npg - 1].pos) {
@@ -2072,10 +2072,10 @@ pg_note(unsigned short pg, unsigned long p, const struct st *st)
   }
 }
 /* the start of the line holding position p (p < len) */
-static unsigned long
-line_start(unsigned long p, struct st *s0)
+static tpos
+line_start(tpos p, struct st *s0)
 {
-  unsigned long q = p, e;
+  tpos q = p, e;
   struct st s, t;
   while(q > 0 && char_at(q - 1) != '\n') {
     --q;                                /* the paragraph's start */
@@ -2095,11 +2095,11 @@ line_start(unsigned long p, struct st *s0)
    the line starting at s (or, with want, until page want starts): its
    page and its place on it */
 static void
-pg_walk(unsigned long s, unsigned short want, unsigned short *pg, unsigned short *py)
+pg_walk(tpos s, unsigned short want, unsigned short *pg, unsigned short *py)
 {
   unsigned char top = 0;
   unsigned short i, n, y = 0;
-  unsigned long p, e;
+  tpos p, e;
   struct st t, t2, t3;
   unsigned char h, up, pb, pbprev = 0;
   pg_fix();
@@ -2140,7 +2140,7 @@ pg_walk(unsigned long s, unsigned short want, unsigned short *pg, unsigned short
   (void)top;
 }
 /* where page n starts (the last page if there are fewer) */
-static unsigned long
+static tpos
 page_start(unsigned short n, struct st *st)
 {
   unsigned short pg, py;
@@ -2158,7 +2158,7 @@ page_start(unsigned short n, struct st *st)
   return pgt[n - 1].pos;
 }
 /* rows y0 .. y1 - 1, pixels xa .. xb - 1 inverted (the selection) */
-static unsigned short x_of(unsigned char j, unsigned long p, struct st *s);
+static unsigned short x_of(unsigned char j, tpos p, struct st *s);
 static void
 invert(unsigned short y0, unsigned short y1, unsigned short xa0, unsigned short xb0)
 {
@@ -2246,7 +2246,7 @@ pic_draw(unsigned short x, unsigned short y, unsigned short y0)
 static void
 draw_line(unsigned char j)
 {
-  unsigned long p, e;
+  tpos p, e;
   unsigned short x = lx[j], y0 = ly[j], y1 = ly[j] + lh[j], y, o, b, k;
   unsigned char c, old = 0, now = 0, nsp = 0;
   struct st s = lst[j];
@@ -2331,7 +2331,7 @@ draw_line(unsigned char j)
     }
   }
   if(sel != NONE && sel != cur) {        /* the selected part shown inverted */
-    unsigned long a = sel < cur ? sel : cur, b = sel < cur ? cur : sel;
+    tpos a = sel < cur ? sel : cur, b = sel < cur ? cur : sel;
     e = ls[j + 1] == NONE ? len : ls[j + 1];
     if(a < e && b > ls[j]) {
       unsigned short xa = a <= ls[j] ? lx[j] : x_of(j, a, NULL);
@@ -2394,7 +2394,7 @@ layout_from(unsigned char r, unsigned char first, unsigned char last)
 {
   unsigned char j, moved = 0, ended, oh, ob, orm, ofb, oce;
   unsigned short oy, ox, oq, ojl, opy, opg;
-  unsigned long e;
+  tpos e;
   struct st t;
   for(j = r; j < MAXL && ly[j] < ph; ++j) {
     if(ls[j] == NONE) {                 /* past the text: nothing below */
@@ -2472,7 +2472,7 @@ draw_all(void)
 }
 /* the view from the line starting at s, with formatting s0 */
 static void
-view_from(unsigned long s, struct st s0)
+view_from(tpos s, struct st s0)
 {
   ls[0] = s;
   lst[0] = s0;
@@ -2481,7 +2481,7 @@ view_from(unsigned long s, struct st s0)
 }
 /* the line of position p in the view, or 255 */
 static unsigned char
-row_of(unsigned long p)
+row_of(tpos p)
 {
   unsigned char j;
   for(j = 0; j < nv && ls[j] != NONE; ++j) {
@@ -2492,14 +2492,14 @@ row_of(unsigned long p)
   return 255;
 }
 /* x of position p in line j; *s: the formatting there */
-static unsigned long xc_ls, xc_p;       /* x_of's last walk: line, end */
+static tpos xc_ls, xc_p;       /* x_of's last walk: line, end */
 static unsigned short xc_x;
 static unsigned char xc_k;              /* the widened spaces passed */
 static struct st xc_s;
 static unsigned short
-x_of(unsigned char j, unsigned long p, struct st *s)
+x_of(unsigned char j, tpos p, struct st *s)
 {
-  unsigned long q = ls[j];
+  tpos q = ls[j];
   unsigned short x = lx[j];
   unsigned char k = 0, n;
   struct st t = lst[j];
@@ -2541,10 +2541,10 @@ x_of(unsigned char j, unsigned long p, struct st *s)
   return x;
 }
 /* the position in line j nearest to x */
-static unsigned long
+static tpos
 at_x(unsigned char j, unsigned short want_)
 {
-  unsigned long q = ls[j], e = ls[j + 1] == NONE ? len : ls[j + 1] - 1;
+  tpos q = ls[j], e = ls[j + 1] == NONE ? len : ls[j + 1] - 1;
   unsigned short x = lx[j], w;
   unsigned char k = 0, n;
   struct st t = lst[j];
@@ -2788,7 +2788,7 @@ tb_state(unsigned char *sty, unsigned char *al)
   /* (x_of's memory kept as it was: this walk may come between a change
      and the layout that follows it) */
   unsigned char ok = xc_ok, k = xc_k;
-  unsigned long ls0 = xc_ls, p0 = xc_p;
+  tpos ls0 = xc_ls, p0 = xc_p;
   unsigned short x0 = xc_x;
   struct st s0 = xc_s;
   x_of(curl, cur, &t);
@@ -3001,7 +3001,7 @@ cursor_show(void)
   r = row_of(cur);
   if(r == 255) {                        /* far away: the view from there */
     struct st s0;
-    unsigned long q = line_start(cur < len ? cur : (len ? len - 1 : 0), &s0);
+    tpos q = line_start(cur < len ? cur : (len ? len - 1 : 0), &s0);
     view_from(q, s0);
     r = row_of(cur);
     if(r == 255) {
@@ -3052,7 +3052,7 @@ shift_lines(unsigned char r, unsigned char n)
    now takes some of its words, the view starts with that line; 1 if so */
 /* a line starting at p starts inside a word (cut: too long for a line) */
 static unsigned char
-midword(unsigned long p)
+midword(tpos p)
 {
   unsigned char c;
   if(p == 0 || p == NONE || p > len) {
@@ -3070,7 +3070,7 @@ cut_top(void)
 static unsigned char
 top_moved(void)
 {
-  unsigned long t;
+  tpos t;
   struct st s0;
   if(ls[0] == 0 || ls[0] >= len || char_at(ls[0] - 1) == '\n') {
     return 0;
@@ -3097,7 +3097,7 @@ static void
 typed(unsigned char c)
 {
   unsigned char r = curl;
-  unsigned long e = ls[r + 1];
+  tpos e = ls[r + 1];
   unsigned short x = curx;
   struct st s;
   struct fset *f;
@@ -3167,7 +3167,7 @@ typed(unsigned char c)
 }
 /* n bytes at p taken out (p in the cursor's line or the line before) */
 static void
-erased(unsigned long p, unsigned char n)
+erased(tpos p, unsigned char n)
 {
   unsigned char r = row_of(p), j, nl;
   struct st s0;
@@ -3253,8 +3253,8 @@ change(struct st *x, unsigned char what, unsigned char v)
   }
 }
 /* p, or past the ruler that opens a paragraph there (a ruler stays first) */
-static unsigned long
-past_ruler(unsigned long p)
+static tpos
+past_ruler(tpos p)
 {
   if((p == 0 || char_at(p - 1) == '\n') && p < len && char_at(p) == RULER) {
     p += RLEN;
@@ -3316,7 +3316,7 @@ format(unsigned char what)
 /* Rulers. After a change that may reach far (a ruler set, paragraphs
    joined) the view is laid out again from its top. */
 static void
-refresh(unsigned long top)
+refresh(tpos top)
 {
   struct st s0;
   if(top >= len) {
@@ -3330,8 +3330,8 @@ refresh(unsigned long top)
   view_from(top, s0);
 }
 /* where the paragraph after the one holding p starts; NONE if none */
-static unsigned long
-para_after(unsigned long p)
+static tpos
+para_after(tpos p)
 {
   for(; p < len; ++p) {
     if(char_at(p) == '\n') {
@@ -3341,7 +3341,7 @@ para_after(unsigned long p)
   return NONE;
 }
 static unsigned char
-put_ruler(unsigned long p, const struct ruler *r)
+put_ruler(tpos p, const struct ruler *r)
 {
   unsigned char a[RLEN];
   struct st t;
@@ -3352,9 +3352,9 @@ put_ruler(unsigned long p, const struct ruler *r)
 /* the paragraphs after the one holding p keep ruler r: a copy of it opens
    the next paragraph unless that has its own; how many bytes went in */
 static unsigned char
-pin_next(unsigned long p, const struct ruler *r)
+pin_next(tpos p, const struct ruler *r)
 {
-  unsigned long n = para_after(p);
+  tpos n = para_after(p);
   if(n == NONE || (n < len && char_at(n) == RULER)) {
     return 0;
   }
@@ -3363,10 +3363,10 @@ pin_next(unsigned long p, const struct ruler *r)
 /* the new line at nl taken out, and the ruler opening the paragraph after
    it, which stays for the paragraphs after the joined one */
 static void
-join(unsigned long nl)
+join(tpos nl)
 {
   struct st t;
-  unsigned long top = ls[0];
+  tpos top = ls[0];
   unsigned char k;
   sel = NONE;
   code_at(nl + 1, &t);
@@ -3382,7 +3382,7 @@ join(unsigned long nl)
 static void
 set_ruler(const struct ruler *r)
 {
-  unsigned long q = cur, top = ls[0];
+  tpos q = cur, top = ls[0];
   struct st t;
   while(q > 0 && char_at(q - 1) != '\n') {
     --q;
@@ -3394,7 +3394,7 @@ set_ruler(const struct ruler *r)
     return;
   }
   {
-    unsigned long n = para_after(q);
+    tpos n = para_after(q);
     if(pin_next(q, &t.r) && n < top) {
       top += RLEN;
     }
@@ -3430,7 +3430,7 @@ static unsigned char __far *rich;       /* the copy with its codes */
 static unsigned short nrich, rich_ver;
 
 static unsigned char
-sel_range(unsigned long *a, unsigned long *b)
+sel_range(tpos *a, tpos *b)
 {
   if(sel == NONE || sel == cur) {
     return 0;
@@ -3441,10 +3441,10 @@ sel_range(unsigned long *a, unsigned long *b)
 }
 /* the lines from position p0 to p1 drawn again (the selection changed) */
 static void
-sel_redraw(unsigned long p0, unsigned long p1)
+sel_redraw(tpos p0, tpos p1)
 {
   unsigned char ra, rb, j;
-  unsigned long t;
+  tpos t;
   if(p0 > p1) {
     t = p0; p0 = p1; p1 = t;
   }
@@ -3466,7 +3466,7 @@ sel_redraw(unsigned long p0, unsigned long p1)
 static void
 sel_clear(void)
 {
-  unsigned long a, b;
+  tpos a, b;
   if(sel_range(&a, &b)) {
     sel = NONE;
     sel_redraw(a, b);
@@ -3475,7 +3475,7 @@ sel_clear(void)
 }
 /* the font in force at p (the code at p not counted) */
 static struct st
-font_at(unsigned long p)
+font_at(tpos p)
 {
   return state_at(p);
 }
@@ -3483,10 +3483,10 @@ font_at(unsigned long p)
    paragraphs after keep their rulers, a ruler left inside a paragraph
    goes */
 static void
-cut_part(unsigned long a, unsigned long b)
+cut_part(tpos a, tpos b)
 {
   struct st fb, fa, t;
-  unsigned long q, k;
+  tpos q, k;
   unsigned char c[CODE];
   fb = state_at(b);                     /* the font after the part */
   for(q = b; q > 0 && char_at(q - 1) != '\n'; --q) ;
@@ -3513,9 +3513,9 @@ cut_part(unsigned long a, unsigned long b)
   modified = 1;
 }
 static void
-cut_range(unsigned long a, unsigned long b)
+cut_range(tpos a, tpos b)
 {
-  unsigned long top = ls[0];
+  tpos top = ls[0];
   if(a >= b) {
     return;
   }
@@ -3528,7 +3528,7 @@ cut_range(unsigned long a, unsigned long b)
 static unsigned char
 cut_sel(void)
 {
-  unsigned long a, b;
+  tpos a, b;
   if(sel_range(&a, &b)) {
     cut_range(a, b);
     return 1;
@@ -3546,7 +3546,7 @@ type_over(unsigned char c)
 static unsigned char
 copy_sel(void)
 {
-  unsigned long a, b, p;
+  tpos a, b, p;
   unsigned short n = 0, m = 0;
   unsigned char __far *pl;
   struct st t;
@@ -3608,7 +3608,7 @@ paste(void)
   const unsigned char __far *src;
   unsigned short n, i = 0;
   unsigned char isrich, c, rulers = 0, cd[CODE];
-  unsigned long p, top = ls[0];
+  tpos p, top = ls[0];
   struct st fc, t, pr;
   cut_sel();
   isrich = rich != NULL && clip_version() == rich_ver;
@@ -3694,7 +3694,7 @@ full:
 static void
 format_sel(unsigned char what)
 {
-  unsigned long a, b, p, top = ls[0];
+  tpos a, b, p, top = ls[0];
   struct st sa, sb, t;
   unsigned char n, v, cd[CODE];
   if(!sel_range(&a, &b)) {
@@ -3755,7 +3755,7 @@ wordch(unsigned char c)
 }
 /* the letter before p, codes skipped; 0 if none */
 static unsigned char
-letter_before(unsigned long p)
+letter_before(tpos p)
 {
   while(p > 0) {
     unsigned char c = char_at(p - 1);
@@ -3768,7 +3768,7 @@ letter_before(unsigned long p)
 }
 /* the letter at p or after it, codes skipped; 0 if none */
 static unsigned char
-letter_at(unsigned long p)
+letter_at(tpos p)
 {
   struct st t;
   unsigned char n;
@@ -3778,8 +3778,8 @@ letter_at(unsigned long p)
   return p < len ? char_at(p) : 0;
 }
 /* the search word matched at p (a letter): where the match ends; NONE */
-static unsigned long
-match_at(unsigned long p, unsigned long e)
+static tpos
+match_at(tpos p, tpos e)
 {
   const unsigned char *w = (const unsigned char *)ftext;
   struct st t;
@@ -3799,12 +3799,12 @@ match_at(unsigned long p, unsigned long e)
   return p;
 }
 /* the next match from p on, before e: its start (NONE: none), *end */
-static unsigned long
-find_from(unsigned long p, unsigned long e, unsigned long *end)
+static tpos
+find_from(tpos p, tpos e, tpos *end)
 {
   struct st t;
   unsigned char n;
-  unsigned long m;
+  tpos m;
   if(ftext[0] == 0) {
     return NONE;
   }
@@ -3824,7 +3824,7 @@ find_from(unsigned long p, unsigned long e, unsigned long *end)
 }
 /* where the search goes: all the text, or the cursor's page */
 static void
-find_scope(unsigned long *s, unsigned long *e)
+find_scope(tpos *s, tpos *e)
 {
   *s = 0;
   *e = len;
@@ -3839,9 +3839,9 @@ find_scope(unsigned long *s, unsigned long *e)
 }
 /* the match a .. b shown selected */
 static void
-find_show(unsigned long a, unsigned long b)
+find_show(tpos a, tpos b)
 {
-  unsigned long top = ls[0];
+  tpos top = ls[0];
   cursor_off();
   sel = a;
   cur = b;
@@ -3855,7 +3855,7 @@ find_show(unsigned long a, unsigned long b)
 static unsigned char
 find_next(void)
 {
-  unsigned long s, e, a, b, from = cur;
+  tpos s, e, a, b, from = cur;
   find_scope(&s, &e);
   if(from < s || from > e) {
     from = s;
@@ -3872,8 +3872,8 @@ find_next(void)
   return 1;
 }
 /* the match a .. b replaced (no drawing); where the replacement ends */
-static unsigned long
-replace_at(unsigned long a, unsigned long b)
+static tpos
+replace_at(tpos a, tpos b)
 {
   unsigned char k;
   cut_part(a, b);
@@ -3888,7 +3888,7 @@ replace_at(unsigned long a, unsigned long b)
 static void
 find_replace(void)
 {
-  unsigned long a, b, m, top = ls[0];
+  tpos a, b, m, top = ls[0];
   if(sel_range(&a, &b) && find_from(a, b, &m) == a && m == b) {
     cursor_off();
     cur = replace_at(a, b);
@@ -3902,7 +3902,7 @@ static void
 find_all(void)
 {
   static char said[24];
-  unsigned long s, e, a, b, top = ls[0], first = NONE;
+  tpos s, e, a, b, top = ls[0], first = NONE;
   unsigned short n = 0;
   long d;
   char *q;
@@ -3910,7 +3910,7 @@ find_all(void)
   cursor_off();
   sel = NONE;
   for(a = s; (a = find_from(a, e, &b)) != NONE; ++n) {
-    unsigned long l0 = len;
+    tpos l0 = len;
     if(first == NONE) {
       first = a;
     }
@@ -3939,7 +3939,7 @@ find_all(void)
 static void
 find_dialog(void)
 {
-  unsigned long a, b;
+  tpos a, b;
   if(sel_range(&a, &b) && b - a <= FINDLEN) {     /* a short selection: the word to find */
     unsigned char k = 0;
     struct st t;
@@ -3992,7 +3992,7 @@ u_step(unsigned char typing)
 static void
 u_play(unsigned char back)
 {
-  unsigned long e, p, lo = NONE, c = cur, top = ls[0];
+  tpos e, p, lo = NONE, c = cur, top = ls[0];
   unsigned char t;
   upend = utyping = 0;
   if(ulog == NULL || (back ? uhead == utail : uhead == utop)) {
@@ -4046,7 +4046,7 @@ static void
 pic_put(unsigned char __far *bits, unsigned short w, unsigned char h)
 {
   unsigned char cd[CODE];
-  unsigned long a, b, top = ls[0];
+  tpos a, b, top = ls[0];
   if(npic == MAXPIC) {
     fmemfree(bits);
     message = "Too many pictures";
@@ -4090,7 +4090,7 @@ pages_reset(void)
    was left: its view, its cursor, its pages. A header has no pages: it
    lies in the page's top margin, the footer in its bottom one, as many
    lines as there is room for. */
-static unsigned long hv_cur, hv_top, hv_pdirty;
+static tpos hv_cur, hv_top, hv_pdirty;
 static struct st hv_topst;
 static unsigned short hv_npg, hv_pbh;
 static void
@@ -4413,7 +4413,7 @@ write_rtf(void)
 static void
 write_text(void)
 {
-  unsigned long p;
+  tpos p;
   unsigned char c, n, start = 1;
   struct st t = plain;
   for(p = 0; p < len; ++p) {
@@ -4463,7 +4463,7 @@ write_text(void)
 static void
 write_txt(void)
 {
-  unsigned long p;
+  tpos p;
   unsigned char c, n;
   struct st t;
   for(p = 0; p < len; ++p) {
@@ -4754,9 +4754,9 @@ pr_count(void)
   return n;
 }
 /* the view back as it was */
-static unsigned long pr_top;
+static tpos pr_top;
 static struct st pr_topst;
-static unsigned long pr_sel;
+static tpos pr_sel;
 static unsigned short pr_hx;
 static void
 pr_begin(void)
@@ -5091,7 +5091,7 @@ pdf_run(void)
 static void
 pdf_line(unsigned short y)
 {
-  unsigned long p = ls[0], e = ls[1] == NONE ? len : ls[1];
+  tpos p = ls[0], e = ls[1] == NONE ? len : ls[1];
   unsigned short x = lx[0], o, b, k;
   unsigned char c, nsp = 0;
   struct st s = lst[0];
@@ -5437,7 +5437,7 @@ static void
 key(ctk_arch_key_t k)
 {
   unsigned char r, keep = 0;
-  unsigned long a, b;
+  tpos a, b;
   struct st s;
   if(pv_on) {
     if(pv_key(k)) {
@@ -5457,7 +5457,7 @@ key(ctk_arch_key_t k)
     static const ctk_arch_key_t to[] = {
       CH_CURS_UP, CH_CURS_DOWN, CH_CURS_LEFT, CH_CURS_RIGHT, CH_HOME, CH_END
     };
-    unsigned long old = cur;
+    tpos old = cur;
     if(sel == NONE) {
       sel = cur;                        /* the selection starts here */
     }
@@ -5915,7 +5915,7 @@ ruler_click(unsigned short x, unsigned char y)
    moved it selects; on the ruler it takes and puts marks */
 static unsigned char dragging;
 static unsigned char
-at_pointer(int *py, unsigned long *p)
+at_pointer(int *py, tpos *p)
 {
   int y = (int)ctk_mouse_y() - (int)(window.y + 4) * ch;
   int x = (int)ctk_mouse_x() - (window.x + 1) * 8;
@@ -5941,7 +5941,7 @@ static void
 click(void)
 {
   int y;
-  unsigned long p;
+  tpos p;
   int x = (int)ctk_mouse_x() - (window.x + 1) * 8;
   unsigned char in;
   if(pv_on) {
@@ -5979,7 +5979,7 @@ static void
 drag(void)
 {
   int y;
-  unsigned long p, old = cur;
+  tpos p, old = cur;
   if(pv_on) {
     return;
   }
