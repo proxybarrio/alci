@@ -441,11 +441,16 @@ changed(tpos p)
   dcb = 0;
   dcbs = 0;
 }
+#define WCAP 0xff00U                    /* the window's length at most (a place is 16-bit) */
 static unsigned char
 insert_at(tpos p, unsigned char c)
 {
   unsigned short o, b;
   char __far *q;
+  if(len >= WCAP) {
+    message = "Memory full";
+    return 0;
+  }
   b = find(p, &o);
   if(blen[b] == BLK) {
     if(!split(b)) {
@@ -855,6 +860,7 @@ struct fset {
 };
 static struct fset fs[NSET];
 static unsigned char nfs;
+static struct fset *pin;                /* a set in use while others are asked for (wid) */
 static unsigned short clock_use, stripmem;
 
 /* font file fam: x.wpf, or x.wp2 or x.wp5 (last: 'f', '2' or '5') */
@@ -1176,10 +1182,10 @@ get_set(const struct st *s)
     p.sty = s->sty;
     return get_set(&p);
   }
-  if(nfs == NSET) {                     /* the oldest set goes */
-    f = &fs[0];
+  if(nfs == NSET) {                     /* the oldest set goes (not the one pinned) */
+    f = pin == fs ? &fs[1] : &fs[0];
     for(i = 1; i < nfs; ++i) {
-      if(fs[i].used < f->used) {
+      if(&fs[i] != pin && fs[i].used < f->used) {
         f = &fs[i];
       }
     }
@@ -1741,7 +1747,7 @@ hline(unsigned short x0, unsigned short y, unsigned short w0)
 /* Lines: the line table of the screen (geoWrite's) */
 
 #define MAXL 64
-#define NONE 0xffffffffUL
+#define NONE ((tpos)0xffff)          /* (no place: the window is shorter, WCAP) */
 static tpos ls[MAXL + 1];      /* where each line starts */
 static struct st lst[MAXL + 1];         /* the formatting in force there */
 static unsigned short ly[MAXL + 1];     /* its top */
@@ -1777,7 +1783,7 @@ static unsigned char cur_on;
    its start is kept (wst). Neighbouring small blocks are made one as it
    moves (the moves cut blocks). */
 #ifndef WMAX
-#define WMAX 61440UL
+#define WMAX 57344UL                    /* 56 KB: a key's changes keep it below WCAP */
 #endif
 static dpos wmax = WMAX;                /* the window's size, at most */
 static unsigned char wpark;             /* a walk going on: the view's places left alone */
@@ -2046,11 +2052,13 @@ w_start(dpos n)
    an edge of it with more text beyond. A selection too long for that is
    cut to what fits around the cursor. */
 #define WM (wmax / 4)
+static void view_from(tpos s, struct st s0);
 static void
 w_keep(void)
 {
   tpos lo = ls[0] != NONE && ls[0] < cur ? ls[0] : cur, hi = cur;
   dpos ds;
+  unsigned char short_;
   if(sel != NONE) {
     if(sel < lo) {
       lo = sel;
@@ -2062,17 +2070,23 @@ w_keep(void)
   if(hf_on || !((wbase && lo < WM) || (wafter && len - hi < WM) || len > wmax)) {
     return;
   }
+  /* (the view ran into the window's end: laid out again after, there is
+     more text below now; only with a window small for the screen) */
+  short_ = nv < MAXL && ls[nv] == NONE && wafter;
   ds = sel != NONE ? WD(sel) : DNONE;
   if(ds != DNONE && hi - lo <= wmax / 8 * 3) {
     w_move(WD(lo), WM);                 /* all of it, and the view */
     sel = (tpos)(ds - wbase);
-    return;
+  } else {
+    w_move(WD(cur), wmax / 2);
+    if(ds != DNONE) {                   /* what fits of it */
+      sel = ds < wbase + (wbase ? WM : 0) ? (wbase ? WM : 0)
+        : ds > WD(len) - (wafter ? WM : 0) ? len - (wafter ? WM : 0) : (tpos)(ds - wbase);
+      sel = out_of_code(sel);
+    }
   }
-  w_move(WD(cur), wmax / 2);
-  if(ds != DNONE) {                     /* what fits of it */
-    sel = ds < wbase + (wbase ? WM : 0) ? (wbase ? WM : 0)
-      : ds > WD(len) - (wafter ? WM : 0) ? len - (wafter ? WM : 0) : (tpos)(ds - wbase);
-    sel = out_of_code(sel);
+  if(short_ && ls[0] != NONE) {
+    view_from(ls[0], lst[0]);
   }
 }
 
@@ -2114,7 +2128,10 @@ wid(struct fset *f, unsigned char c, unsigned short x, const struct st *t, tpos 
       unsigned short s = TABPOS(r->tab[i]);
       if(s > x) {
         if(r->tab[i] & TAB_DEC) {
-          unsigned short d = dec_w(p, *t);
+          unsigned short d;
+          pin = f;                      /* (the caller goes on with f) */
+          d = dec_w(p, *t);
+          pin = NULL;
           s = s > x + d ? s - d : x + 1;
         }
         return s - x < 255 ? s - x : 255;
@@ -3396,30 +3413,12 @@ cursor_show(void)
 static void
 shift_lines(unsigned char r, unsigned char n)
 {
-#if defined(__ia16__)
-  /* the same in assembly: 32-bit compares cost the 8088 dearly in C, and
-     this runs at every key for every line slot */
-  unsigned short *q = (unsigned short *)&ls[r + 1];
-  unsigned short cnt = MAXL - r, clo = (unsigned short)cur, chi = (unsigned short)(cur >> 16);
-  if(r >= MAXL) {
-    return;
-  }
-  __asm__ volatile ("1:\tmov 2(%%bx),%%ax\n\tcmp %%dx,%%ax\n\tjb 3f\n\tja 2f\n\t"
-                    "cmpw %%di,(%%bx)\n\tjbe 3f\n"
-                    "2:\tcmp $0xffff,%%ax\n\tjne 4f\n\tcmpw $0xffff,(%%bx)\n\tje 3f\n"
-                    "4:\tadd %%si,(%%bx)\n\tadcw $0,2(%%bx)\n"
-                    "3:\tadd $4,%%bx\n\tloop 1b"
-                    : "+b" (q), "+c" (cnt)
-                    : "d" (chi), "D" (clo), "S" ((unsigned short)n)
-                    : "ax", "memory", "cc");
-#else
-  unsigned char j;
-  for(j = r + 1; j <= MAXL; ++j) {
-    if(ls[j] != NONE && ls[j] > cur) {
-      ls[j] += n;
+  tpos *q = &ls[r + 1], *e = &ls[MAXL + 1];
+  for(; q < e; ++q) {
+    if(*q != NONE && *q > cur) {
+      *q += n;
     }
   }
-#endif
 }
 /* after a change in the top line: if the line above it (off the screen)
    now takes some of its words, the view starts with that line; 1 if so */
@@ -3981,9 +3980,11 @@ paste(void)
   const unsigned char __far *src;
   unsigned short n, i = 0;
   unsigned char isrich, c, rulers = 0, cd[CODE];
-  tpos p, top = ls[0];
+  tpos p;
+  dpos top;
   struct st fc, t, pr;
   cut_sel();
+  top = WD(ls[0]);
   isrich = rich != NULL && clip_version() == rich_ver;
   if(isrich) {
     src = rich;
@@ -4015,6 +4016,11 @@ paste(void)
     p += CODE;
   }
   for(; i < n; ++i) {
+    if(len > wmax + BLK && !hf_on) {   /* a long paste: the window moves on with it */
+      dpos d = WD(p);
+      w_move(d, wmax / 2);
+      p = (tpos)(d - wbase);
+    }
     c = src[i];
     if(!isrich && c != '\n' && c != '\t' && c != PB && c < 32) {
       continue;                         /* plain text: no control bytes */
@@ -4055,12 +4061,12 @@ paste(void)
   cur = p;
   sel = NONE;
   modified = 1;
-  refresh(top);
+  refresh(w_in(top, cur));
   return;
 full:
   message = "Memory full";
   cur = p;
-  refresh(top);
+  refresh(w_in(top, cur));
 }
 /* a style, font or size given to the whole selection: the codes inside
    changed in place, one at its start, one at its end for what follows */

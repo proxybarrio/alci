@@ -32,17 +32,17 @@ window_bad(int step)
   return 0;
 }
 static dpos lastbase, wsmall = WMAX;
-/* the window made the whole document (to compare texts) */
+/* the window as large as it gets (to compare with a small one) */
 static void
 whole(void)
 {
-  wmax = 0x7fffffffUL;
+  wmax = WMAX;
   if (!hf_on) w_move(WD(cur), wmax / 2);
 }
 static int
 check(int step)
 {
-  static unsigned long sls[MAXL + 1]; static struct st slst[MAXL + 1];
+  static tpos sls[MAXL + 1]; static struct st slst[MAXL + 1];
   static unsigned short sly[MAXL + 1], spy[MAXL + 1], spg[MAXL + 1]; static unsigned char slh[MAXL + 1], slb[MAXL + 1];
   static unsigned char mine[90 * 480], fresh[90 * 480], sink[480];
   unsigned char snv = nv, scur_on = cur_on, scurl = curl, j, *keepink = ink;
@@ -75,24 +75,24 @@ check(int step)
     npg = 1; pdirty = DNONE;
     for (jj = 0; jj < nv; ++jj) {
       pg_walk(WD(ls[jj]), 0, &pg, &py);
-      if (pg != lpg[jj] || py != lpy[jj]) { printf("step %d: line %d (%lu): page %u at %u, from scratch %u at %u\n", step, jj, ls[jj], lpg[jj], lpy[jj], pg, py); return 1; }
+      if (pg != lpg[jj] || py != lpy[jj]) { printf("step %d: line %d (%lu): page %u at %u, from scratch %u at %u\n", step, jj, (unsigned long)(ls[jj]), lpg[jj], lpy[jj], pg, py); return 1; }
     }
     memcpy(pgt, save, sizeof(save)); npg = keepn; pdirty = kd;
     tpe = a1; tpg = a2; tfb = a3;
   }
-  if (out_of_code(cur) != cur) { printf("step %d: cursor %lu inside a code\n", step, cur); return 1; }
+  if (out_of_code(cur) != cur) { printf("step %d: cursor %lu inside a code\n", step, (unsigned long)(cur)); return 1; }
   if (window_bad(step)) return 1;
   bm = fresh; ink = sink;
   view_from(sls[0], slst[0]);
   for (j = 0; j < snv; ++j) {
     if (lpy[j] != spy[j] || lpg[j] != spg[j]) {
-      printf("step %d: line %d (start %lu): page %u/%u at %u/%u (len %lu cur %lu)\n", step, j, ls[j], spg[j], lpg[j], spy[j], lpy[j], len, cur);
+      printf("step %d: line %d (start %lu): page %u/%u at %u/%u (len %lu cur %lu)\n", step, j, (unsigned long)(ls[j]), spg[j], lpg[j], spy[j], lpy[j], (unsigned long)(len), (unsigned long)(cur));
       return 1;
     }
     if (ls[j] != sls[j] || !st_eq(&lst[j], &slst[j]) || ly[j] != sly[j] || lh[j] != slh[j] || lb[j] != slb[j]) {
       printf("step %d: line %d: start %lu/%lu y %u/%u h %u/%u (len %lu cur %lu nv %d/%d)\n", step, j,
-             sls[j], ls[j], sly[j], ly[j], slh[j], lh[j], len, cur, snv, nv);
-      if (getenv("WPDBG")) { unsigned char i2; for (i2 = 0; i2 <= snv; ++i2) printf("  %d: mine %lu fresh %lu\n", i2, sls[i2], ls[i2]);
+             (unsigned long)(sls[j]), (unsigned long)(ls[j]), sly[j], ly[j], slh[j], lh[j], (unsigned long)(len), (unsigned long)(cur), snv, nv);
+      if (getenv("WPDBG")) { unsigned char i2; for (i2 = 0; i2 <= snv; ++i2) printf("  %d: mine %lu fresh %lu\n", i2, (unsigned long)(sls[i2]), (unsigned long)(ls[i2]));
         { unsigned long q; for (q = ls[0]; q < ls[0] + 300 && q < len; ++q) { unsigned char c = char_at(q); if (c < 32 || c > 126) printf("\\%x", c); else putchar(c);} printf("\n"); } }
       return 1;
     }
@@ -100,8 +100,8 @@ check(int step)
   if (nv != snv) { printf("step %d: nv %d, fresh %d\n", step, snv, nv); return 1; }
   if (memcmp(mine, fresh, n)) {
     for (y = 0; y < ph; ++y) if (memcmp(mine + y * wc, fresh + y * wc, wc)) break;
-    printf("step %d: canvas differs from row %u (line?) cur %lu len %lu\n", step, y, cur, len);
-    for (j = 0; j < nv; ++j) printf("  line %d y %u h %u start %lu\n", j, ly[j], lh[j], ls[j]);
+    printf("step %d: canvas differs from row %u (line?) cur %lu len %lu\n", step, y, (unsigned long)(cur), (unsigned long)(len));
+    for (j = 0; j < nv; ++j) printf("  line %d y %u h %u start %lu\n", j, ly[j], lh[j], (unsigned long)(ls[j]));
     { unsigned long q; printf("  text: "); for (q = 0; q < len; ++q) { unsigned char c = char_at(q); if (c == ESC) printf("<"); else if (c == END) printf(">"); else if (c < 32) printf("\\%d", c); else putchar(c);} printf("\n"); }
     { unsigned short x, yy; for (yy = y; yy < y + 12 && yy < ph; ++yy) { printf("  %3u mine : ", yy); for (x = 0; x < wc; ++x) printf("%02x", mine[yy*wc+x]); printf("\n      fresh: "); for (x = 0; x < wc; ++x) printf("%02x", fresh[yy*wc+x]); printf("\n"); } }
     return 1;
@@ -114,22 +114,34 @@ check(int step)
   return 0;
 }
 
+/* code_at in the whole document (the window aside) */
+static unsigned char
+dcode_at(dpos p, struct st *s)
+{
+  unsigned char c, a[RLEN], k;
+  if (p >= DLEN) return 0;
+  c = d_at(p);
+  if (c == PIC && p + CODE <= DLEN && d_at(p + CODE - 1) == END) { pic_n = (d_at(p + 1) - 32) << 6 | (d_at(p + 2) - 32); return CODE; }
+  if (c == ESC && p + CODE <= DLEN && d_at(p + CODE - 1) == END) { s->fam = d_at(p + 1) - 32; s->pt = d_at(p + 2) - 32; s->sty = d_at(p + 3) - 64; return CODE; }
+  if (c == RULER && p + RLEN <= DLEN && d_at(p + RLEN - 1) == END) { for (k = 0; k < RLEN - 2; ++k) a[k] = d_at(p + 1 + k); ruler_get(&s->r, a); return RLEN; }
+  return 0;
+}
 /* what the text says, letter by letter: the letter, its font, its ruler */
 struct sg { unsigned char c, fam, pt, sty; struct ruler r; };
 static struct sg *
 signature(unsigned long *n)
 {
-  struct sg *a = malloc(sizeof(*a) * (len + 1));
+  struct sg *a = malloc(sizeof(*a) * (DLEN + 1));
   unsigned long p, k = 0; unsigned char m; struct st t = plain;
-  for (p = 0; p < len; ++p) {
-    if ((m = code_at(p, &t)) != 0) {
-      if (char_at(p) == PIC && pic_n < npic) {   /* a picture: its size and a sum of its bits */
+  for (p = 0; p < DLEN; ++p) {
+    if ((m = dcode_at(p, &t)) != 0) {
+      if (d_at(p) == PIC && pic_n < npic) {   /* a picture: its size and a sum of its bits */
         struct pic *q = &pics[pic_n]; unsigned i, sum = 0;
         for (i = 0; i < ((q->w + 7) / 8) * q->h; ++i) sum = sum * 31 + q->bits[i];
         a[k].c = PIC; a[k].fam = q->w; a[k].pt = q->h; a[k].sty = sum; a[k].r = t.r; ++k;
       }
       p += m - 1; continue; }
-    a[k].c = char_at(p); a[k].fam = t.fam; a[k].pt = t.pt; a[k].sty = t.sty; a[k].r = t.r; ++k;
+    a[k].c = d_at(p); a[k].fam = t.fam; a[k].pt = t.pt; a[k].sty = t.sty; a[k].r = t.r; ++k;
   }
   *n = k;
   return a;
@@ -160,13 +172,11 @@ roundtrip(int seed)
   tp = titlepg = seed & 1; p1 = pg1 = 1 + seed % 3;
   strcpy(filename, "/tmp/wptest.rtf"); rtf = 1; store();      /* (saved through the window) */
   if (window_bad(99997)) return 1;
-  whole();
   a = signature(&n1);
   wmax = wsmall;
   load(filename);                       /* (read into the window) */
   if (window_bad(99998)) return 1;
   if (!rtf) { printf("seed %d: not read as RTF\n", seed); return 1; }
-  whole();
   b = signature(&n2);
   if (titlepg != tp || pg1 != p1) { printf("seed %d: title page %d/%d, first number %u/%u\n", seed, tp, titlepg, p1, pg1); return 1; }
   for (i = 0; i < 2; ++i) if (same_hf(seed, h, hn, i)) return 1;
@@ -182,9 +192,12 @@ roundtrip(int seed)
   free(a); free(b);
   if (n1 != n2) return 1;
   /* everything copied and pasted at the end: the same letters twice, in the same fonts */
-  if (DLEN > 60000) return check(99999);        /* (more than a copy takes) */
+  if (DLEN > 28000) return check(99999);        /* (more than a copy takes, twice) */
   a = signature(&n1);
-  key(0x01); key(0x03); sel = NONE; cur = len; key(0x16);
+  whole();                              /* (all of it in the window: selected whole) */
+  key(0x01); key(0x03); sel = NONE;
+  wmax = wsmall;                        /* pasted at the end, through a small window */
+  cur = w_at(DLEN); key(0x16);
   b = signature(&n2);
   if (n2 != 2 * n1) { printf("seed %d: pasted %lu letters to %lu\n", seed, n1, n2); return 1; }
   for (i = 0; i < n2; ++i) {
@@ -219,7 +232,7 @@ main(int argc, char **argv)
     FILE *o; unsigned long p;
     load(getenv("WPLOAD"));
     o = fopen("/tmp/wpview.pbm", "wb"); fprintf(o, "P4\n%u %u\n", wc * 8, ph); fwrite(bm, wc, ph, o); fclose(o);
-    printf("%s, %lu bytes, rtf %d, header %u footer %u, title %d first %u\n", message ? message : "read", len, rtf, hf_len(0), hf_len(1), titlepg, pg1);
+    printf("%s, %lu bytes, rtf %d, header %u footer %u, title %d first %u\n", message ? message : "read", (unsigned long)(len), rtf, hf_len(0), hf_len(1), titlepg, pg1);
     for (p = 0; p < len && p < 600; ++p) { unsigned char c = char_at(p); if (c < 32 && c != '\n') printf("<%x>", c); else putchar(c); }
     printf("\n");
     if (getenv("WPPIC")) {              /* a picture put in at the cursor: a ring */
@@ -272,7 +285,8 @@ main(int argc, char **argv)
     if (getenv("WPBIG") && rand() % 200 == 0) {      /* a long way through the text */
       int j, m = 5 + rand() % 30; unsigned short kk = rand() % 3 ? CH_PGDN : CH_PGUP;
       if (rand() % 4 == 0) kk = rand() & 1 ? CH_F8 : CH_F7;
-      for (j = 0; j < m; ++j) { key(kk); if (check(i)) { printf("seed %d after a long way (%u)\n", seed, kk); return 1; } }
+      for (j = 0; j < m; ++j) { if (getenv("WPLW")) printf("long way %d/%d: cur %lu top %lu nv %d len %lu wafter %lu\n", j, m, (unsigned long)cur, (unsigned long)ls[0], nv, (unsigned long)len, wafter);
+        key(kk); if (check(i)) { printf("seed %d after a long way (%u)\n", seed, kk); return 1; } }
     }
     if (r < 50) k = "abcdefghij klmnop qrstuvwxyz ABC.,WMi"[rand() % 37];
     else if (r < 52) k = (unsigned char)"\xe0\xe8\xe9\xec\xf2\xf9\xc8\xe7\xf1\xa3\xb0\xdf"[rand() % 12];
@@ -309,19 +323,19 @@ main(int argc, char **argv)
       for (j = 0; j < m; ++j) rtext[j] = lt[rand() % 11]; rtext[m] = 0;
       fwhole = rand() % 3 == 0; fpage = rand() % 3 == 0;
       cursor_off();
-      if (getenv("WPF")) printf("step %d: find op %d \"%s\" -> \"%s\" whole %d page %d sel %lu cur %lu\n", i, q, ftext, rtext, fwhole, fpage, sel, cur);
+      if (getenv("WPF")) printf("step %d: find op %d \"%s\" -> \"%s\" whole %d page %d sel %lu cur %lu\n", i, q, ftext, rtext, fwhole, fpage, (unsigned long)(sel), (unsigned long)(cur));
       { int got = 0; if (q == 0) got = find_next(); else if (q == 1) find_replace(); else find_all(); if (!got && q == 0) q = 3; }
       if (q == 0 && sel != NONE) {      /* what is selected is the word */
         unsigned long p, j = 0; struct st t; unsigned char m;
         for (p = sel; p < cur; ++p) { if ((m = code_at(p, &t)) != 0) { p += m - 1; continue; }
           if (lower(char_at(p)) != lower(ftext[j++])) break; }
-        if (p != cur || ftext[j]) { printf("step %d: found %lu..%lu is not \"%s\"\n", i, sel, cur, ftext); return 1; }
+        if (p != cur || ftext[j]) { printf("step %d: found %lu..%lu is not \"%s\"\n", i, (unsigned long)(sel), (unsigned long)(cur), ftext); return 1; }
         if (fwhole && (wordch(letter_before(sel)) || wordch(letter_at(cur)))) { printf("step %d: not a whole word\n", i); return 1; }
       }
       cursor_show(); cursor_off(); k = 0;
-      if (cur > len) { printf("step %d: cursor %lu past %lu\n", i, cur, len); return 1; }
+      if (cur > len) { printf("step %d: cursor %lu past %lu\n", i, (unsigned long)(cur), (unsigned long)(len)); return 1; }
     }
-    if (getenv("WPK") && i >= atoi(getenv("WPK"))) printf("step %d: key %u cur %lu len %lu hf %d at %lu of %lu\n", i, k, cur, len, hf_on, wbase, DLEN);
+    if (getenv("WPK") && i >= atoi(getenv("WPK"))) printf("step %d: key %u cur %lu len %lu hf %d at %lu of %lu\n", i, k, (unsigned long)(cur), (unsigned long)(len), hf_on, wbase, DLEN);
     if (k == 2004) {                    /* a picture, made up */
       unsigned short w = 1 + rand() % 120, h = 1 + rand() % 60, bw = (w + 7) / 8, j;
       unsigned char *b = malloc(bw * h);
@@ -333,7 +347,7 @@ main(int argc, char **argv)
       static const unsigned short ak[] = {CH_ENTER, CH_DEL, CH_DELFWD, 0x02, 0x16, 0x18, CH_TAB, 'x', 0x05, 0x10, 0x07, CH_F2};
       unsigned long n0 = DLEN, n1, j; unsigned char *t0 = malloc(DLEN + 1), *t1;
       for (j = 0; j < DLEN; ++j) t0[j] = d_at(j);
-      { int a = ak[rand() % 12]; if (getenv("WPU")) printf("step %d: action %d, before len %lu cur %lu sel %lu hf %d utyping %d upend %d\n", i, a, len, cur, sel, hf_on, utyping, upend); utyping = 0; key(a); }
+      { int a = ak[rand() % 12]; if (getenv("WPU")) printf("step %d: action %d, before len %lu cur %lu sel %lu hf %d utyping %d upend %d\n", i, a, (unsigned long)(len), (unsigned long)(cur), (unsigned long)(sel), hf_on, utyping, upend); utyping = 0; key(a); }
       n1 = DLEN; t1 = malloc(DLEN + 1); for (j = 0; j < DLEN; ++j) t1[j] = d_at(j);
       if (n1 != n0 || memcmp(t0, t1, n0)) {
         key(0x1a);
@@ -360,20 +374,20 @@ main(int argc, char **argv)
     }
     if (getenv("WPDBG") && i == atoi(getenv("WPDBG"))) {
       unsigned long q; unsigned char jj;
-      printf("before key %u: cur %lu len %lu curl %d hf %d\n", k, cur, len, curl, hf_on);
+      printf("before key %u: cur %lu len %lu curl %d hf %d\n", k, (unsigned long)(cur), (unsigned long)(len), curl, hf_on);
       { unsigned short yy; for (yy = 130; yy < ph; ++yy) { unsigned short x, b = 0; for (x = 0; x < wc; ++x) if (bm[yy*wc+x]) b = x + 1; printf("  row %u ink %u real %u\n", yy, ink[yy], b); } }
       printf(" top: pe %u pg %u fb %u; pages %u\n", tpe, tpg, tfb, npg);
-      for (jj = 0; jj < nv + 1; ++jj) printf(" ls[%d]=%lu lx %u py %u pg %u ce %u gap %u fb %u\n", jj, ls[jj], lx[jj], lpy[jj], lpg[jj], lce[jj], lgp[jj], lfb[jj]);
+      for (jj = 0; jj < nv + 1; ++jj) printf(" ls[%d]=%lu lx %u py %u pg %u ce %u gap %u fb %u\n", jj, (unsigned long)(ls[jj]), lx[jj], lpy[jj], lpg[jj], lce[jj], lgp[jj], lfb[jj]);
       for (q = ls[0]; q < cur + 60 && q < len; ++q) { unsigned char c = char_at(q); if (q == cur) printf("|"); if (c < 32 || c > 126) printf("\\%x", c); else putchar(c); }
       printf("\n");
     }
-    if (getenv("WPHF") && (k == CH_F9 || k == CH_F10)) { unsigned long q, nf = 0; for (q = 0; q < len; ++q) nf += ISFIELD(char_at(q)); printf("step %d: F%d (in %d, fields %lu, top %lu)\n", i, k == CH_F9 ? 9 : 10, hf_on, nf, ls[0]); }
+    if (getenv("WPHF") && (k == CH_F9 || k == CH_F10)) { unsigned long q, nf = 0; for (q = 0; q < len; ++q) nf += ISFIELD(char_at(q)); printf("step %d: F%d (in %d, fields %lu, top %lu)\n", i, k == CH_F9 ? 9 : 10, hf_on, nf, (unsigned long)(ls[0])); }
     if (!(getenv("WPNOHF") && (k == CH_F9 || k == CH_F10))) key(k);
     if (getenv("WPDBG") && i == atoi(getenv("WPDBG"))) {
       unsigned char jj;
       printf("after: top: pe %u pg %u fb %u; nv %d\n", tpe, tpg, tfb, nv);
       { unsigned short yy; for (yy = 130; yy < ph; ++yy) { unsigned short x, b = 0; for (x = 0; x < wc; ++x) if (bm[yy*wc+x]) b = x + 1; printf("  row %u ink %u real %u\n", yy, ink[yy], b); } }
-      for (jj = 0; jj < nv + 1; ++jj) printf(" ls[%d]=%lu ly %u py %u pg %u ce %u gap %u fb %u\n", jj, ls[jj], ly[jj], lpy[jj], lpg[jj], lce[jj], lgp[jj], lfb[jj]);
+      for (jj = 0; jj < nv + 1; ++jj) printf(" ls[%d]=%lu ly %u py %u pg %u ce %u gap %u fb %u\n", jj, (unsigned long)(ls[jj]), ly[jj], lpy[jj], lpg[jj], lce[jj], lgp[jj], lfb[jj]);
     }
     if (check(i)) { printf("seed %d after key %u\n", seed, k); return 1; }
     if (wbase != lastbase) { ++wmoves; lastbase = wbase; }
@@ -395,6 +409,6 @@ main(int argc, char **argv)
     if (system("cmp -s /tmp/wptest.pdf /tmp/wptest2.pdf") != 0) { printf("seed %d: PDF through the window differs\n", seed); return 1; }
     if (system("cmp -s /tmp/wptest1.rtf /tmp/wptest2.rtf") != 0) { printf("seed %d: RTF through the window differs\n", seed); return 1; }
   }
-  printf("seed %d ok, len %lu blocks %u sets %u, header %u footer %u, view %s, sideways %lu\n", seed, len, nblk, nfs, hf_len(0), hf_len(1), zx ? "wide" : znar == 5 ? "narrow 1.25" : "narrow", hmoves);
+  printf("seed %d ok, len %lu blocks %u sets %u, header %u footer %u, view %s, sideways %lu\n", seed, (unsigned long)(len), nblk, nfs, hf_len(0), hf_len(1), zx ? "wide" : znar == 5 ? "narrow 1.25" : "narrow", hmoves);
   return 0;
 }

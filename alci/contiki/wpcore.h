@@ -5,10 +5,10 @@
 #ifndef WPCORE_H
 #define WPCORE_H
 
-/* A place in the text, counted in bytes from its start (the type of
-   every text position, kept apart from the program's other numbers, so
-   that it can change: see docs/wp.md, the text in pieces) */
-typedef unsigned long tpos;
+/* A place in the text in the engine, counted in bytes from the start of
+   the window it works in (docs/wp.md, the text in pieces): 16-bit, the
+   window is at most WCAP bytes; 0xffff is no place (NONE) */
+typedef unsigned short tpos;
 /* A place in the whole document (the text in the engine is a window on
    it): what must outlive a move of the window (the page table, undo,
    search, printing) */
