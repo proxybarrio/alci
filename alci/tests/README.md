@@ -31,6 +31,8 @@ measured separately on MartyPC (`alci/scripts`).
   Needs 86Box 7.0 built with `-DAUTOMATION=ON` (`B86`) and the
   86Box ROM set (`R86`), see `alci/scripts/setup.sh`.
 
+- `wpcmp/`: Alci Write and os8088's word processors timed on the 86Box
+  XT from the key to the screen (`wpcmp/README.md`, `docs/wp-os8088.md`).
 - `EMSKB=<kb>` (and `EMSFRAME=E0000|D0000`) for `t86.py` and `st86.py`: adds
   a Lo-tech EMS board at port 260h (B3).
   `EMSCARD=ev159|rampage|iab` gives instead an Everex EV-159, AST RAMpage/XT

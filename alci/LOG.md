@@ -616,3 +616,13 @@
 - Release images rebuilt: the 256 KB kernel unchanged (76,541 bytes, at
   its ceiling); disk 1 of the 720K set unchanged (52 KB free); disk 2
   21 -> 18 KB free, disk 3 34 -> 30 KB, 1.2M 23 -> 17 KB, 1.44M 19 -> 14 KB.
+- Alci Write compared with os8088's three word processors (WORD, SCRIBE,
+  CWORD) on the 86Box XT: functions, screen controls, file exchange and
+  times taken on the screen (`docs/wp-os8088.md`, scripts in
+  `tests/wpcmp/`). Found in Alci Write, there before the text in pieces:
+  the second page down moves a line a second and leaves the last line
+  drawn many times; End, letters in the first paragraph, Enter and
+  Backspace at the start take 0.7 to 7 s (`ctk -Bw` does not reach these
+  cases). WORD and SCRIBE show the names of Alci Write's RTF font table as
+  text; os8088's `.DOC` is not read. Next steps in that order in `wp.md`
+  3u and `TASKS.md` D8.

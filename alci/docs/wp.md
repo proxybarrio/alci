@@ -931,6 +931,29 @@ Still open:
   be read back), the window is left empty and the program says "Memory
   full".
 
+## 3u. Timed on the screen, against os8088 (2026-12-08)
+
+Alci Write was timed against os8088's word processors on the 86Box XT
+(`alci/docs/wp-os8088.md`, scripts in `alci/tests/wpcmp/`), from the key to
+the screen. That found what `ctk -Bw` does not see, the same on the image
+from before the text in pieces (P0):
+
+- The second page down from the start of a text moves the view one line
+  at a time, about one a second, for some 11 s, and leaves copies of the
+  last line drawn over each other below the text. Page up the same.
+- End at a line's end, after two pages down: 4.7 s before anything
+  changes.
+- A letter in the text's first paragraph: 0.7 to 1.2 s. Enter or
+  Backspace there: 6.3 to 7 s.
+- On the seventh line of the first screen, with nothing changed before,
+  a letter takes 64 to 74 ms, as `ctk -Bw` says.
+
+Next, in this order (the reasons in `wp-os8088.md`): these faults; the
+font table in RTF written so os8088's WORD and SCRIBE read it; Word 1 and
+2 `.DOC` read; a scroll bar; Edit and Format menus; line and column on
+the status line; pictures as `\wbitmap`; sort, renumber and table of
+contents; Font and Size as lists; printing; spelling.
+
 ## 4. Licences
 
 - PC/GEOS code (Apache 2.0): logic rewritten in C, the file keeps the
