@@ -944,7 +944,16 @@ load_bios_font(void)
 }
 #endif
 
-static unsigned char barfont;   /* 1: bar text (small font on 8-pixel cells) */
+static unsigned char barfont;   /* 1: bar text (small font on 8-pixel cells);
+                                   3: the same a row lower (two colours) */
+/* (ALCI) two colours: the small font a row lower in buttons and on the bar
+   at the bottom, a free pixel row between it and the line above */
+#if defined(MONO) && CH == 8
+static unsigned char cursy;             /* (the text cursor's row: below) */
+#define BARLOW (barfont == 3 || (barfont == 1 && ctk_gfx_bar && cursy == 0))
+#else
+#define BARLOW 0
+#endif
 /* (ALCI) a picture's cell drawn as a letter: code 0x80 is these rows */
 static const unsigned char *bitrows;
 /* (ALCI, D8) the part of a bitmap widget to draw (ctk_gfx_bitmap_part) */
@@ -972,6 +981,12 @@ glyph(unsigned char c)
 #if defined(MONO)
   /* two colours: the small Clean 6x6 font in the bars, as on the approved
      trial; the 8x8 font in the windows (four colours: 8x8 everywhere) */
+  if(BARLOW) {
+    /* a row lower (the font's rows 0 and 7 are empty) */
+    static unsigned char low[8];
+    memcpy(low + 1, font_bar[c - 32], 7);
+    return low;
+  }
   if(barfont) {
     return font_bar[c - 32];
   }
@@ -2746,6 +2761,9 @@ text_run(const char *s, unsigned char n, unsigned char fg)
 #endif
   unsigned char r;
   unsigned short seg = (unsigned short)((unsigned long)VRAM >> 16);
+  if(BARLOW) {
+    return 0;                           /* (the font a row lower: cell by cell) */
+  }
   for(r = 1; r < CH; ++r) {
     if(rowbg[r] != rowbg[0]) {
       return 0;                         /* bars and boxes: cell by cell */
@@ -4558,8 +4576,12 @@ static const unsigned char cap_box[2][8] = {
 #if defined(MONO)
 static const unsigned char cap_ef[2][8] = {
   {0xf0,0xf0,0xf0,0xf0,0xf0,0xf0,0xf0,0xff}, {0x0f,0x0f,0x0f,0x0f,0x0f,0x0f,0x0f,0xff}};
+/* (ALCI) two colours: the box a row lower (rows 1-7, the font with it), a
+   free pixel row between it and what is above (a title bar, a ruler) */
+static const unsigned char cap_boxm[2][8] = {
+  {0x00,0x07,0x08,0x08,0x08,0x08,0x08,0x07}, {0x00,0xe0,0x10,0x10,0x10,0x10,0x10,0xe0}};
 static const unsigned char cap_boxf[2][8] = {
-  {0x07,0x28,0x28,0x28,0x28,0x28,0x28,0x07}, {0xe0,0x14,0x14,0x14,0x14,0x14,0x14,0xe0}};
+  {0x00,0x07,0x28,0x28,0x28,0x28,0x28,0x07}, {0x00,0xe0,0x14,0x14,0x14,0x14,0x14,0xe0}};
 #else
 static void
 cap8(unsigned char cx, unsigned char cy, unsigned char right,
@@ -4630,7 +4652,7 @@ cap(unsigned char cx, unsigned char cy, unsigned char right,
 #if defined(MONO) && CH == 8
   /* brackets, a pill when focused; entries: side bars and a line under */
   {
-    const unsigned char (*pat)[8] = ring == 5 ? cap_boxf : ring == 4 ? cap_box :
+    const unsigned char (*pat)[8] = ring == 5 ? cap_boxf : ring == 4 ? cap_boxm :
       ring == 3 ? cap_ef : ring == 2 ? cap_e : cap_b;
     (void)r; (void)c; (void)f; (void)fill_b; (void)edge;
     blit_bytes(cx, cy, pat[right]);
@@ -4763,7 +4785,10 @@ button(unsigned char x, unsigned char y, const char *s, unsigned char len,
     }
   }
 #endif
-#if defined(MONO)
+#if defined(MONO) && CH == 8
+  rows_solid(C_PAPER);
+  rowbg[1] = rowbg[CH - 1] = C_INK;     /* the box, clear of the small font, */
+#elif defined(MONO)                     /* a row lower with it (cap_boxm) */
   rows_solid(C_PAPER);
   rowbg[0] = rowbg[CH - 1] = C_INK;     /* the box, clear of the small font */
 #elif defined(GFX_CGA4) && CGA4_BTN
@@ -4778,6 +4803,8 @@ button(unsigned char x, unsigned char y, const char *s, unsigned char len,
 #endif
 #if defined(GFX_CGA4) && CGA4_BTN == 2
   barfont = 2;                          /* the small font, as on two colours */
+#elif defined(MONO) && CH == 8
+  barfont = 3;                          /* the small font, a row lower */
 #else
   barfont = 1;
 #endif
@@ -5643,21 +5670,26 @@ bar_button(unsigned char x0, const char *t, unsigned char len,
       const unsigned char *g = glyph((unsigned char)t[i - 1]);
 #define BOLD(v) ((v) | ((v) >> 1))
 #endif
-      for(r = 0; r + pressed < CH; ++r) {
+      unsigned char lo = pressed;
+#if defined(MONO) && CH == 8
+      lo = 1;                           /* a row lower, as the bar's other text */
+#endif
+      for(r = 0; r + lo < CH; ++r) {
         unsigned char b = BOLD(g[r]);
         for(c = 0; c < 8; ++c) {
           if(b & (0x80 >> c)) {
-            pix[r + pressed][c] = fg;
+            pix[r + lo][c] = fg;
           }
         }
       }
 #undef BOLD
     }
 #if defined(MONO)
-    /* a frame, with a shadow on the bottom and the right when raised */
+    /* a frame, with a shadow on the bottom and the right when raised
+       (on 8-pixel cells the right only: the letters take the row) */
     pix_hline(0, 0, 7, C_INK);
     pix_hline(CH - 1, 0, 7, C_INK);
-    if(!pressed) {
+    if(!pressed && CH > 8) {
       pix_hline(CH - 2, 0, 7, C_INK);
     }
     if(i == 0) {
