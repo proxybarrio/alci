@@ -169,6 +169,9 @@ static const unsigned char desk_rgb[2][3] = {{238,242,248},{206,216,232}};
 #elif CGA_BAR == 2
 #define BAR_SEP 7
 #define BOX_T 1
+#if defined(GFX_MONO)
+#define BOX_B 5                         /* (ALCI) clear of the line under the bar */
+#endif
 static const unsigned char bar_one[8] = {0, 1, 0, 1, 0, 1, 0, 0};
 #define bar_lines(r) bar_one[r]
 #else
@@ -1367,8 +1370,13 @@ set_geom(unsigned char x, unsigned char y, unsigned char w, unsigned char h,
   gtitlelen = titlelen;
 #if defined(MONO)
   /* close box on the left (cells x+1, x+2), title centred on a plate */
+#if CH == 8
+  gbox0 = (x + 1) * 8 + 3;              /* (ALCI) a pixel narrower each side */
+  gbox1 = (x + 2) * 8 + 4;
+#else
   gbox0 = (x + 1) * 8 + 2;
   gbox1 = (x + 2) * 8 + 5;
+#endif
   {
     unsigned short lo = gbox1 + 10, hi = gR - 8, room = hi > lo ? (hi - lo) / ADV : 0;
     gn = titlelen < room ? titlelen : room;
@@ -1463,8 +1471,8 @@ bar:
         return edge;                    /* line under the bar */
       }
 #if defined(MONO)
-      if(X >= gbox0 && X <= gbox1 && r >= 1 && r <= CH - 2 && gactive) {
-        unsigned char bx = (X == gbox0 || X == gbox1), by = (r == 1 || r == CH - 2);
+      if(X >= gbox0 && X <= gbox1 && r >= BOX_T && r <= BOX_B && gactive) {
+        unsigned char bx = (X == gbox0 || X == gbox1), by = (r == BOX_T || r == BOX_B);
         if(gkf_close) {
           return (bx && by) ? C_PAPER : C_INK;
         }
@@ -1479,8 +1487,8 @@ bar:
       }
       return C_PAPER;
 #else
-      if(X >= gbox0 && X <= gbox1 && r >= 1 && r <= CH - 2) {
-        unsigned char bx = (X == gbox0 || X == gbox1), by = (r == 1 || r == CH - 2);
+      if(X >= gbox0 && X <= gbox1 && r >= BOX_T && r <= BOX_B) {
+        unsigned char bx = (X == gbox0 || X == gbox1), by = (r == BOX_T || r == BOX_B);
         if(bx || by) {
           return gkf_close ? C_RING : (gactive ? C_HL : C_EDGE_I);
         }
