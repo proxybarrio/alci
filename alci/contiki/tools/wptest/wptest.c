@@ -323,6 +323,6 @@ main(int argc, char **argv)
   if (roundtrip(seed)) return 1;
   if (!write_pdf("/tmp/wptest.pdf")) { printf("seed %d: no PDF (%s)\n", seed, message); return 1; }
   if (system("qpdf --check /tmp/wptest.pdf > /tmp/wptest.qpdf 2>&1") != 0) { printf("seed %d: PDF broken\n", seed); system("tail -5 /tmp/wptest.qpdf"); return 1; }
-  printf("seed %d ok, len %lu blocks %u sets %u, header %u footer %u, view %s, sideways %lu\n", seed, len, nblk, nfs, hf_len(0), hf_len(1), zx ? "wide" : "narrow", hmoves);
+  printf("seed %d ok, len %lu blocks %u sets %u, header %u footer %u, view %s, sideways %lu\n", seed, len, nblk, nfs, hf_len(0), hf_len(1), zx ? "wide" : znar == 5 ? "narrow 1.25" : "narrow", hmoves);
   return 0;
 }

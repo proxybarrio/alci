@@ -163,8 +163,10 @@ fonts() {     # fonts <image> <KB kept free> <font>...: the word processor's
 }
 FONTS="universi.wpf berkeley.wpf esquire.wpf bison.wpf alcisans.wpf alciserf.wpf alcimono.wpf"
 # the same twice as wide, for the word processor's wide view on CGA's
-# 640x200 (tools/wpfwide.py; without them it doubles the narrow ones)
-WIDE="alcisans.wp2 alciserf.wp2 alcimono.wp2 universi.wp2 berkeley.wp2 esquire.wp2 bison.wp2"
+# 640x200, and a quarter wider for its narrow view there (tools/wpfwide.py;
+# without them it makes its own from the narrow ones)
+WIDE="alcisans.wp2 alciserf.wp2 alcimono.wp2 universi.wp2 berkeley.wp2 esquire.wp2 bison.wp2
+  alcisans.wp5 alciserf.wp5 alcimono.wp5"
 DISK2="ctk-t1200 ctk-cga4 ctk-ega ctk-vga ctk-herc ctk-mcga ctk-tandy ctk-tandy4 ctk-att ctk-ega2 ctk-vga2"
 # disk 2 keeps room for Alci Write's Alci Sans and Alci Serif too (the
 # programs that do not fit go to disk 3)

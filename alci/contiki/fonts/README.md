@@ -43,8 +43,10 @@ processor's wide view on CGA's 640x200, whose pixels are about twice as
 tall as wide: made by `tools/wpfwide.py`, which doubles the pixels of
 the GEOS fonts and draws the letters of Alci Sans, Serif and Mono again
 from the Liberation fonts with FreeType at 144 by 72 dots an inch. Each
-letter is exactly twice as wide as in the `.wpf`. Same licences as the
-`.wpf` they come from.
+letter is exactly twice as wide as in the `.wpf`. The `.wp5` files are
+Alci Sans, Serif and Mono a quarter wider, for the narrow view on the
+same screens (`tools/wpfwide.py -5`, FreeType at 90 by 72 dots an
+inch). Same licences as the `.wpf` they come from.
 
 The release puts them in `/lib/ctk/`, next to `any.lib`, on the images
 with room for them (the hard disk image has them all), with the licence they come under

@@ -734,6 +734,17 @@ Done in this step:
   comes within a quarter of the view of an edge, in steps of 8 points.
   Synthetic bold, outline, italic slant, underline, the selection,
   pictures, the cursor and the ruler follow the same rule.
+- The narrow view on such screens is drawn at 1.25 pixels a point, not
+  one: the most that keeps the page's line whole (496 points, 620
+  pixels in a 624-pixel window), and letters a quarter wider, so less
+  squeezed. The layout is still in points: a letter goes at its point
+  times 1.25, so the next may start a pixel into it or a pixel after.
+  The letters come from a `.wp5` file (`tools/wpfwide.py -5`, FreeType
+  at 90 by 72 dots an inch, the outline fonts only), or are made once
+  in memory from the strip, each column taken from the column nearest
+  to its middle (the GEOS fonts, and the floppies where there is no
+  `.wp5`). Elsewhere (EGA, VGA) the narrow view is a pixel a point, as
+  before.
 - A family without its `.wp2` has its `.wpf` letters doubled while they
   are drawn. Printing and the preview are drawn a pixel a point, with
   each pair of wide pixels made one.
@@ -741,7 +752,7 @@ Done in this step:
   pixels wide and the screen at least three times as wide as high (CGA,
   Tandy, T1200). File menu: Zoom, or Ctrl-] (F5 is the desktop's), turns
   it on and off.
-- The `.wp2` files are on the hard disk image (328 KB more). The
+- The `.wp2` and `.wp5` files are on the hard disk image (438 KB more). The
   floppies have no room for them: there the narrow letters are doubled.
 - `tools/wptest` runs the 640x200 screen too; the check counts how often
   the view moved sideways (hundreds of times a run).
