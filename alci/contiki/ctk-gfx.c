@@ -4584,8 +4584,13 @@ static const unsigned char cap_box[2][8] = {
 #if defined(MONO)
 static const unsigned char cap_ef[2][8] = {
   {0xf0,0xf0,0xf0,0xf0,0xf0,0xf0,0xf0,0xff}, {0x0f,0x0f,0x0f,0x0f,0x0f,0x0f,0x0f,0xff}};
+/* (ALCI) the box open at the top (a free row there, the letters' rows
+   kept), a shadow under it and on the right, a pixel down and a pixel
+   right of the box's sides: the light from the top left */
+static const unsigned char cap_boxm[2][8] = {
+  {0x00,0x08,0x08,0x08,0x08,0x08,0x08,0x07}, {0x00,0x10,0x18,0x18,0x18,0x18,0x18,0xf8}};
 static const unsigned char cap_boxf[2][8] = {
-  {0x07,0x28,0x28,0x28,0x28,0x28,0x28,0x07}, {0xe0,0x14,0x14,0x14,0x14,0x14,0x14,0xe0}};
+  {0x00,0x28,0x28,0x28,0x28,0x28,0x28,0x07}, {0x00,0x14,0x1c,0x1c,0x1c,0x1c,0x1c,0xf8}};
 #else
 static void
 cap8(unsigned char cx, unsigned char cy, unsigned char right,
@@ -4656,7 +4661,7 @@ cap(unsigned char cx, unsigned char cy, unsigned char right,
 #if defined(MONO) && CH == 8
   /* brackets, a pill when focused; entries: side bars and a line under */
   {
-    const unsigned char (*pat)[8] = ring == 5 ? cap_boxf : ring == 4 ? cap_box :
+    const unsigned char (*pat)[8] = ring == 5 ? cap_boxf : ring == 4 ? cap_boxm :
       ring == 3 ? cap_ef : ring == 2 ? cap_e : cap_b;
     (void)r; (void)c; (void)f; (void)fill_b; (void)edge;
     blit_bytes(cx, cy, pat[right]);
@@ -4789,7 +4794,10 @@ button(unsigned char x, unsigned char y, const char *s, unsigned char len,
     }
   }
 #endif
-#if defined(MONO)
+#if defined(MONO) && CH == 8
+  rows_solid(C_PAPER);
+  rowbg[CH - 1] = C_INK;                /* the shadow under the box (cap_boxm) */
+#elif defined(MONO)
   rows_solid(C_PAPER);
   rowbg[0] = rowbg[CH - 1] = C_INK;     /* the box, clear of the small font */
 #elif defined(GFX_CGA4) && CGA4_BTN

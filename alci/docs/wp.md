@@ -760,6 +760,27 @@ Done in this step:
   rarely called functions in `.text.unlikely` at the end of the code,
   more than 32 KB from what they call, which the linker refused.
 
+## 3s. The toolbar as geoWrite's menu row (2026-12-08)
+
+- The row of buttons (File, B, I, U, Font, Pt) and the status label are
+  now one bitmap the program draws, as it draws the ruler: the words
+  File, Font and Size between dotted lines, B, I and U, four pictures of
+  the alignments (left, centred, right, justified), the file's name and
+  the page at the right end. B, I, U and the alignment in force at the
+  cursor are drawn inverted. A click does what the key does; a click on
+  an alignment sets it (before, only Ctrl-E went round them).
+- In the desktop's small bar font (`elks/font-bar.h`), a free pixel row
+  at the top, so nothing touches the title bar.
+- Esc, with nothing selected and no ruler mark taken, opens the File
+  menu (the buttons could be reached with the keys; the bitmap cannot).
+- The ruler numbers the inches (72 points), as geoWrite's, except where
+  a mark is.
+- The toolbar reads the style at the cursor with x_of, keeping x_of's
+  memory as it was: the walk can come between a change and its layout.
+- Two-colour screens: the desktop's buttons have no line at the top, a
+  shadow under them and on the right, a pixel down and right of the
+  box's sides (the light from the top left).
+
 ## 4. Licences
 
 - PC/GEOS code (Apache 2.0): logic rewritten in C, the file keeps the

@@ -31,7 +31,7 @@
  * Keys: letters, Enter, Backspace, Delete, arrows, Home, End, Page Up and
  * Down; Ctrl-B bold, Ctrl-K italic, Ctrl-U underline, Ctrl-F the next
  * font, Ctrl-G the next size (also as buttons); Ctrl-O open, Ctrl-S save,
- * Ctrl-N new; a click places the cursor. Files: text with the codes in it
+ * Ctrl-N new; Esc the File menu; a click places the cursor. Files: text with the codes in it
  * (RTF comes at step 5).
  *
  * Copyright (c) 2026, the Alci contributors. BSD 3-clause licence, the
@@ -71,13 +71,6 @@ EK_PROCESS(p, "Alci Write", EK_PRIO_NORMAL, wp_eventhandler, NULL, NULL);
 static ek_id_t id = EK_ID_NONE;
 
 static struct ctk_window window;
-static struct ctk_button filebutton = {CTK_BUTTON(0, 0, 4, "File")};
-static struct ctk_button boldbutton = {CTK_BUTTON(6, 0, 1, "B")};
-static struct ctk_button italbutton = {CTK_BUTTON(9, 0, 1, "I")};
-static struct ctk_button underbutton = {CTK_BUTTON(12, 0, 1, "U")};
-static struct ctk_button fontbutton = {CTK_BUTTON(15, 0, 4, "Font")};
-static struct ctk_button sizebutton = {CTK_BUTTON(21, 0, 2, "Pt")};
-#define STATUS_X 25
 /* the File menu, a dialog of buttons (geoWrite's file menu) */
 static struct ctk_window fmenu;
 static struct ctk_button m_open = {CTK_BUTTON(0, 0, 9, "Open...  ")};
@@ -100,8 +93,7 @@ static void zoom(unsigned char z);
 static void redisplay(void);
 #define STATUS_MAX 60
 static char statustext[STATUS_MAX];
-static struct ctk_label statuslabel = {CTK_LABEL(STATUS_X, 0, 40, 1, statustext)};
-static struct ctk_bitmap canvas, rulerbar;
+static struct ctk_bitmap canvas, rulerbar, toolbar;
 
 static struct ctk_window confirm;
 static struct ctk_label confirmlabel = {CTK_LABEL(0, 0, 22, 1, "The text is not saved.")};
@@ -2737,16 +2729,191 @@ scroll(signed char n)
 /*---------------------------------------------------------------------------*/
 /* The cursor and the keys */
 
+/* The toolbar, geoWrite's menu row: the words File, Font and Size between
+   dotted lines, B, I and U, the four alignments as pictures (the one in
+   force, as B, I and U when on, drawn inverted), the name of the file and
+   the page; drawn by the program in a bitmap as the ruler (cell after
+   cell), in the desktop's small bar font, a free pixel row at the top.
+   A click on a word or picture does what its key does. */
+#include "elks/font-bar.h"
+static unsigned char __far *tb;
+static void key(ctk_arch_key_t k);
+static void file_menu(void);
+static unsigned char set_al = 255;      /* Ctrl-E: this alignment, not the next */
+static void
+set_align(unsigned char a)
+{
+  set_al = a;
+  key(0x05);
+  set_al = 255;
+}
+enum { T_FILE, T_FONT, T_SIZE, T_B, T_I, T_U, T_AL, T_AC, T_AR, T_AJ, T_NAME };
+static unsigned short tbx[T_NAME + 1];  /* where each starts on the bar */
+static unsigned char tb_sty = 255, tb_al = 255;   /* the styles and alignment shown */
+static char statuspage[8];
+#define TB_Y (ch > 8 ? (ch - 8) / 2 : 0)
+static void
+tpix(unsigned short x, unsigned char y)
+{
+  if(x < pw && y < ch) {
+    tb[(x >> 3) * ch + y] |= 0x80 >> (x & 7);
+  }
+}
+/* the pixels from x0 to x1, rows y0 to y1, inverted */
+static void
+tinv(unsigned short x0, unsigned short x1, unsigned char y0, unsigned char y1)
+{
+  unsigned short x;
+  unsigned char y;
+  for(x = x0; x <= x1 && x < pw; ++x) {
+    for(y = y0; y <= y1 && y < ch; ++y) {
+      tb[(x >> 3) * ch + y] ^= 0x80 >> (x & 7);
+    }
+  }
+}
+/* a word in the bar font at x, 7 pixels a letter; where it ends */
+static unsigned short
+tword(unsigned short x, const char *t)
+{
+  unsigned char r, b;
+  for(; *t; ++t, x += 7) {
+    unsigned char c = (unsigned char)*t;
+    const unsigned char *g = font_bar[(c < 32 || c >= 128 ? '?' : c) - 32];
+    for(r = 1; r < 8; ++r) {
+      for(b = 0; b < 8; ++b) {
+        if(g[r] & (0x80 >> b)) {
+          tpix(x + b, TB_Y + r);
+        }
+      }
+    }
+  }
+  return x;
+}
+static unsigned short
+tdots(unsigned short x)
+{
+  unsigned char y;
+  for(y = TB_Y + 1; y < TB_Y + 8; y += 2) {
+    tpix(x + 3, y);
+  }
+  return x + 8;
+}
+/* the styles and alignment at the cursor: B 1, I 2, U 4; align */
+static void
+tb_state(unsigned char *sty, unsigned char *al)
+{
+  struct st t;
+  /* (x_of's memory kept as it was: this walk may come between a change
+     and the layout that follows it) */
+  unsigned char ok = xc_ok, k = xc_k;
+  unsigned long ls0 = xc_ls, p0 = xc_p;
+  unsigned short x0 = xc_x;
+  struct st s0 = xc_s;
+  x_of(curl, cur, &t);
+  xc_ok = ok; xc_k = k; xc_ls = ls0; xc_p = p0; xc_x = x0; xc_s = s0;
+  *sty = ((t.sty & S_BOLD) ? 1 : 0) | ((t.sty & S_ITALIC) ? 2 : 0) | ((t.sty & S_UNDER) ? 4 : 0);
+  *al = t.r.align & 3;
+}
+static unsigned char
+tb_changed(void)
+{
+  unsigned char a, b;
+  if(curl >= nv) {
+    return 0;
+  }
+  tb_state(&a, &b);
+  return a != tb_sty || b != tb_al;
+}
+/* letters of room for the name and the page */
+static unsigned short
+tb_room(void)
+{
+  return pw > tbx[T_NAME] + 14 ? (pw - tbx[T_NAME] - 7) / 7 : 0;
+}
+static void
+tb_draw(void)
+{
+  static const char *const words[] = {"File", "Font", "Size"};
+  static const char biu[] = "BIU";
+  /* the alignments: three lines each, (start, length) */
+  static const unsigned char lines[4][6] = {
+    {0, 13, 0, 8, 0, 11}, {0, 13, 3, 7, 1, 11}, {0, 13, 5, 8, 2, 11}, {0, 13, 0, 13, 0, 13}
+  };
+  unsigned short x = 4, i, k;
+  unsigned char st = 0, al = 0, j;
+  char one[2];
+  if(tb == NULL) {
+    return;
+  }
+  if(curl < nv) {
+    tb_state(&st, &al);
+  }
+  tb_sty = st;
+  tb_al = al;
+  for(i = 0; i < (unsigned short)wc * ch; ++i) {
+    tb[i] = 0;
+  }
+  for(i = 0; i < 3; ++i) {
+    tbx[T_FILE + i] = x;
+    x = tdots(tword(x, words[i]) + 3);
+  }
+  one[1] = 0;
+  for(i = 0; i < 3; ++i) {
+    tbx[T_B + i] = x;
+    one[0] = biu[i];
+    tword(x + 1, one);
+    if(st & (1 << i)) {
+      tinv(x, x + 9, TB_Y + 1, TB_Y + 7);
+    }
+    x += 12;
+  }
+  x = tdots(x);
+  for(i = 0; i < 4; ++i) {
+    tbx[T_AL + i] = x;
+    for(j = 0; j < 3; ++j) {
+      for(k = 0; k < lines[i][2 * j + 1]; ++k) {
+        tpix(x + 1 + lines[i][2 * j] + k, TB_Y + 2 + 2 * j);
+      }
+    }
+    if(al == i) {
+      tinv(x, x + 14, TB_Y + 1, TB_Y + 7);
+    }
+    x += 17;
+  }
+  x = tdots(x);
+  tbx[T_NAME] = x;
+  tword(x, statustext);
+  if(statuspage[0]) {
+    tword(pw - 4 - 7 * strlen(statuspage), statuspage);
+  }
+  CTK_WIDGET_REDRAW(&toolbar);
+}
+/* a click on the toolbar at x */
+static void
+tb_click(unsigned short x)
+{
+  unsigned char i;
+  static const unsigned char keys[] = {0, 0x11, 0x07, 0x02, 0x0b, 0x15};
+  for(i = T_NAME; i > 0 && x < tbx[i]; --i) ;
+  if(x < tbx[T_FILE] || i == T_NAME) {
+    return;
+  }
+  if(i == T_FILE) {
+    file_menu();
+  } else if(i < T_AL) {
+    key(keys[i]);
+  } else {
+    set_align(i - T_AL);
+  }
+}
 static void
 status(void)
 {
   const char *n = filename[0] ? filename : "(new)";
-  unsigned short k, w = statuslabel.w;
-  if(w == 0) {
-    message = NULL;
-    return;
-  }
-  memset(statustext, ' ', sizeof(statustext));
+  unsigned short k, w = tb_room();
+  char *q = statuspage;
+  memset(statustext, 0, sizeof(statustext));
+  *q = 0;
   if(message) {
     k = strlen(message);
     memcpy(statustext, message, k < w ? k : w);
@@ -2754,7 +2921,8 @@ status(void)
     shown_modified = 255;               /* the name back at the next key */
   } else {
     unsigned short pg = lpg[curl < nv ? curl : 0] + pg1 - 1;
-    char num[6], *q = num + sizeof(num);
+    char num[6];
+    q = num + sizeof(num);
     *--q = 0;
     do {
       *--q = '0' + pg % 10;
@@ -2763,7 +2931,8 @@ status(void)
     if(hf_on) {
       q = hf_on == 1 ? "Header" : "Footer";
     }
-    unsigned short room = w > 10 ? w - 8 : w - 2;
+    strcpy(statuspage, q);
+    unsigned short room = w > 10 ? w - 8 : w > 2 ? w - 2 : 0;
     k = strlen(n);
     if(k > room) {
       n += k - room;
@@ -2771,15 +2940,13 @@ status(void)
     }
     memcpy(statustext, n, k);
     if(modified) {
+      statustext[k] = ' ';
       statustext[k + 1] = '*';
-    }
-    if(w > 10) {
-      memcpy(statustext + w - strlen(q), q, strlen(q));
     }
     shown_modified = modified;
     shown_page = lpg[curl < nv ? curl : 0];
   }
-  CTK_WIDGET_REDRAW(&statuslabel);
+  tb_draw();
 }
 static void
 flip_cursor(void)
@@ -5378,7 +5545,11 @@ key(ctk_arch_key_t k)
     }
     typed('\t');
     break;
-  case CH_ESC:
+  case CH_ESC:                          /* nothing to undo: the File menu */
+    if(sel == NONE && !grab) {
+      file_menu();
+      break;
+    }
     sel_clear();
     if(grab) {
       grab = 0;                         /* the mark taken stays */
@@ -5394,7 +5565,7 @@ key(ctk_arch_key_t k)
       x_of(curl, cur, &t);
       para_start(ls[curl], &t);         /* (the cursor may be before the ruler) */
       if(k == 0x05) {
-        t.r.align = (t.r.align + 1) & 3;
+        t.r.align = (set_al < 4 ? set_al : t.r.align + 1) & 3;
         message = said[t.r.align];
       } else {
         t.r.spacing = t.r.spacing == 2 ? 0 : t.r.spacing + 1;
@@ -5511,7 +5682,7 @@ shown:
     *q = 0;
     message = fontmsg;
   }
-  if(message || modified != shown_modified || lpg[curl] != shown_page) {
+  if(message || modified != shown_modified || lpg[curl] != shown_page || tb_changed()) {
     status();
   }
 }
@@ -5538,6 +5709,12 @@ rvline(unsigned short x, unsigned char y1, unsigned char y2)
     rpix(x, y1);
   }
 }
+/* 1 if a number at x would touch a mark at m */
+static unsigned char
+touches(unsigned short x, unsigned short m)
+{
+  return m + 4 >= x && m <= x + 10;
+}
 static void
 ruler_draw(const struct ruler *r)
 {
@@ -5559,6 +5736,23 @@ ruler_draw(const struct ruler *r)
   }
   if(SX(pgw) < (short)pw) {
     rvline(pgw, 0, b);                  /* the page's right edge */
+  }
+  for(k = 1; 72U * k < pgw; ++k) {      /* the inches numbered, as geoWrite's */
+    unsigned short ix = 72U * k;
+    short px = SX(ix) + 2;
+    unsigned char rr, bb;
+    const unsigned char *g = font_bar['0' + k - 32];
+    if(touches(ix, r->left) || touches(ix, right) || touches(ix, r->indent)
+       || px < 0 || px + 8 > (short)pw || b < 7) {
+      continue;
+    }
+    for(rr = 1; rr < 6; ++rr) {
+      for(bb = 0; bb < 8; ++bb) {
+        if(g[rr] & (0x80 >> bb)) {
+          rb[((px + bb) >> 3) * ch + b - 8 + rr] |= 0x80 >> ((px + bb) & 7);
+        }
+      }
+    }
   }
   for(k = 0; k < 4; ++k) {              /* left margin: a wedge pointing right */
     rvline(r->left + k, b - 6 + k, b - k);
@@ -5762,6 +5956,10 @@ click(void)
     ruler_click((unsigned short)((((unsigned short)x << 2) / zn) + hx), (unsigned char)(y + ch));
     return;
   }
+  if(y < -(int)ch && y >= -2 * (int)ch) {        /* on the toolbar */
+    tb_click((unsigned short)x);
+    return;
+  }
   if(grab) {                            /* a tab taken off the ruler: gone */
     ruler_drop();
   }
@@ -5839,6 +6037,10 @@ wp_quit(void)
   if(rb != NULL) {
     fmemfree(rb);
     rb = NULL;
+  }
+  if(tb != NULL) {
+    fmemfree(tb);
+    tb = NULL;
   }
   if(pgt != NULL) {
     fmemfree(pgt);
@@ -6215,15 +6417,8 @@ EK_EVENTHANDLER(wp_eventhandler, ev, data)
   }
   if(ev == EK_EVENT_INIT) {
     ctk_window_new(&window, wc, hc, "Alci Write");
-    CTK_WIDGET_ADD(&window, &filebutton);
-    CTK_WIDGET_ADD(&window, &boldbutton);
-    CTK_WIDGET_ADD(&window, &italbutton);
-    CTK_WIDGET_ADD(&window, &underbutton);
-    CTK_WIDGET_ADD(&window, &fontbutton);
-    CTK_WIDGET_ADD(&window, &sizebutton);
-    if(statuslabel.w) {
-      CTK_WIDGET_ADD(&window, &statuslabel);
-    }
+    CTK_BITMAP_NEW(&toolbar, 0, 0, wc, 1, tb);
+    CTK_WIDGET_ADD(&window, &toolbar);
     CTK_BITMAP_NEW(&rulerbar, 0, 1, wc, 1, rb);
     CTK_WIDGET_ADD(&window, &rulerbar);
     CTK_BITMAP_NEW(&canvas, 0, 2, wc, crows, bm);
@@ -6254,19 +6449,7 @@ EK_EVENTHANDLER(wp_eventhandler, ev, data)
     drag();
   } else if(ev == ctk_signal_widget_activate) {
     CTK_WIDGET_FOCUS(&window, NULL);    /* Enter goes back to the text */
-    if(data == (ek_data_t)&filebutton) {
-      file_menu();
-    } else if(data == (ek_data_t)&boldbutton) {
-      key(0x02);
-    } else if(data == (ek_data_t)&italbutton) {
-      key(0x0b);
-    } else if(data == (ek_data_t)&underbutton) {
-      key(0x15);
-    } else if(data == (ek_data_t)&fontbutton) {
-      key(0x11);
-    } else if(data == (ek_data_t)&sizebutton) {
-      key(0x07);
-    } else if(data == (ek_data_t)&canvas || data == (ek_data_t)&rulerbar) {
+    if(data == (ek_data_t)&canvas || data == (ek_data_t)&rulerbar || data == (ek_data_t)&toolbar) {
       key(CH_ENTER);                    /* the pointer over the text took the focus */
     }
   } else if(ev == ctk_signal_window_close && data == (ek_data_t)&window) {
@@ -6325,12 +6508,16 @@ LOADER_INIT_FUNC(wp_init, arg)
     ph = (unsigned short)crows * ch;
     pgw = pw >= 512 ? 496 : pw;
     pbh = (unsigned short)((unsigned long)pgw * 297 / 210 * 5 / 6);
-    statuslabel.w = wc > STATUS_X + 4 ? (wc - STATUS_X < 40 ? wc - STATUS_X : 40) : 0;
     bm = fmemalloc((unsigned long)wc * ph);
     ink = fmemalloc(ph);
     rb = fmemalloc((unsigned short)wc * ch);
+    tb = fmemalloc((unsigned short)wc * ch);
     pgt = fmemalloc(MAXPG * sizeof(struct pgent));
-    if(bm == NULL || ink == NULL || rb == NULL || pgt == NULL) {
+    if(bm == NULL || ink == NULL || rb == NULL || tb == NULL || pgt == NULL) {
+      if(tb != NULL) {
+        fmemfree(tb);
+        tb = NULL;
+      }
       if(pgt != NULL) {
         fmemfree(pgt);
         pgt = NULL;
