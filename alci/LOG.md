@@ -648,3 +648,11 @@
   paragraph's start 1.2 -> 0.4 s, Enter there 1.7 -> 1.2 s. A profiler
   from outside: 86Box `regs` sampled, `MKMOD_SYMS=1` writes a module's
   symbols (`lib/<name>.prg.sym`). (`docs/wp.md` 3w.)
+- Alci Write makes the next page while the desktop waits (0.7 s after
+  the last key, a line every idle call, stopped by a key): page down on
+  the 86Box XT 2.8 s -> 0.25 s, as os8088's WORD (0.7 s). The desktop
+  exports `ctk_arch_keyavail` and does not wait in `select` when a key
+  was read. The loader decodes a program's packed code near 64 KB from a
+  segment of its own and its data and fixes in far memory. `wp.prg` is
+  at the code limit of one segment (65,372 bytes): the page above made
+  ahead and further features need it split. (`docs/wp.md` 3x.)

@@ -1212,8 +1212,11 @@ main(int argc, char **argv)
       mouse_sync();
       /* idle: wait for a key, the mouse or a program's descriptor, no
          busy loop; a second at most (the clock, CTK's timer), 50 ms when
-         a program still has work for its idle call (desk_wake_soon) */
-      poll_keys(desk_wake_soon ? 50 : 1000);
+         a program still has work for its idle call (desk_wake_soon); no
+         wait when the idle call has read a key (ctk_arch_keyavail) */
+      if(khead == ktail) {
+        poll_keys(desk_wake_soon ? 50 : 1000);
+      }
     }
   }
   return 0;

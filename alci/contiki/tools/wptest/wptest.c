@@ -47,16 +47,18 @@ fmemfree(void *q)
 /* WPSCR: the screen model of stub.h. scr_sync takes what the canvas holds as
    shown; scr_check draws what was asked for, as the desktop does after a key,
    and compares the screen with the canvas: a difference is something left
-   on the screen that the canvas no longer has (or never sent). */
+   on the screen that the canvas no longer has (or never sent). The screen
+   is drawn from the widget's bitmap, the canvas is bm: a canvas swapped
+   in (a page made in advance) and not given to the widget shows. */
 static void scr_sync(void) {
   scr_wx = window.x + 1; scr_wy = window.y + 4; scr_ch = ch; scr_wc = wc; scr_ph = ph;
-  memcpy(scr_m, bm, (size_t)wc * ph); scr_p = 0; scr_on = 1;
+  memcpy(scr_m, canvas.bitmap, (size_t)wc * ph); scr_p = 0; scr_on = 1;
 }
 static void scr_now(void) {
   unsigned short y, y1 = scr_y1 * ch, y2 = scr_y2 * ch, x2 = scr_x2 > wc ? wc : scr_x2;
   if (!scr_on || !scr_p) return;
   if (y2 > ph) y2 = ph;
-  for (y = y1; y < y2; ++y) if (scr_x1 < x2) memcpy(scr_m + y * wc + scr_x1, bm + y * wc + scr_x1, x2 - scr_x1);
+  for (y = y1; y < y2; ++y) if (scr_x1 < x2) memcpy(scr_m + y * wc + scr_x1, canvas.bitmap + y * wc + scr_x1, x2 - scr_x1);
   scr_p = 0;
 }
 static int scr_check(int i) {
@@ -67,7 +69,7 @@ static int scr_check(int i) {
   if (scr_p) {
     unsigned short y1 = scr_y1 * ch, y2 = scr_y2 * ch, x2 = scr_x2 > wc ? wc : scr_x2;
     if (y2 > ph) y2 = ph;
-    for (y = y1; y < y2; ++y) if (scr_x1 < x2) memcpy(scr_m + y * wc + scr_x1, bm + y * wc + scr_x1, x2 - scr_x1);
+    for (y = y1; y < y2; ++y) if (scr_x1 < x2) memcpy(scr_m + y * wc + scr_x1, canvas.bitmap + y * wc + scr_x1, x2 - scr_x1);
     scr_p = 0;
   }
   for (y = 0; y < ph; ++y) for (x = 0; x < wc; ++x) if (scr_m[y * wc + x] != bm[y * wc + x]) { if (!bad++) first = y; break; }
@@ -332,6 +334,7 @@ main(int argc, char **argv)
       for (q = getenv("WPKEYS"); *q; ++q, ++i) {
         unsigned short k = *q == 'd' ? CH_PGDN : *q == 'u' ? CH_PGUP : *q == 'n' ? CH_CURS_DOWN : *q == 'p' ? CH_CURS_UP :
           *q == 'h' ? CH_HOME : *q == 'e' ? CH_END : *q == 'E' ? CH_ENTER : *q == 'B' ? CH_DEL : *q;
+        if (getenv("WPIDLE")) { int n = atoi(getenv("WPIDLE")); while (n-- > 0) pp_idle(); }
         key(k);
         printf("key %c: cur %lu top %lu nv %d\n", *q, (unsigned long)cur, (unsigned long)ls[0], nv);
         scr_check(i);
@@ -492,6 +495,10 @@ main(int argc, char **argv)
       for (jj = 0; jj < nv + 1; ++jj) printf(" ls[%d]=%lu ly %u py %u pg %u ce %u gap %u fb %u\n", jj, (unsigned long)(ls[jj]), ly[jj], lpy[jj], lpg[jj], lce[jj], lgp[jj], lfb[jj]);
     }
     if (check(i)) { printf("seed %d after key %u\n", seed, k); return 1; }
+    if (!getenv("WPNOIDLE") && rand() % 3 == 0) {   /* the desktop idle a while: pages made ahead */
+      int n = rand() % 40; while (n-- > 0) pp_idle();
+      if (check(i)) { printf("seed %d after idle, key %u\n", seed, k); return 1; }
+    }
     if (scr_check(i)) { printf("seed %d after key %u\n", seed, k); return 1; }
     if (wbase != lastbase) { ++wmoves; lastbase = wbase; }
     if (getenv("WPHASH")) {             /* the document's hash after each key (to compare two runs) */

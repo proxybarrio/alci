@@ -60,6 +60,12 @@ void ctk_gfx_bitmap_part(struct ctk_widget *w, unsigned char x1, unsigned char y
 void ctk_gfx_bitmap_rows(struct ctk_widget *w);
 unsigned char ctk_draw_cellh(void);
 unsigned char ctk_window_isfront(struct ctk_window *w);
+extern unsigned char desk_wake_soon;    /* main.c: the next idle call soon */
+#ifndef WPTEST
+unsigned char ctk_arch_keyavail(void);  /* main.c: a key waiting */
+#endif
+static unsigned char pp_cut;            /* a page being made: its line left for a key */
+unsigned long clock_time(void);         /* main.c: ms (the low half used) */
 void ctk_gfx_scroll_px(unsigned char x1, unsigned char x2, unsigned char y1,
                        unsigned char y2, short n);
 int ldr_open(const char *name);
@@ -213,6 +219,7 @@ static unsigned char pic_hide;          /* pictures shown as frames */
 
 #ifndef __ia16__                        /* the engine tested on a PC */
 #define fmove(d, s, n) memmove(d, s, n)
+#define fcopy(d, s, n) memcpy(d, s, n)
 #define fzero(d, n) memset(d, 0, n)
 #else
 /* n bytes of a far place zeroed, a word at a time (the libc's far memset
@@ -249,6 +256,21 @@ fmove(void __far *dst, void __far *src, unsigned short n)
                       : "+S" (s), "+D" (d), "+c" (n) : "a" (seg) : "memory", "cc");
   }
 }
+/* n bytes copied from one far place to another in any segment, not
+   overlapping (fmove keeps to dst's segment) */
+static void
+fcopy(void __far *dst, void __far *src, unsigned short n)
+{
+  unsigned short d = (unsigned short)(unsigned long)dst;
+  unsigned short s = (unsigned short)(unsigned long)src;
+  __asm__ volatile ("push %%ds\n\tpush %%es\n\tmov %%ax,%%es\n\tmov %%dx,%%ds\n\t"
+                    "cld\n\tshr $1,%%cx\n\trep movsw\n\tadc %%cx,%%cx\n\t"
+                    "rep movsb\n\tpop %%es\n\tpop %%ds"
+                    : "+S" (s), "+D" (d), "+c" (n)
+                    : "a" ((unsigned short)((unsigned long)dst >> 16)),
+                      "d" ((unsigned short)((unsigned long)src >> 16))
+                    : "memory", "cc");
+}
 #endif
 /* n bytes copied from one block to another (they may be in different
    areas: fmove wants one segment) */
@@ -261,14 +283,18 @@ bcopy_(char __far *d, const char __far *s, unsigned short n)
 }
 
 static unsigned char spill(void);
+static unsigned char pp_free(void);   /* (the pages made ahead: below) */
 static char __far *
 new_block(void)
 {
   char __far *b;
   if(freelist == NULL) {
     unsigned short i;
-    char __far *a;
-    if(nareas == MAXAREA || (a = mem_area(nareas)) == NULL) {
+    char __far *a = NULL;
+    if(nareas < MAXAREA && (a = mem_area(nareas)) == NULL && pp_free()) {
+      a = mem_area(nareas);             /* (the pages made ahead given back first) */
+    }
+    if(nareas == MAXAREA || a == NULL) {
       if(!spill()) {                    /* (a block away from the window to the work file) */
         return NULL;
       }
@@ -295,10 +321,12 @@ static unsigned char __far *bslot;      /* a block in memory still in its slot: 
                                            (far: taken when the work file is first needed) */
 /* the clean copies follow the blocks: an entry put in at k (before an
    grows), taken out at k (before it shrinks); block k changed */
+static unsigned short gen_text;         /* grows with every change of the text (pp_good) */
 static void
 bs_dirty(unsigned short k)
 {
   unsigned char s;
+  ++gen_text;
   if(!hf_on && bslot != NULL && (s = bslot[k]) != 0) {
     --s;
     wf.used[s >> 3] &= ~(1 << (s & 7)); /* (its slot free again) */
@@ -578,6 +606,7 @@ changed(tpos p)
   modified = 1;
   dcb = 0;
   dcbs = 0;
+  ++gen_text;
 }
 #define WCAP 0xff00U                    /* the window's length at most (a place is 16-bit) */
 static unsigned char
@@ -1499,38 +1528,13 @@ get_s5(struct fset *f)
   if(!get_strip(f)) {
     return 0;
   }
-  if(zn == 8) {                         /* doubled: each byte of the strip */
-    unsigned char __far *sp;            /* two, from a table; each letter */
-    unsigned char __far *dp;
-    f->stride5 = f->stride << 1;        /* at twice its place */
-    f->s5size = f->stride5 * f->h + 2 + 225 * 2;
-    while(stripmem + f->s5size > STRIPS && drop_strip(f)) ;
-    if((f->o5 = fmemalloc(225 * 2)) == NULL) {
-      return 0;
+  if(zn == 8) {                         /* doubled: twice as wide, each */
+    tot = f->stride << 4;               /* letter at twice its place */
+  } else {
+    for(k = tot = 0; k < 224; ++k) {
+      ws = f->offs[k + 1] - f->offs[k];
+      tot += ((ws >> fx) * 5 + 2) >> 2;
     }
-    if((f->s5 = fmemalloc(f->s5size - 225 * 2)) == NULL) {
-      fmemfree(f->o5);
-      f->o5 = NULL;
-      return 0;
-    }
-    stripmem += f->s5size;
-    for(k = 0; k < 225; ++k) {
-      f->o5[k] = f->offs[k] << 1;
-    }
-    sp = f->strip;
-    dp = f->s5;
-    for(k = f->stride * f->h; k > 0; --k) {
-      unsigned char c = *sp++;
-      *dp++ = dbl4[c >> 4];
-      *dp++ = dbl4[c & 15];
-    }
-    dp[0] = dp[1] = 0;
-    f->s5z = 8;
-    return 1;
-  }
-  for(k = tot = 0; k < 224; ++k) {
-    ws = f->offs[k + 1] - f->offs[k];
-    tot += ((ws >> fx) * 5 + 2) >> 2;
   }
   f->stride5 = (tot + 7) >> 3;
   f->s5size = f->stride5 * f->h + 2 + 225 * 2;
@@ -1544,9 +1548,21 @@ get_s5(struct fset *f)
     return 0;
   }
   stripmem += f->s5size;
-  for(k = 0; k < f->s5size - 225 * 2; ++k) {
-    f->s5[k] = 0;
+  f->s5z = zn;
+  if(zn == 8) {                         /* each byte of the strip two, */
+    const unsigned char __far *sp = f->strip;   /* from a table */
+    unsigned char __far *dp = f->s5;
+    for(k = f->stride * f->h; k > 0; --k, ++sp) {
+      *dp++ = dbl4[*sp >> 4];
+      *dp++ = dbl4[*sp & 15];
+    }
+    dp[0] = dp[1] = 0;
+    for(k = 0; k < 225; ++k) {
+      f->o5[k] = f->offs[k] << 1;
+    }
+    return 1;
   }
+  fzero(f->s5, f->s5size - 225 * 2);
   for(k = x = 0; k < 224; ++k) {
     f->o5[k] = x;
     src = f->offs[k];
@@ -1565,7 +1581,6 @@ get_s5(struct fset *f)
     }
   }
   f->o5[224] = x;
-  f->s5z = zn;
   return 1;
 }
 /* the width of letter c in set f */
@@ -3073,6 +3088,10 @@ draw_line(unsigned char j)
   if(p != NONE && p < len) {
     b = find(p, &o);
     while(p < e) {
+      if(pp_cut == 1 && ctk_arch_keyavail()) {
+        pp_cut = 2;                     /* (made again from its start later) */
+        break;
+      }
       while(o >= blen[b]) {
         ++b;
         o = 0;
@@ -6351,34 +6370,298 @@ lines_back(tpos s, unsigned char n, struct st *s0)
    less one further on (or back), drawn once, the cursor on the same row
    (scrolled a line at a time, each line cost a layout and a move of the
    canvas and of the screen: 11 s on the XT) */
-static void
-page_key(unsigned char down)
+/* where a page down (or up) starts the view: the lines whole on the
+   screen less one further on (or back); 0 at the last (first) page */
+static unsigned char
+page_target(unsigned char down, tpos *s, struct st *s0)
 {
-  unsigned char r = row_of(cur), n, j;
-  tpos s;
-  struct st s0;
+  unsigned char n;
   for(n = 0; n < nv && ls[n] != NONE && ly[n] + lh[n] <= ph; ++n) ;
   if(n > 1) {
     --n;                                /* (one line seen again) */
   }
+  if(down) {
+    if(ls[n] == NONE || n == 0) {
+      return 0;
+    }
+    *s = ls[n];
+    *s0 = lst[n];
+    return 1;
+  }
+  if(ls[0] == 0) {
+    return 0;
+  }
+  *s = lines_back(ls[0], n, s0);
+  return 1;
+}
+
+/* The next page made while the desktop waits (its idle
+   call, one line at a time, so a key is not kept waiting): their canvases
+   and line tables in far memory, taken when there is room and given back
+   as soon as the text needs it; a page down then shows it at once. A
+   page is good while nothing it depends on changed (gen: the text and its
+   formats; the view's zoom, sideways place, size; the selection; the window
+   on the document; the target). */
+struct ppage {
+  unsigned char state;                  /* 0 none, 1 being made, 2 made */
+  unsigned char j;                      /* its next line */
+  tpos s;                               /* its top line's start */
+  struct st s0;
+  struct ppkey {                        /* what it depends on */
+    unsigned short gen, hx, wc, ph;
+    unsigned char zn;
+    tpos sel, top;
+    dpos wbase;
+  } k;
+  unsigned char __far *bm;
+  unsigned char __far *ink;
+  unsigned char __far *tab;             /* its line tables (tab_put) */
+};
+static struct ppage pp[1];              /* the page down */
+static unsigned short pp_last;          /* the last key's time (ms): pages are made
+                                           only after a pause, so typing is not slowed */
+static unsigned char __far *pp_live;    /* the view's tables, while one is made */
+#define TABSIZE (sizeof ls + sizeof lst + sizeof ly + sizeof lh + sizeof lb + sizeof lx + sizeof lq \
+  + sizeof lrm + sizeof ljl + sizeof lpy + sizeof lpg + sizeof lce + sizeof lgp + sizeof lfb + 6)
+/* the line tables to far memory and back */
+static void * const tabs[] = { ls, lst, ly, lh, lb, lx, lq, lrm, ljl, lpy, lpg, lce, lgp, lfb, &nv, &tpe, &tpg, &tfb };
+static const unsigned short tabn[] = { sizeof ls, sizeof lst, sizeof ly, sizeof lh, sizeof lb, sizeof lx, sizeof lq,
+  sizeof lrm, sizeof ljl, sizeof lpy, sizeof lpg, sizeof lce, sizeof lgp, sizeof lfb, 1, 2, 2, 1 };
+static void
+tab_io(unsigned char __far *t, unsigned char out)
+{
+  unsigned char i;
+  for(i = 0; i < sizeof tabn / sizeof tabn[0]; t += tabn[i++]) {
+    unsigned char __far *a = (unsigned char __far *)tabs[i];
+    if(out) {
+      fcopy(t, a, tabn[i]);             /* (near and far: two segments) */
+    } else {
+      fcopy(a, t, tabn[i]);
+    }
+  }
+}
+static void
+pp_drop(struct ppage *q)
+{
+  if(q->bm != NULL) {
+    fmemfree(q->bm);
+    fmemfree(q->ink);
+    fmemfree(q->tab);
+    q->bm = q->ink = q->tab = NULL;
+  }
+  q->state = 0;
+}
+/* all given back; 1 if there was any */
+static unsigned char
+pp_free(void)
+{
+  unsigned char had = pp[0].bm != NULL || pp_live != NULL;
+  pp_drop(&pp[0]);
+  if(pp_live != NULL) {
+    fmemfree(pp_live);
+    pp_live = NULL;
+  }
+  return had;
+}
+/* what a page made now would depend on */
+static void
+pp_key(struct ppkey *k)
+{
+  k->gen = gen_text;
+  k->hx = hx;
+  k->wc = wc;
+  k->ph = ph;
+  k->zn = zn;
+  k->sel = sel;
+  k->top = ls[0];
+  k->wbase = wbase;
+}
+/* q still the page the view would go to: as when it was begun */
+static unsigned char
+pp_good(struct ppage *q)
+{
+  struct ppkey k;
+  memset(&k, 0, sizeof k);
+  pp_key(&k);
+  return q->state != 0 && !memcmp(&k, &q->k, sizeof k);
+}
+/* one step of making q: begun, or its next line laid out and drawn, with
+   its tables and canvas put in the view's place meanwhile */
+static void
+pp_step(void)
+{
+  struct ppage *q = &pp[0];
+  unsigned char __far *vb = bm;
+  unsigned char __far *vi = ink;
+  unsigned char ocur = cur_on, ocurl = curl, osame = same_row, j;
+  unsigned char od[4];                  /* the cells the view has to send */
+  unsigned char oxok = xc_ok, oxk = xc_k;
+  tpos oxls = xc_ls, oxp = xc_p;
+  unsigned short oxx = xc_x;
+  struct st oxs = xc_s;
+  unsigned short npe, npg, npy, npp;
+  unsigned char nfb;
+  dpos ob = wbase;
+  if(q->state == 0) {
+    if(sel != NONE) {
+      return;
+    }
+    if(q->bm != NULL && (q->k.wc != wc || q->k.ph != ph)) {
+      pp_drop(q);                       /* (the view's size changed) */
+    }
+    if(q->bm == NULL) {
+      if(wf.fd >= 0 || pp_live == NULL && (pp_live = fmemalloc(TABSIZE)) == NULL) {
+        return;                         /* (the text is larger than memory: not) */
+      }
+      q->bm = fmemalloc(ph * wc);
+      q->ink = fmemalloc(ph);
+      q->tab = fmemalloc(TABSIZE);
+      if(q->bm == NULL || q->ink == NULL || q->tab == NULL || !spare()) {
+        if(q->bm != NULL) fmemfree(q->bm);
+        if(q->ink != NULL) fmemfree(q->ink);
+        if(q->tab != NULL) fmemfree(q->tab);
+        q->bm = q->ink = q->tab = NULL;
+        return;
+      }
+    }
+    memset(&q->k, 0, sizeof q->k);
+    pp_key(&q->k);
+  }
+  if(q->state == 0) {
+    if(!page_target(1, &q->s, &q->s0)) {
+      return;
+    }
+    for(j = 1; j < nv && ls[j] != q->s; ++j) ;     /* the line above it is in */
+    if(j >= nv) {                       /* the view: its page and place, no */
+      return;                           /* walk through the pages */
+    }
+    npe = lpy[j - 1] + lce[j - 1];
+    npg = lpg[j - 1];
+    nfb = lfb[j - 1];
+    npy = lpy[j];
+    npp = lpg[j];
+  }
+  tab_io(pp_live, 1);                   /* the view's tables kept */
+  od[0] = dx1; od[1] = dy1; od[2] = dx2; od[3] = dy2;
+  w_park();
+  if(q->state == 0) {
+    ls[0] = q->s;
+    lst[0] = q->s0;
+    tpe = npe;
+    tpg = npg;
+    tfb = nfb;
+    lpy[0] = npy;
+    lpg[0] = npp;
+    ly[0] = 0;
+    nv = 0;
+    fzero(q->bm, ph * wc);
+    fzero(q->ink, ph);
+    q->j = 0;
+    q->state = 1;
+  } else {
+    tab_io(q->tab, 0);
+  }
+  bm = q->bm;
+  ink = q->ink;
+  cur_on = 0;
+  curl = 255;
+  same_row = 255;
+  j = q->j;
+  if(j >= MAXL || ls[j] == NONE || ly[j] >= ph) {
+    for(nv = 0; nv < MAXL && ls[nv] != NONE && ly[nv] < ph; ++nv) ;
+    q->state = 2;
+  } else {
+    struct st t = lst[j];
+    ls[j + 1] = next_start(ls[j], &t);
+    lst[j + 1] = t;
+    measure(j);
+    ly[j + 1] = ly[j] + lh[j];
+    pp_cut = 1;
+    draw_line(j);
+    q->j = pp_cut == 2 ? j : j + 1;
+    pp_cut = 0;
+  }
+  tab_io(q->tab, 1);
+  bm = vb;
+  ink = vi;
+  cur_on = ocur;
+  curl = ocurl;
+  same_row = osame;
+  tab_io(pp_live, 0);
+  dx1 = od[0]; dy1 = od[1]; dx2 = od[2]; dy2 = od[3];   /* (its lines not sent) */
+  w_unpark();
+  xc_ok = oxok;                         /* (x_of's last walk, the view's) */
+  xc_k = oxk;
+  xc_ls = oxls;
+  xc_p = oxp;
+  xc_x = oxx;
+  xc_s = oxs;
+  if(wbase != ob) {
+    q->state = 0;                       /* (the window moved: begun again) */
+  }
+}
+/* the desktop's idle call: the next page made */
+static void
+pp_idle(void)
+{
+  struct ppage *q = &pp[0];
+#ifndef WPTEST
+  if(id == EK_ID_NONE) {
+    return;
+  }
+#endif
+  if(pv_on || hf_on || !ctk_window_isfront(&window)) {
+    return;
+  }
+#ifndef WPTEST
+  if((unsigned short)clock_time() - pp_last < 700) {
+    desk_wake_soon = 1;                 /* (a pause first) */
+    return;
+  }
+#endif
+  if(q->state != 0 && !pp_good(q)) {
+    q->state = 0;
+  }
+  if(q->state != 2 && !ctk_arch_keyavail()) {    /* (a key first) */
+    pp_step();
+    if(q->state == 1) {
+      desk_wake_soon = 1;               /* (the next line soon) */
+    }
+  }
+}
+/* a page down or up: a page made shown at once, else the view drawn
+   from the new top; the cursor on the same row */
+static void
+page_key(unsigned char down)
+{
+  unsigned char r = row_of(cur), j;
+  struct ppage *q = &pp[0];
+  tpos s;
+  struct st s0;
   if(r == 255) {
     r = 0;
   }
-  if(down) {
-    if(ls[n] == NONE || n == 0) {
-      cur = len;                        /* the last page: to the end */
-      return;
-    }
-    s = ls[n];
-    s0 = lst[n];
+  if(down && q->state == 2 && pp_good(q)) {
+    unsigned char __far *t = bm;
+    bm = q->bm;                         /* its canvas and tables the view's */
+    canvas.bitmap = bm;                 /* (the widget draws from it) */
+    q->bm = t;
+    t = ink;
+    ink = q->ink;
+    q->ink = t;
+    tab_io(q->tab, 0);
+    q->state = 0;
+    cur_on = 0;
+    xc_ok = 0;
+    dx1 = dy1 = 0;
+    dx2 = wc;
+    dy2 = crows;
+  } else if(page_target(down, &s, &s0)) {
+    view_from(s, s0);
   } else {
-    if(ls[0] == 0) {
-      cur = 0;                          /* the first page: to the start */
-      return;
-    }
-    s = lines_back(ls[0], n, &s0);
+    cur = down ? len : 0;               /* the last page: to the end (first: start) */
+    return;
   }
-  view_from(s, s0);
   for(j = r; j > 0 && (j >= nv || ls[j] == NONE); --j) ;
   cur = at_x(j, want);
 }
@@ -6498,6 +6781,9 @@ key(ctk_arch_key_t k)
   unsigned char r, keep = 0;
   tpos a, b;
   struct st s;
+#ifndef WPTEST
+  pp_last = (unsigned short)clock_time();
+#endif
   if(pv_on) {
     if(pv_key(k)) {
       if(!pv_on) {                      /* back: the cursor again */
@@ -7081,7 +7367,8 @@ release(void)
 
 /*---------------------------------------------------------------------------*/
 unsigned char wp_unsaved(void);
-static struct desk_hook hook = {NULL, "The text is not saved.", wp_unsaved, NULL, NULL, NULL};
+static void pp_idle(void);
+static struct desk_hook hook = {NULL, "The text is not saved.", wp_unsaved, pp_idle, NULL, NULL};
 
 /* the font sets given back */
 static void
@@ -7145,6 +7432,7 @@ wp_quit(void)
   }
   fonts_free();
   bufs_free();
+  pp_free();
   hf_on = 0;
   ek_exit();
   id = EK_ID_NONE;

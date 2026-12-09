@@ -15,7 +15,7 @@ struct ctk_button { int x; char *text; }; struct ctk_textentry { int x; int xpos
 #define CTK_TEXTENTRY_INPUT(a,b,c,d,e,f,g) 0
 #define CTK_TEXTENTRY_NORMAL 0
 #define CH_F4 1026
-struct ctk_label { int w; char *t; }; struct ctk_bitmap { int x; };
+struct ctk_label { int w; char *t; }; struct ctk_bitmap { int x; unsigned char *bitmap; };
 #define CTK_BUTTON(a,b,c,d) 0
 #define CTK_LABEL(a,b,c,d,e) c, e
 #define FILEDLG_PATHLEN 79
@@ -51,7 +51,7 @@ struct ctk_label { int w; char *t; }; struct ctk_bitmap { int x; };
 #define CTK_WIDGET_REDRAW(w)
 #define CTK_WIDGET_ADD(a,b)
 #define CTK_WIDGET_FOCUS(a,b)
-#define CTK_BITMAP_NEW(a,b,c,d,e,f)
+#define CTK_BITMAP_NEW(a,b,c,d,e,f) ((a)->bitmap = (f))   /* (the screen model draws from it) */
 #define LOADER_INIT_FUNC(n, a) void n(char *a)
 #define LOADER_UNLOAD()
 /* the importer (wpin.c, linked in): started as the loader would */
@@ -111,6 +111,9 @@ static unsigned char ctk_draw_width(void) { return envn("WPW", 40); }
 static unsigned char ctk_draw_height(void) { return envn("WPH", 25); }
 unsigned char ctk_gfx_bar;
 static unsigned char ctk_window_isfront(struct ctk_window *w) { return 1; }
+unsigned char desk_wake_soon;
+/* a key waiting: now and then, so that a line of a page made ahead is left and made again */
+static unsigned char ctk_arch_keyavail(void) { static unsigned n; return ++n % 47 == 0; }   /* (not rand: the keys stay the same) */
 static void ctk_gfx_scroll(unsigned char a, unsigned char b, unsigned char c, unsigned char d, signed char n) {}
 static unsigned short ctk_mouse_x(void){return 0;} static unsigned short ctk_mouse_y(void){return 0;}
 static unsigned char ctk_mouse_ytoc(unsigned short y){return 0;}

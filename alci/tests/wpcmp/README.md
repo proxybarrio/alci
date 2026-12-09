@@ -26,6 +26,9 @@ floppy (`mformat -f 720`, `mcopy`), mounted on `/mnt`:
 
     OUT=/tmp python3 alci.py hd32.img fat.img t25.txt alci25 60000
 
+`PAUSE=<ms>` waits that long before each page key (reading the page:
+Alci Write makes the next page meanwhile).
+
 Each run takes a few minutes of the host's time; two at a time on two
 cores.
 

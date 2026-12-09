@@ -1027,6 +1027,54 @@ the letters themselves (a fifth of a page down) and the layout of the
 lines (`line_end`, `cwidth`, `wid`, a fifth). `wp.prg` 63,485 bytes of
 code (62,987 in 3v).
 
+## 3x. The next page made while the desktop waits (2026-12-09)
+
+A page down drew the whole view from the new top: 2.8 to 3.7 s on the
+XT for os8088's WORD's 28 ms / 0.7 s, which shows a page made before.
+Alci Write now does the same in the desktop's idle call (`desk_hook`'s
+`idle`, `pp_idle`):
+
+- 0.7 s after the last key, with no selection and the text in memory
+  (no work file), the page below the view is laid out and drawn into a
+  canvas of its own in far memory, one line a call (`desk_wake_soon` asks
+  for the next call within 50 ms). Its line tables go to far memory
+  between calls (`tab_io`; the view's are kept meanwhile and put back,
+  with `x_of`'s cache and the cells waiting to be sent).
+- The page is good while nothing it depends on changed (`struct ppkey`:
+  a count of the text's changes, `gen_text`, the zoom, the sideways
+  place, the size of the view, the selection, the top line, the window on
+  the document); a page down then swaps the two canvases and loads the
+  tables (and gives the canvas widget its new bitmap).
+- A key waiting stops the line being drawn (`ctk_arch_keyavail`, exported
+  by the desktop): the line is drawn again from its start at the next
+  call. The desktop no longer waits in `select` when the idle call has
+  read a key.
+- Memory: the canvas, its row table and two copies of the line tables,
+  about 20 KB on CGA; given back when the text asks for a block
+  (`new_block`) and at quit.
+- Copies between the near tables and far memory need `fcopy` (two
+  segments): `fmove` keeps to one, which `tools/wptest` cannot see (one
+  flat memory). The screen model of `tools/wptest` now draws from the
+  canvas widget's bitmap (a swap not given to it shows), and its idle
+  calls stop a line now and then as a key would.
+
+The page above is not made: its code did not fit. `wp.prg` has 65,372
+bytes of code, 116 under what one segment takes with the loader's
+margin; the loader now decodes a packed program that close to 64 KB from
+a segment of its own, and decodes data and fixes in far memory (the
+desktop's near heap could not hold them next to the program's data).
+The next feature needs Alci Write split in two modules.
+
+On the 86Box XT, CGA, the 25 KB text, the same keys as 3u, first / done
+in ms (without the pages made ahead -> with them; the keys 2 s apart,
+and 8 s before the page keys): page down 2,804 / 2,984 -> 64 / 248
+(again, 8 s later, 84 / 244; 2 s later the page is not ready: 3.7 s as
+before); page up 3.3 s as before; a line down 48 -> 104 to 144; End 84
+-> 184 to 204; letters in the middle 64 to 324 -> 124 to 384, Enter 504
+/ 684 -> 564 / 724, Backspace the same (1.5 s). A key typed while a page
+is being made waits 40 to 120 ms more; typing faster than a key every
+0.7 s never starts one.
+
 ## 4. Licences
 
 - PC/GEOS code (Apache 2.0): logic rewritten in C, the file keeps the

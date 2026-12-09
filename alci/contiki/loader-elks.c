@@ -150,8 +150,11 @@ load(unsigned char m, int fd)
 {
   struct hdr h;
   unsigned off, v, *w, n, total, start, clen, ctext, ds, size, cstart = 0;
-  unsigned char *code, *buf, *fixes, *f, err, o, infar;
+  unsigned char *code, *buf = NULL, err, o, infar;
+  unsigned char __far *fixes;
+  unsigned char __far *f;
   unsigned __far *fw;
+  unsigned short bseg = 0;              /* packed: the data and fixes decoded here (far) */
 
   if(read(fd, &h, sizeof(h)) != sizeof(h) || h.magic[0] != 'C' ||
      (h.magic[1] != 'M' && h.magic[1] != 'Z')) {
@@ -174,24 +177,42 @@ load(unsigned char m, int fd)
     if(total + (clen >> 8) + 32 > clen) {
       start = (total + (clen >> 8) + 32 - clen + 15) & ~15;
     }
-    buf = malloc(start + clen + 15);    /* the data only: the code goes far */
+    /* (far: the desktop's near heap holds the program's data; the data
+       and its fixes together, 17 KB for the largest, would not fit with
+       it) */
+    if(_fmemalloc((start + clen + 15) >> 4, &bseg) != 0) {
+      return LOADER_ERR_MEM;
+    }
     /* the packed code at the top of the code's segment, its end past the
        end of the code by a margin, so that decoding in place never
        overtakes it */
-    size = h.text + (ctext >> 8) + 48;
-    if(size < ctext + 16) {
-      size = ctext + 16;
+    if((unsigned long)h.text + (ctext >> 8) + 48 > 0xfff0) {
+      /* a code too near 64 KB for the margin: the packed code read into
+         a segment of its own and decoded from there (cstart 1) */
+      if(h.text > 0xffff - 47) {
+        return LOADER_ERR_MEM;
+      }
+      size = (h.text + 32 + 15) & ~15;
+      cstart = 1;
+    } else {
+      size = h.text + (ctext >> 8) + 48;
+      if(size < ctext + 16) {
+        size = ctext + 16;
+      }
+      size = (size + 15) & ~15;
+      cstart = (size - ctext) & ~15;
     }
-    size = (size + 15) & ~15;
-    cstart = (size - ctext) & ~15;
   } else {
     buf = malloc(n + 15);               /* the fixes only: the code is read far */
     size = h.text + 32;                 /* 32 bytes more: the decoder may write a little past the end */
   }
   mods[m].data = malloc(h.data + h.bss);
-  if(mods[m].data == NULL || buf == NULL ||
+  if(mods[m].data == NULL || (buf == NULL && bseg == 0) ||
      _fmemalloc((size + 15) >> 4, &mods[m].seg) != 0) {
     free(buf);
+    if(bseg) {
+      _fmemfree(bseg);
+    }
     return LOADER_ERR_MEM;
   }
   code = (unsigned char *)(((unsigned)buf + 15) & ~15);   /* a paragraph */
@@ -206,14 +227,31 @@ load(unsigned char m, int fd)
   if(clen) {
     __asm__ volatile ("movw %%ds, %0" : "=r" (ds));
     ds += (unsigned)code >> 4;
-    if(!read_far(fd, mods[m].seg, cstart, ctext) ||
-       lzsa1_decompress(mods[m].seg + (cstart >> 4), mods[m].seg, ctext, h.text) != h.text ||
-       read(fd, code + start, clen) != (int)clen ||
-       lzsa1_decompress(ds + (start >> 4), ds, clen, total) != total) {
+    if(cstart == 1) {
+      unsigned short tseg;
+      unsigned char ok;
+      if(_fmemalloc((ctext + 15) >> 4, &tseg) != 0) {
+        err = LOADER_ERR_MEM;
+        goto out;
+      }
+      ok = read_far(fd, tseg, 0, ctext) && lzsa1_decompress(tseg, mods[m].seg, ctext, h.text) == h.text;
+      _fmemfree(tseg);
+      if(!ok) {
+        goto out;
+      }
+    } else if(!read_far(fd, mods[m].seg, cstart, ctext) ||
+              lzsa1_decompress(mods[m].seg + (cstart >> 4), mods[m].seg, ctext, h.text) != h.text) {
       goto out;
     }
-    memcpy(mods[m].data, code, h.data);
-    fixes = code + h.data;
+    if(!read_far(fd, bseg, start, clen) ||
+       lzsa1_decompress(bseg + (start >> 4), bseg, clen, total) != total) {
+      goto out;
+    }
+    fixes = (unsigned char __far *)((unsigned long)bseg << 16);
+    for(o = 0, off = 0; off < h.data; ++off) {
+      mods[m].data[off] = fixes[off];
+    }
+    fixes += h.data;
     infar = 1;
   } else {
     if(!read_far(fd, mods[m].seg, 0, h.text) ||
@@ -221,7 +259,7 @@ load(unsigned char m, int fd)
        read(fd, code, n) != (int)n) {
       goto out;
     }
-    fixes = code;
+    fixes = (unsigned char __far *)code;
     infar = 1;
   }
   memset(mods[m].data + h.data, 0, h.bss);
@@ -234,16 +272,17 @@ load(unsigned char m, int fd)
     /* most fixes add the data's address to a word of the code: done
        first in a loop of the processor's own (in C they cost the XT
        half a second for a large program, 2500 fixes) */
-    unsigned short sf = (unsigned short)fixes, ef = (unsigned short)(fixes + n);
-    __asm__ volatile ("push %%es\n\tmov %%dx,%%es\n"
+    unsigned short sf = (unsigned short)(unsigned long)fixes, ef = sf + n;
+    unsigned short fseg = (unsigned short)((unsigned long)fixes >> 16);
+    __asm__ volatile ("push %%es\n\tpush %%ds\n\tmov %%dx,%%es\n\tpush %%bx\n\tpop %%ds\n"
                       "1:\tcmp %%cx,%%si\n\tjae 2f\n\t"
                       "mov (%%si),%%bx\n\tmov 2(%%si),%%ax\n\tadd $4,%%si\n\t"
                       "or %%ax,%%ax\n\tjnz 1b\n\t"
                       "add %%di,%%es:(%%bx)\n\tjmp 1b\n"
-                      "2:\tpop %%es"
-                      : "+S" (sf)
+                      "2:\tpop %%ds\n\tpop %%es"
+                      : "+S" (sf), "+b" (fseg)
                       : "c" (ef), "d" (mods[m].seg), "D" ((unsigned)dat)
-                      : "ax", "bx", "memory", "cc");
+                      : "ax", "memory", "cc");
   }
   for(f = fixes; f < fixes + n; f += 4) {
     if(infar && f[2] == 0 && f[3] == 0) {
@@ -292,6 +331,9 @@ load(unsigned char m, int fd)
   err = entry ? LOADER_OK : LOADER_ERR_MEM;
 out:
   free(buf);
+  if(bseg) {
+    _fmemfree(bseg);
+  }
   return err;
 }
 
