@@ -754,8 +754,10 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   documents larger than the memory (2026-12-08, `alci/docs/wp.md` 3t)
   (`alci/docs/wp.md` 3i to 3t); compared with os8088's word processors
   (2026-12-08, `alci/docs/wp-os8088.md`); next, the faults that comparison
-  found (`wp.md` 3u), then RTF and `.DOC` exchange with os8088, a scroll
-  bar and menus, D9, printers later) Office programs: a word
+  found (`wp.md` 3u; fixed or faster 2026-12-09, 3v), next the drawing's
+  speed (a whole view 5 to 7 s on the XT), then file formats in general
+  (Word 97 `.doc` and `.odt` read, `.docx` written), a scroll bar and
+  menus, D9, printers later) Office programs: a word
   processor and a spreadsheet that run on an 8088, at first for
   hard-disk systems. Look for existing free programs that ran on
   8088/8086/80186 and port them before writing new ones. Candidates found

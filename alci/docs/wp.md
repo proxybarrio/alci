@@ -954,6 +954,47 @@ font table in RTF written so os8088's WORD and SCRIBE read it; Word 1 and
 the status line; pictures as `\wbitmap`; sort, renumber and table of
 contents; Font and Size as lists; printing; spelling.
 
+## 3v. The screen kept right, Enter and the page keys faster (2026-12-09)
+
+What 3u found, looked into with `tools/wptest`, which now keeps a model
+of what the screen shows (`WPSCR`: the cells the program sends, joined
+until the desktop draws them, and the scrolls, which move the screen's
+pixels at once) and compares it with the canvas after every key, and
+with `WPKEYS` (keys on a file opened with `WPLOAD`, for valgrind):
+
+- The copies of a line left on the screen: `ctk_gfx_bitmap_part` only
+  notes the cells to send; the desktop draws them after the event. A
+  scroll moved the screen's pixels while cells were still waiting, so
+  they were drawn later where their pixels had been. `ctk_gfx_scroll_px`
+  now draws what waits first (the redraw still to come draws nothing),
+  and `scroll` moves the screen before the canvas, so what it draws is
+  still what was there.
+- Page down and up: one line down (or up) at a time, each a scroll with
+  its layout and two moves of the whole canvas, on the screen and in
+  memory. Now the view starts again where the lines whole on the screen
+  end, less one (`page_key`), and is drawn once.
+- Enter, Backspace that joins lines: every line below was drawn again,
+  letter by letter. Now all the lines are measured first; those that are
+  the same as before (same start, and a sum of what their drawing depends
+  on) and only moved have their pixels moved, rows and ink (`move_lines`),
+  then the rest is drawn.
+- The End key and line down waited for the work above to be drawn.
+- RTF: the GEOS names of the faces are no longer written as `\falt`
+  groups in the font table (os8088's WORD and SCRIBE ended the table at
+  the first one and showed the rest as text). The file says
+  `{\*\generator Alci Write;}` before the table, and the importer then
+  takes font n as family n; other files are read by name as before.
+
+On the 86Box XT (CGA, the wide view, a 4 KB text, `tests/wpcmp`; ms from
+the key to the screen, before -> after): Enter in the middle 4604 -> 524,
+Enter at the start 6324 -> 1744, Backspace there 6844 -> 2404, End 4704
+-> 64, line down 264 -> 64. Page down 11,096 (line by line) -> 6,744, the
+time of drawing a whole view: on the XT a line of the wide view takes
+about half a second to draw, and a letter at a paragraph's start, which
+lays out and draws its lines again, 0.7 to 1.2 s. The drawing itself is
+the next step. `wp.prg` code 61,433 -> 62,987 bytes, near data +384;
+`ctk` +32 bytes.
+
 ## 4. Licences
 
 - PC/GEOS code (Apache 2.0): logic rewritten in C, the file keeps the

@@ -626,3 +626,18 @@
   cases). WORD and SCRIBE show the names of Alci Write's RTF font table as
   text; os8088's `.DOC` is not read. Next steps in that order in `wp.md`
   3u and `TASKS.md` D8.
+
+## 2026-12-09
+
+- Alci Write: copies of lines left on the screen after a scroll fixed
+  (cells waiting to be drawn when the screen's pixels moved;
+  `ctk_gfx_scroll_px` draws them first); page down and up drawn once from
+  the new top; Enter and joined lines move the pixels of the lines below
+  instead of drawing them again. On the 86Box XT: Enter 4.6 -> 0.5 s, at
+  the start 6.3 -> 1.7 s, End 4.7 s -> 64 ms, page down 11 -> 6.7 s (a
+  whole view drawn: the next step). `tools/wptest` checks a model of the
+  screen against the canvas after every key (`WPSCR`) and takes keys on a
+  file (`WPKEYS`). (`docs/wp.md` 3v.)
+- RTF written with `{\*\generator Alci Write;}` and the font table
+  without `\falt` groups, which os8088's WORD and SCRIBE took for the
+  table's end; Alci Write's own files read back by font number.

@@ -3576,6 +3576,16 @@ ctk_gfx_scroll_px(unsigned char x1, unsigned char x2, unsigned char y1,
   unsigned short Y, d = (unsigned short)(n > 0 ? n : -n);
   unsigned short top = (unsigned short)y1 * CH, bottom = (unsigned short)y2 * CH;
   unsigned short len = (unsigned short)(x2 - x1) * GSTEP, off = (unsigned short)x1 * GSTEP;
+  if(part_w != NULL) {
+    /* cells of a canvas asked for (ctk_gfx_bitmap_part) and not yet drawn:
+       drawn now, before the pixels move, or they would be drawn later at
+       the place they had before; its redraw still to come draws nothing */
+    struct ctk_widget *w = part_w;
+    ctk_draw_widget(w, 0, 0, 255);
+    part_w = w;
+    part_x1 = part_y1 = 255;
+    part_x2 = part_y2 = 0;
+  }
   PTR_OFF();
 #if defined(GFX_EGA) || defined(GFX_VGA)
   outw(0x3ce, 0x0105);

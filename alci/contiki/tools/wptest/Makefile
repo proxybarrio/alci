@@ -2,6 +2,7 @@
 # formatting among them, each one checked against a layout and a drawing
 # made from scratch, on a 40-column screen with 8-pixel cells and on
 # 80-column ones with 8 (CGA's 640x200: the wide view, Ctrl-]), 14 and 16;
+# what the screen shows (a model of it: the cells sent, the scrolls) against the canvas;
 # then with no font files (the built-in font); then long texts (WPBIG bytes) in a small
 # window (WPWIN bytes) that moves often, its RTF and PDF compared with those made with
 # all the text in it; then with far memory short (WPMEM bytes of text areas), blocks going
@@ -11,6 +12,9 @@ wptest: wptest.c stub.h ../../wp.c ../../wpin.c ../../wpcore.h ../../wpin.h
 	cc -O1 -g -w -fcommon -I inc -I . -I ../.. -c -o wpin.o -include stub.h ../../wpin.c
 	cc -O1 -g -w -fcommon -I inc -I . -o $@ wptest.c wpin.o
 	for s in 1 2 3 4 5 6 7 8; do ./wptest $$s 20000 || exit 1; done
+	# what the screen shows checked against the canvas after every key (stub.h's model)
+	for s in 41 42 43; do WPSCR=1 ./wptest $$s 10000 || exit 1; done
+	for s in 44 45 46; do WPSCR=1 WPW=80 WPH=25 WPC=8 ./wptest $$s 10000 || exit 1; done
 	for s in 1 2 3; do WPW=80 WPH=25 WPC=8 ./wptest $$s 15000 || exit 1; done
 	for s in 1 2 3; do WPW=80 WPH=25 WPC=14 ./wptest $$s 15000 || exit 1; done
 	for s in 1 2 3; do WPW=80 WPH=30 WPC=16 ./wptest $$s 15000 || exit 1; done

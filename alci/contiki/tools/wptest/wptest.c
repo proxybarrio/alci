@@ -43,6 +43,38 @@ fmemfree(void *q)
   free(p);
 }
 #include "../../wp.c"
+
+/* WPSCR: the screen model of stub.h. scr_sync takes what the canvas holds as
+   shown; scr_check draws what was asked for, as the desktop does after a key,
+   and compares the screen with the canvas: a difference is something left
+   on the screen that the canvas no longer has (or never sent). */
+static void scr_sync(void) {
+  scr_wx = window.x + 1; scr_wy = window.y + 4; scr_ch = ch; scr_wc = wc; scr_ph = ph;
+  memcpy(scr_m, bm, (size_t)wc * ph); scr_p = 0; scr_on = 1;
+}
+static void scr_now(void) {
+  unsigned short y, y1 = scr_y1 * ch, y2 = scr_y2 * ch, x2 = scr_x2 > wc ? wc : scr_x2;
+  if (!scr_on || !scr_p) return;
+  if (y2 > ph) y2 = ph;
+  for (y = y1; y < y2; ++y) if (scr_x1 < x2) memcpy(scr_m + y * wc + scr_x1, bm + y * wc + scr_x1, x2 - scr_x1);
+  scr_p = 0;
+}
+static int scr_check(int i) {
+  unsigned short y, x, bad = 0, first = 0;
+  if (!scr_on) return 0;
+  update();                             /* (what the program has drawn and not yet sent: sent at the end of its event) */
+  if (wc != scr_wc || ph != scr_ph) { scr_sync(); return 0; }   /* (a new canvas: drawn whole) */
+  if (scr_p) {
+    unsigned short y1 = scr_y1 * ch, y2 = scr_y2 * ch, x2 = scr_x2 > wc ? wc : scr_x2;
+    if (y2 > ph) y2 = ph;
+    for (y = y1; y < y2; ++y) if (scr_x1 < x2) memcpy(scr_m + y * wc + scr_x1, bm + y * wc + scr_x1, x2 - scr_x1);
+    scr_p = 0;
+  }
+  for (y = 0; y < ph; ++y) for (x = 0; x < wc; ++x) if (scr_m[y * wc + x] != bm[y * wc + x]) { if (!bad++) first = y; break; }
+  if (bad && getenv("WPSCRV")) for (y = 0; y < ph; ++y) { int a = -1, b = -1; for (x = 0; x < wc; ++x) if (scr_m[y * wc + x] != bm[y * wc + x]) { if (a < 0) a = x; b = x; } if (a >= 0) printf("  row %u: bytes %d..%d differ (ink %u)\n", y, a, b, ink[y]); }
+  if (bad) { printf("step %d: the screen differs from the canvas on %u rows, from row %u\n", i, bad, first); scr_sync(); return getenv("WPSCRGO") ? 0 : 1; }
+  return 0;
+}
 void desk_hook_add(struct desk_hook *h){} void desk_hook_remove(struct desk_hook *h){}
 
 /* the window: a run of the document's blocks, its length and place right,
@@ -294,6 +326,18 @@ main(int argc, char **argv)
         if ((r > 400 && r < 800) || x == 0 || y == 0 || x == w - 1 || y == h - 1) b[y * bw + x / 8] |= 0x80 >> (x % 8); }
       cur = out_of_code(atoi(getenv("WPPIC"))); pic_put(b, w, h);
     }
+    if (getenv("WPKEYS")) {             /* keys on the text opened: d u PgDn PgUp, n p down up, h e Home End,
+                                           E Enter, B Backspace, the rest as letters; the screen model checked */
+      const char *q; int i = 0; scr_sync();
+      for (q = getenv("WPKEYS"); *q; ++q, ++i) {
+        unsigned short k = *q == 'd' ? CH_PGDN : *q == 'u' ? CH_PGUP : *q == 'n' ? CH_CURS_DOWN : *q == 'p' ? CH_CURS_UP :
+          *q == 'h' ? CH_HOME : *q == 'e' ? CH_END : *q == 'E' ? CH_ENTER : *q == 'B' ? CH_DEL : *q;
+        key(k);
+        printf("key %c: cur %lu top %lu nv %d\n", *q, (unsigned long)cur, (unsigned long)ls[0], nv);
+        scr_check(i);
+      }
+      { FILE *o = fopen("/tmp/wpscr.pbm", "wb"); fprintf(o, "P4\n%u %u\n", wc * 8, ph); fwrite(scr_m, wc, ph, o); fclose(o); }
+    }
     if (getenv("WPSAVE")) { strcpy(filename, getenv("WPSAVE")); store(); }
     if (getenv("WPPDF")) { write_pdf(getenv("WPPDF")); printf("%s\n", message); }
     if (getenv("WPPV")) {               /* the preview of page WPPV to /tmp/wppv.pbm */
@@ -336,6 +380,7 @@ main(int argc, char **argv)
     load(T("big.txt"));
     filename[0] = 0;
   }
+  if (getenv("WPSCR")) scr_sync();
   for (i = 0; i < steps; ++i) {
     int r = rand() % 100; unsigned short k;
     if (getenv("WPBIG") && rand() % 200 == 0) {      /* a long way through the text */
@@ -447,6 +492,7 @@ main(int argc, char **argv)
       for (jj = 0; jj < nv + 1; ++jj) printf(" ls[%d]=%lu ly %u py %u pg %u ce %u gap %u fb %u\n", jj, (unsigned long)(ls[jj]), ly[jj], lpy[jj], lpg[jj], lce[jj], lgp[jj], lfb[jj]);
     }
     if (check(i)) { printf("seed %d after key %u\n", seed, k); return 1; }
+    if (scr_check(i)) { printf("seed %d after key %u\n", seed, k); return 1; }
     if (wbase != lastbase) { ++wmoves; lastbase = wbase; }
     if (getenv("WPHASH")) {             /* the document's hash after each key (to compare two runs) */
       unsigned long q, h = 5381;

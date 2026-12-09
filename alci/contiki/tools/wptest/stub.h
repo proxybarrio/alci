@@ -67,7 +67,17 @@ static inline void arg_free(char *a) {}
 static int ctk_signal_pointer_move = 7, ctk_signal_keypress = 1, ctk_signal_pointer_button = 2, ctk_signal_widget_activate = 3, ctk_signal_window_close = 4;
 #define EK_EVENT_INIT 5
 #define EK_EVENT_REQUEST_EXIT 6
-static void ctk_gfx_bitmap_part(struct ctk_widget *w, unsigned char a, unsigned char b, unsigned char c, unsigned char d) {}
+/* A model of what the screen shows of the canvas, for the check after each key
+   (scr_check in wptest.c): the cells asked for are joined until the desktop
+   draws them (after the key, as ctk-gfx.c does at its next poll, or before
+   a scroll), a scroll moves the screen's pixels at once (ctk_gfx_scroll_px). */
+static unsigned char scr_m[160 * 1024], scr_on, scr_p, scr_x1, scr_y1, scr_x2, scr_y2;
+static int scr_wx, scr_wy, scr_ch, scr_wc, scr_ph;
+static void scr_now(void);
+static void ctk_gfx_bitmap_part(struct ctk_widget *w, unsigned char a, unsigned char b, unsigned char c, unsigned char d) {
+  if (!scr_p) { scr_x1 = a; scr_y1 = b; scr_x2 = c; scr_y2 = d; scr_p = 1; }
+  else { if (a < scr_x1) scr_x1 = a; if (b < scr_y1) scr_y1 = b; if (c > scr_x2) scr_x2 = c; if (d > scr_y2) scr_y2 = d; }
+}
 static int envn(const char *n, int d) { const char *v = getenv(n); return v ? atoi(v) : d; }
 static unsigned char ctk_draw_cellh(void) { return envn("WPC", 8); }
 static void ctk_gfx_bitmap_rows(struct ctk_widget *w) {}
@@ -77,7 +87,15 @@ static unsigned char *clipb; static unsigned short clipn, clipv;
 static unsigned char clip_put(const unsigned char *p, unsigned short n) { free(clipb); clipb = malloc(n + 1); memcpy(clipb, p, n); clipn = n; ++clipv; return 1; }
 static unsigned short clip_get(const unsigned char **p) { *p = clipb; return clipb ? clipn : 0; }
 static unsigned short clip_version(void) { return clipv; }
-static void ctk_gfx_scroll_px(unsigned char a, unsigned char b, unsigned char c, unsigned char d, short n) {}
+static void ctk_gfx_scroll_px(unsigned char x1, unsigned char x2, unsigned char y1, unsigned char y2, short n) {
+  int top = (y1 - scr_wy) * scr_ch, bottom = (y2 - scr_wy) * scr_ch, a = x1 - scr_wx, l = x2 - x1, y, d = n > 0 ? n : -n;
+  if (!scr_on) return;
+  scr_now();                            /* (ctk-gfx.c: the cells waiting drawn before they move) */
+  if (bottom > scr_ph) bottom = scr_ph;     /* (rows below the canvas: not modelled) */
+  if (a < 0 || a + l > scr_wc) { printf("scroll outside the canvas: %d..%d of %d\n", a, a + l, scr_wc); exit(1); }
+  if (n > 0) { for (y = top; y + d < bottom; ++y) memmove(scr_m + y * scr_wc + a, scr_m + (y + d) * scr_wc + a, l); }
+  else { for (y = bottom; y-- > top + d; ) memmove(scr_m + y * scr_wc + a, scr_m + (y - d) * scr_wc + a, l); }
+}
 #include <fcntl.h>
 #include <unistd.h>
 /* WPNOFONT: no font files (the built-in font then) */

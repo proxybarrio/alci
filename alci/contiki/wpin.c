@@ -760,6 +760,7 @@ static struct {
   unsigned char png;
   unsigned char fmap[32][2];            /* font table: number, family */
   unsigned char nf, fnum, fclass;
+  unsigned char alci;                   /* written by Alci Write (\generator): font n is family n */
   char fname[16], falt[16];             /* a font's name, its alternative (\falt) */
   unsigned char fnl, fal;
 } *R;                                   /* while reading only (malloc) */
@@ -790,7 +791,9 @@ font_entry(void)
   unsigned char k;
   R->fname[R->fnl] = 0;
   R->falt[R->fal] = 0;
-  k = fam_by_name();
+  /* Alci Write's own files: font n is family n (they name the faces
+     other programs have, Arial twice); else by the name */
+  k = R->alci && R->fnum < 7 ? R->fnum : fam_by_name();
   if(R->nf < 32) {
     R->fmap[R->nf][0] = R->fnum;
     R->fmap[R->nf][1] = k;
@@ -989,7 +992,12 @@ word(const char *w, long v, unsigned char has)
     R->fal = 0;
     return 1;
   }
-  if(g->dest == 1 || g->dest == 5 || g->dest == 7) {
+  if(star && !strcmp(w, "generator")) {
+    g->dest = 8;                        /* the program that wrote it: read */
+    R->fal = 0;
+    return 1;
+  }
+  if(g->dest == 1 || g->dest == 5 || g->dest == 7 || g->dest == 8) {
     return 1;
   }
   if(g->dest == 2) {                    /* in the font table */
@@ -1004,6 +1012,7 @@ word(const char *w, long v, unsigned char has)
   }
   if(!strcmp(w, "fonttbl")) {
     g->dest = 2;
+    R->fal = 0;
     return 1;
   }
   for(i = 0; skip[i]; ++i) {
@@ -1307,6 +1316,14 @@ read_rtf(int c)
       } else if(g->dest == 5) {         /* a field's name */
         if(R->fnl < sizeof(R->fname) - 1 && c != ' ') {
           R->fname[R->fnl++] = c | ((c >= 'A' && c <= 'Z') ? 32 : 0);
+        }
+      } else if(g->dest == 8) {         /* the program's name */
+        if(R->fal < sizeof(R->falt) - 1 && c != ' ') {
+          R->falt[R->fal++] = c | ((c >= 'A' && c <= 'Z') ? 32 : 0);
+          R->falt[R->fal] = 0;
+          if(strstr(R->falt, "alciwrite") != NULL) {
+            R->alci = 1;
+          }
         }
       } else if(g->dest == 7) {         /* a font's alternative name */
         if(R->fal < sizeof(R->falt) - 1 && c != ' ') {

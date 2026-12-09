@@ -3142,22 +3142,127 @@ clear_below(unsigned short top)
     dirty_px(top, ph, 0, old);
   }
 }
+/* A line's look, apart from its place: what it draws depends on these
+   (its start and formatting, height, baseline, x, the spaces widened,
+   the page's gap and number); two lines with the same start and sum are
+   drawn the same, so one moved up or down needs only its pixels moved */
+static unsigned short
+line_sum(unsigned char j)
+{
+  const unsigned char *q = (const unsigned char *)&lst[j];
+  unsigned short h = 5381, i;
+  for(i = 0; i < sizeof(struct st); ++i) {
+    h = h * 33 + q[i];
+  }
+  h = h * 33 + lh[j];
+  h = h * 33 + lb[j];
+  h = h * 33 + lx[j];
+  h = h * 33 + lq[j];
+  h = h * 33 + lrm[j];
+  h = h * 33 + (ljl[j] ? ljl[j] - ls[j] : 0xffff);
+  h = h * 33 + lgp[j];
+  h = h * 33 + lce[j];
+  h = h * 33 + lfb[j];
+  h = h * 33 + lpg[j];
+  return h;
+}
+/* the view before a layout: each line's start, top, height and sum */
+static tpos ols[MAXL + 1];
+static unsigned short oly[MAXL + 1], osum[MAXL + 1];
+static unsigned char olh[MAXL + 1], onv;
+static unsigned char need[MAXL + 1];    /* lines to draw */
+/* lines that only moved (an Enter, a line joined): their pixels moved
+   together, from where they were to where they go, rows and ink; 1 if
+   any (they need no drawing). Only lines whole on the screen before,
+   none of those that changed (first .. last), and not with the cursor on */
+static unsigned char
+move_lines(unsigned char r, unsigned char first, unsigned char last)
+{
+  unsigned char j, k, m;
+  unsigned short src, dst, n, y;
+  unsigned char w = 0;
+  if(cur_on) {
+    return 0;
+  }
+  for(j = r; j < nv; ++j) {
+    if(!need[j] || (j >= first && j <= last) || ls[j] == NONE) {
+      continue;
+    }
+    for(k = r; k < onv; ++k) {
+      if(ols[k] == ls[j] && oly[k] != ly[j] && oly[k] + olh[k] <= ph && osum[k] == line_sum(j)) {
+        break;
+      }
+    }
+    if(k >= onv) {
+      continue;
+    }
+    for(m = 0; j + m < nv && k + m < onv && ls[j + m] != NONE && !(j + m >= first && j + m <= last)
+          && ols[k + m] == ls[j + m] && oly[k + m] + olh[k + m] <= ph
+          && osum[k + m] == line_sum(j + m); ++m) ;
+    src = oly[k];
+    dst = ly[j];
+    n = oly[k + m - 1] + olh[k + m - 1] - src;  /* the rows of the m lines */
+    if(dst + n > ph) {
+      n = ph - dst;                     /* (the last ones cut at the bottom) */
+    }
+    for(y = 0; y < n; ++y) {
+      if(ink[src + y] > w) w = ink[src + y];
+    }
+    for(y = dst < src ? dst : src; y < (dst < src ? src : dst) + n && y < ph; ++y) {
+      if(ink[y] > w) w = ink[y];        /* (what was there before, wiped) */
+    }
+    fmove(bm + dst * wc, bm + src * wc, n * wc);
+    fmove(ink + dst, ink + src, n);
+    if(dst < src) {                     /* rows left behind below: wiped by */
+      for(y = dst + n; y < src + n && y < ph; ++y) {  /* the lines drawn there */
+        fzero(bm + y * wc, wc);         /* or clear_below; their ink gone */
+        ink[y] = 0;
+      }
+    } else {
+      for(y = src; y < dst; ++y) {
+        fzero(bm + y * wc, wc);
+        ink[y] = 0;
+      }
+    }
+    dirty_px(dst < src ? dst : src, (dst < src ? src : dst) + n, 0, w);
+    for(y = 0; y < m; ++y) {
+      need[j + y] = 0;
+    }
+    return 1;                           /* (one run of lines: the usual case) */
+  }
+  return 0;
+}
+/* the lines from row r down laid out again; the rows from "first" to
+   "last" changed in any case; stops at a line past "last" that ends and
+   is placed as before. All lines are measured first, then the ones that
+   only moved have their pixels moved, then the rest are drawn */
 static void
 layout_from(unsigned char r, unsigned char first, unsigned char last)
 {
   unsigned char j, moved = 0, ended, oh, ob, orm, ofb, oce;
-  unsigned short oy, ox, oq, ojl, opy, opg;
+  unsigned short oy, ox, oq, ojl, opy, opg, cb = 0xffff;
   tpos e;
   struct st t;
+  for(j = r, onv = nv; j <= MAXL; ++j) {
+    need[j] = 0;
+    if(j < onv && ls[j] != NONE) {
+      ols[j] = ls[j];
+      oly[j] = ly[j];
+      olh[j] = lh[j];
+      osum[j] = line_sum(j);
+    } else if(j < onv) {
+      ols[j] = NONE;
+    }
+  }
   for(j = r; j < MAXL && ly[j] < ph; ++j) {
     if(ls[j] == NONE) {                 /* past the text: nothing below */
-      clear_below(ly[j]);
+      cb = ly[j];
       if(j == curl) {
         cur_on = 0;
       }
       ls[j + 1] = NONE;
       nv = j;
-      return;
+      goto draw;
     }
     t = lst[j];
     e = next_start(ls[j], &t);
@@ -3188,7 +3293,7 @@ layout_from(unsigned char r, unsigned char first, unsigned char last)
       ended = 1;                        /* the lines below move */
     }
     if((moved || ended || (j >= first && j <= last)) && !(j == same_row && !moved)) {
-      draw_line(j);
+      need[j] = 1;
     }
     moved = ended;
     if(!ended && j >= last) {
@@ -3200,15 +3305,25 @@ layout_from(unsigned char r, unsigned char first, unsigned char last)
         lst[j + 1] = t;
         measure(j);
         ly[j + 1] = ly[j] + lh[j];
-        draw_line(j);
+        need[j] = 1;
       }
       if(j + 1 < MAXL && ls[j + 1] == NONE && ly[j + 1] < ph) {
-        clear_below(ly[j + 1]);         /* (what was below the text before) */
+        cb = ly[j + 1];                 /* (what was below the text before) */
       }
       break;
     }
   }
   for(nv = 0; nv < MAXL && ls[nv] != NONE && ly[nv] < ph; ++nv) ;
+draw:
+  move_lines(r, first, last);
+  for(j = r; j < MAXL; ++j) {
+    if(need[j]) {
+      draw_line(j);
+    }
+  }
+  if(cb != 0xffff) {
+    clear_below(cb);
+  }
 }
 static void
 draw_all(void)
@@ -3364,6 +3479,10 @@ scroll(signed char n)
       if(ink[y] > wmax) wmax = ink[y];
       if(y >= ph - d && ink[y] > wend) wend = ink[y];
     }
+    if(fast && wmax) {                  /* the screen first: what waits to be */
+      unsigned char wx = window.x + 1, wy = window.y + 4;   /* sent is drawn from */
+      ctk_gfx_scroll_px(wx, wx + wmax, wy, wy + crows, d);  /* the canvas before */
+    }                                   /* it moves (ctk-gfx.c) */
     fmove(bm, bm + d * wc, (ph - d) * wc);
     fmove(ink, ink + d, ph - d);
     fzero(ink + ph - d, d);
@@ -3381,10 +3500,6 @@ scroll(signed char n)
       --curl;
     }
     if(fast) {
-      unsigned char wx = window.x + 1, wy = window.y + 4;
-      if(wmax) {
-        ctk_gfx_scroll_px(wx, wx + wmax, wy, wy + crows, d);
-      }
       dirty_px(ph - d, ph, 0, wend);
     } else {
       dirty_px(0, ph, 0, wc);
@@ -3433,6 +3548,10 @@ scroll(signed char n)
       if(ink[y] > wmax) wmax = ink[y];
       if(y < d && ink[y] > wend) wend = ink[y];
     }
+    if(fast && wmax) {                  /* (the screen first, as above) */
+      unsigned char wx = window.x + 1, wy = window.y + 4;
+      ctk_gfx_scroll_px(wx, wx + wmax, wy, wy + crows, -(short)d);
+    }
     fmove(bm + d * wc, bm, (ph - d) * wc);
     fmove(ink + d, ink, ph - d);
     fzero(ink, d);
@@ -3445,10 +3564,6 @@ scroll(signed char n)
       dy2 = (a + ch - 1) / ch > crows ? crows : (a + ch - 1) / ch;
     }
     if(fast) {
-      unsigned char wx = window.x + 1, wy = window.y + 4;
-      if(wmax) {
-        ctk_gfx_scroll_px(wx, wx + wmax, wy, wy + crows, -(short)d);
-      }
       dirty_px(0, d, 0, wend);
     } else {
       dirty_px(0, ph, 0, wc);
@@ -5175,19 +5290,21 @@ static void write_text(void);
 static void
 write_rtf(void)
 {
-  /* the faces other programs have that look most like them (the GEOS
-     name kept as the alternative), and read back as the GEOS ones */
+  /* the faces other programs have that look most like them, read back as
+     the GEOS ones by their number when \generator says Alci Write (the
+     GEOS names once went in \falt groups inside the table, which simple
+     readers, os8088's WORD and SCRIBE, take for its end) */
   static const char *const names[NFAM] = {
-    "\\fswiss Verdana{\\*\\falt Berkeley}",
-    "\\fswiss Arial{\\*\\falt University}",
-    "\\fswiss Arial Narrow{\\*\\falt Esquire}",
-    "\\fmodern Courier New{\\*\\falt Bison}",
-    "\\fswiss Arial{\\*\\falt Alci Sans}",
-    "\\froman Times New Roman{\\*\\falt Alci Serif}",
-    "\\fmodern Courier New{\\*\\falt Alci Mono}"
+    "\\fswiss Verdana",
+    "\\fswiss Arial",
+    "\\fswiss Arial Narrow",
+    "\\fmodern Courier New",
+    "\\fswiss Arial",
+    "\\froman Times New Roman",
+    "\\fmodern Courier New"
   };
   unsigned char f;
-  outs("{\\rtf1\\ansi\\ansicpg1252\\deff1{\\fonttbl");
+  outs("{\\rtf1\\ansi\\ansicpg1252\\deff1{\\*\\generator Alci Write;}{\\fonttbl");
   for(f = 0; f < NFAM; ++f) {
     out('{');
     outw("f", f);
@@ -6155,6 +6272,43 @@ line_down(void)
   }
   cur = at_x(r + 1, want);
 }
+/* a page up or down: the view starts again the lines whole on the screen
+   less one further on (or back), drawn once, the cursor on the same row
+   (scrolled a line at a time, each line cost a layout and a move of the
+   canvas and of the screen: 11 s on the XT) */
+static void
+page_key(unsigned char down)
+{
+  unsigned char r = row_of(cur), n, j;
+  tpos s;
+  struct st s0;
+  for(n = 0; n < nv && ls[n] != NONE && ly[n] + lh[n] <= ph; ++n) ;
+  if(n > 1) {
+    --n;                                /* (one line seen again) */
+  }
+  if(r == 255) {
+    r = 0;
+  }
+  if(down) {
+    if(ls[n] == NONE || n == 0) {
+      cur = len;                        /* the last page: to the end */
+      return;
+    }
+    s = ls[n];
+    s0 = lst[n];
+  } else {
+    if(ls[0] == 0) {
+      cur = 0;                          /* the first page: to the start */
+      return;
+    }
+    for(s = ls[0], j = 0; j < n && s > 0; ++j) {
+      s = line_start(s - 1, &s0);
+    }
+  }
+  view_from(s, s0);
+  for(j = r; j > 0 && (j >= nv || ls[j] == NONE); --j) ;
+  cur = at_x(j, want);
+}
 static void ruler_show(void);
 static char fontmsg[24];
 /* the cursor moved by key k; 1: keep the x wanted (up and down) */
@@ -6195,15 +6349,8 @@ move_key(ctk_arch_key_t k)
     keep = 1;
     break;
   case CH_PGUP:
-    for(r = 1; r < nv; ++r) {
-      line_up();
-    }
-    keep = 1;
-    break;
   case CH_PGDN:
-    for(r = 1; r < nv; ++r) {
-      line_down();
-    }
+    page_key(k == CH_PGDN);
     keep = 1;
     break;
   case CH_HOME:
