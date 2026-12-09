@@ -28,3 +28,9 @@ floppy (`mformat -f 720`, `mcopy`), mounted on `/mnt`:
 
 Each run takes a few minutes of the host's time; two at a time on two
 cores.
+
+`prof.py` and `profmap.py`: where Alci Write spends its time on the XT,
+sampled from outside (86Box's `regs` every 2 ms), named with the
+module's symbols (`MKMOD_SYMS=1 make lib/wp.prg` writes
+`lib/wp.prg.sym`), a link map of the desktop and the kernel's
+`system.map`.

@@ -641,3 +641,10 @@
 - RTF written with `{\*\generator Alci Write;}` and the font table
   without `\falt` groups, which os8088's WORD and SCRIBE took for the
   table's end; Alci Write's own files read back by font number.
+- Alci Write in the wide view without `.wp2` files (the floppies): the
+  narrow letters doubled once into a strip, so letters go through the
+  assembly path; page up lays out each paragraph above once. On the
+  86Box XT: page down 6.7 -> 2.8 s, page up 7.7 -> 3.9 s, a letter at a
+  paragraph's start 1.2 -> 0.4 s, Enter there 1.7 -> 1.2 s. A profiler
+  from outside: 86Box `regs` sampled, `MKMOD_SYMS=1` writes a module's
+  symbols (`lib/<name>.prg.sym`). (`docs/wp.md` 3w.)

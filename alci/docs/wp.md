@@ -995,6 +995,38 @@ lays out and draws its lines again, 0.7 to 1.2 s. The drawing itself is
 the next step. `wp.prg` code 61,433 -> 62,987 bytes, near data +384;
 `ctk` +32 bytes.
 
+## 3w. Drawing faster in the wide view without .wp2 files (2026-12-09)
+
+A profile on the 86Box XT, taken from outside (the automation socket's
+`regs` every 2 ms of emulated time; the module's symbols written by
+`tools/mkmod.py` when `MKMOD_SYMS` is set, the desktop's from a link map,
+the kernel's from `system.map`), of a page down on the floppies' fonts
+(no `.wp2`): nearly half the time in drawing letters, all of it in the
+slow C path, as the wide view doubled each narrow letter bit by bit
+(`src8`, `dbl4`) while the assembly path takes only a strip already at
+the view's size.
+
+- The narrow letters doubled once, as the 1.25 letters are made
+  (`get_s5`, now for the zoom asked, 5 or 8): each byte of the strip
+  turned into two through `dbl4`, each letter at twice its place. The
+  wide view without `.wp2` then goes through the assembly path. Twice the
+  strip's memory, counted in `STRIPS` as the others.
+- Page up found the line n lines above by laying out its paragraph again
+  for each line (`line_start`); now each paragraph above is laid out
+  once, the last n line starts kept (`lines_back`).
+- `tools/wptest`: `WPNOWIDE` hides the `.wp2` files (a run in `make`),
+  `WPNOMADE` takes the old path, to compare the views (the same, byte
+  for byte, on four documents).
+
+On the 86Box XT, CGA, a 4 KB text, from the key to the screen (3u before
+-> 3v -> now): page down 11.1 -> 6.7 -> 2.8 to 3.7 s; page up 11.6 -> 7.7
+-> 3.9 to 4.9 s; a letter at the start 1.2 -> 1.2 -> 0.4 to 0.7 s; Enter
+at the start 6.3 -> 1.7 -> 1.2 s; Backspace there 6.8 -> 2.4 -> 1.6 s;
+opening from the command 16.8 -> 13.5 s. What remains is the drawing of
+the letters themselves (a fifth of a page down) and the layout of the
+lines (`line_end`, `cwidth`, `wid`, a fifth). `wp.prg` 63,485 bytes of
+code (62,987 in 3v).
+
 ## 4. Licences
 
 - PC/GEOS code (Apache 2.0): logic rewritten in C, the file keeps the

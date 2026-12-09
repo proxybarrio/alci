@@ -159,6 +159,10 @@ def main():
         D = link(part, so, exports, called, 0, DATAPAD, 0, tmp, 'D')
         I = link(part, so, exports, called, 0, 0, IMPPAD, tmp, 'I')
         text, data = A[0]['.text'], A[0]['.data']
+        if os.environ.get('MKMOD_SYMS'):    # the code's symbols, for a profile
+            with open(out + '.sym', 'w') as f:
+                for a, n in sorted((a - 0x10000, n) for n, a in A[2].items() if 0x10000 <= a < 0x20000):
+                    f.write('%04x %s\n' % (a, n))
         fixes = []
         for sec, p in (('.text', 0), ('.data', 1)):
             tshift = TEXTPAD if sec == '.text' else 0

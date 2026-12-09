@@ -15,6 +15,8 @@ wptest: wptest.c stub.h ../../wp.c ../../wpin.c ../../wpcore.h ../../wpin.h
 	# what the screen shows checked against the canvas after every key (stub.h's model)
 	for s in 41 42 43; do WPSCR=1 ./wptest $$s 10000 || exit 1; done
 	for s in 44 45 46; do WPSCR=1 WPW=80 WPH=25 WPC=8 ./wptest $$s 10000 || exit 1; done
+	# the wide view without .wp2 files (the floppies): the narrow letters doubled
+	for s in 47 48; do WPNOWIDE=1 WPSCR=1 WPW=80 WPH=25 WPC=8 ./wptest $$s 10000 || exit 1; done
 	for s in 1 2 3; do WPW=80 WPH=25 WPC=8 ./wptest $$s 15000 || exit 1; done
 	for s in 1 2 3; do WPW=80 WPH=25 WPC=14 ./wptest $$s 15000 || exit 1; done
 	for s in 1 2 3; do WPW=80 WPH=30 WPC=16 ./wptest $$s 15000 || exit 1; done

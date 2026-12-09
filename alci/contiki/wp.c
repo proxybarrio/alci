@@ -1024,6 +1024,9 @@ struct fset {
   unsigned short __far *o5;
   unsigned char __far *s5;
   unsigned short s5size, stride5;
+  unsigned char s5z;                    /* the zoom they were made for: 5, or 8
+                                           (the narrow letters doubled for the
+                                           wide view, no .wp2: the floppies) */
   unsigned char zi;                     /* its size's place in the font file */
   unsigned short used;                  /* when last needed */
   unsigned short pdfsz;                 /* its size in the PDF, hundredths of a pixel; 0: not known */
@@ -1479,22 +1482,55 @@ s5_file(struct fset *f)
   return 1;
 }
 /* the set's letters at 1.25 made from its strip (in memory); 0 if no room */
+static const unsigned char dbl4[16];   /* (below) */
 static unsigned char
 get_s5(struct fset *f)
 {
   unsigned short k, x, j, src, ws, n, tot;
   unsigned char r, fx = f->fx;
-  if(f->s5 != NULL) {
+  if(f->s5 != NULL && f->s5z == zn) {
     return 1;
   }
-  if(f->fam != SYSFAM && s5_file(f)) {
+  drop_s5(f);                           /* (made for the other zoom) */
+  if(zn == 5 && f->fam != SYSFAM && s5_file(f)) {
+    f->s5z = 5;
     return 1;
   }
   if(!get_strip(f)) {
     return 0;
   }
+  if(zn == 8) {                         /* doubled: each byte of the strip */
+    unsigned char __far *sp;            /* two, from a table; each letter */
+    unsigned char __far *dp;
+    f->stride5 = f->stride << 1;        /* at twice its place */
+    f->s5size = f->stride5 * f->h + 2 + 225 * 2;
+    while(stripmem + f->s5size > STRIPS && drop_strip(f)) ;
+    if((f->o5 = fmemalloc(225 * 2)) == NULL) {
+      return 0;
+    }
+    if((f->s5 = fmemalloc(f->s5size - 225 * 2)) == NULL) {
+      fmemfree(f->o5);
+      f->o5 = NULL;
+      return 0;
+    }
+    stripmem += f->s5size;
+    for(k = 0; k < 225; ++k) {
+      f->o5[k] = f->offs[k] << 1;
+    }
+    sp = f->strip;
+    dp = f->s5;
+    for(k = f->stride * f->h; k > 0; --k) {
+      unsigned char c = *sp++;
+      *dp++ = dbl4[c >> 4];
+      *dp++ = dbl4[c & 15];
+    }
+    dp[0] = dp[1] = 0;
+    f->s5z = 8;
+    return 1;
+  }
   for(k = tot = 0; k < 224; ++k) {
-    tot += ((((f->offs[k + 1] - f->offs[k]) >> fx) * 5 + 2) >> 2);
+    ws = f->offs[k + 1] - f->offs[k];
+    tot += ((ws >> fx) * 5 + 2) >> 2;
   }
   f->stride5 = (tot + 7) >> 3;
   f->s5size = f->stride5 * f->h + 2 + 225 * 2;
@@ -1515,7 +1551,7 @@ get_s5(struct fset *f)
     f->o5[k] = x;
     src = f->offs[k];
     ws = f->offs[k + 1] - src;
-    n = (((ws >> fx) * 5 + 2) >> 2);
+    n = ((ws >> fx) * 5 + 2) >> 2;
     for(j = 0; j < n; ++j, ++x) {
       unsigned short c = src + (unsigned short)(((2UL * j + 1) * ws) / (2 * n));
       unsigned char m = 0x80 >> (c & 7), d = 0x80 >> (x & 7);
@@ -1529,6 +1565,7 @@ get_s5(struct fset *f)
     }
   }
   f->o5[224] = x;
+  f->s5z = zn;
   return 1;
 }
 /* the width of letter c in set f */
@@ -1723,12 +1760,16 @@ glyph1(struct fset *f, unsigned char sty, short x, short y, unsigned char c,
   unsigned char __far *row;
   unsigned char __far *q;
   unsigned char __far *strip;
-  if(zn == 5 && get_s5(f)) {            /* the letters made for 1.25 */
-    o = f->o5[c - 32];
-    w = f->o5[c - 31] - o;
+#ifdef WPTEST
+  if((zn == 5 || (zn == 8 && !f->fx && !getenv("WPNOMADE"))) && get_s5(f)) {
+#else
+  if((zn == 5 || (zn == 8 && !f->fx)) && get_s5(f)) {
+#endif
+    o = f->o5[c - 32];                  /* the letters made for 1.25, or */
+    w = f->o5[c - 31] - o;              /* doubled for the wide view */
     strip = f->s5;
     stride = f->stride5;
-    sz = 5;
+    sz = zn;
   } else {
     o = f->offs[c - 32];
     w = f->offs[c - 31] - o;
@@ -6272,6 +6313,40 @@ line_down(void)
   }
   cur = at_x(r + 1, want);
 }
+/* the start of the line n lines above the one starting at s (or the
+   text's start), and its formatting: each paragraph above laid out once
+   from its start, the last n line starts kept (line_start for each line
+   laid out its paragraph again each time) */
+static tpos lb_ring[MAXL];
+static tpos
+lines_back(tpos s, unsigned char n, struct st *s0)
+{
+  tpos q, q0, e, end = s, got = s;
+  struct st t;
+  unsigned char k, h;
+  while(n > 0 && end > 0) {
+    for(q0 = end - 1; q0 > 0 && char_at(q0 - 1) != '\n'; --q0) ;
+    t = state_at(q0);
+    for(q = q0, k = h = 0; q < end; q = e) {
+      lb_ring[h] = q;
+      h = h + 1 == n ? 0 : h + 1;
+      if(k < n) {
+        ++k;
+      }
+      e = line_end(q, &t);
+      if(e <= q) {
+        break;
+      }
+    }
+    if(k >= n) {
+      got = lb_ring[h];                 /* the oldest of the last n */
+      break;
+    }
+    n -= k;
+    got = end = q0;
+  }
+  return line_start(got, s0);
+}
 /* a page up or down: the view starts again the lines whole on the screen
    less one further on (or back), drawn once, the cursor on the same row
    (scrolled a line at a time, each line cost a layout and a move of the
@@ -6301,9 +6376,7 @@ page_key(unsigned char down)
       cur = 0;                          /* the first page: to the start */
       return;
     }
-    for(s = ls[0], j = 0; j < n && s > 0; ++j) {
-      s = line_start(s - 1, &s0);
-    }
+    s = lines_back(ls[0], n, &s0);
   }
   view_from(s, s0);
   for(j = r; j > 0 && (j >= nv || ls[j] == NONE); --j) ;

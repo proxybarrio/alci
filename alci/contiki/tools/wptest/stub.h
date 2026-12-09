@@ -99,7 +99,8 @@ static void ctk_gfx_scroll_px(unsigned char x1, unsigned char x2, unsigned char 
 #include <fcntl.h>
 #include <unistd.h>
 /* WPNOFONT: no font files (the built-in font then) */
-static int ldr_open(const char *name) { char p[256]; if (getenv("WPNOFONT")) return -1; strcpy(p, "../../fonts/"); strcat(p, name); return open(p, O_RDONLY); }
+/* WPNOWIDE: no .wp2 files (as on the floppies: the wide view doubles the narrow letters) */
+static int ldr_open(const char *name) { char p[256]; if (getenv("WPNOFONT")) return -1; if (getenv("WPNOWIDE") && strstr(name, ".wp2")) return -1; strcpy(p, "../../fonts/"); strcat(p, name); return open(p, O_RDONLY); }
 /* a made-up window font: some ink for every letter, none for the space */
 static const unsigned char *ctk_gfx_glyph(unsigned char c) {
   static unsigned char g[16]; int r;
