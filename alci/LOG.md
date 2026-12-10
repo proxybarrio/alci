@@ -656,3 +656,13 @@
   segment of its own and its data and fixes in far memory. `wp.prg` is
   at the code limit of one segment (65,372 bytes): the page above made
   ahead and further features need it split. (`docs/wp.md` 3x.)
+
+## 2026-12-10
+
+- Programs of the desktop can have a second code segment: functions
+  declared far (gcc-ia16's `far_section`) go to `.fartext`, linked and
+  fixed by `tools/mkmod.py` (fixes of the two segments) and loaded by
+  the loader into a segment of their own. Alci Write's seldom used parts
+  (files, preview, PDF, search, dialogs) moved there: near code 65,372
+  -> 50,274 bytes. With the room the page above is made ahead too: page
+  up on the 86Box XT 3.3 s -> 0.12 s. (`docs/wp.md` 3y.)

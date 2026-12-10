@@ -51,6 +51,16 @@
 #include "arg.h"
 #include "ctk-draw.h"
 #include "filedlg.h"
+/* Functions called seldom (files, printing, the dialogs) are far, in the
+   program's second code segment (tools/mkmod.py): the first is full.
+   FARC on a declaration, FARS before a definition (and __far after it). */
+#ifdef WPTEST
+#define FARC
+#define FARS
+#else
+#define FARC __far __attribute__((far_section))
+#define FARS __attribute__((far_section))
+#endif
 #include "desk.h"
 #include "wpcore.h"
 #include "wpin.h"
@@ -137,7 +147,7 @@ pg_input(ctk_arch_key_t c, struct ctk_textentry *t)
   }
   return 0;
 }
-static void pg_dialog(void);
+static void pg_dialog(void) FARC;
 
 /* the search dialog (Ctrl-F), geoWrite's: a word to find, its
    replacement, whole words or any part, all pages or the cursor's page */
@@ -3648,7 +3658,7 @@ scroll(signed char n)
 #include "elks/font-bar.h"
 static unsigned char __far *tb;
 static void key(ctk_arch_key_t k);
-static void file_menu(void);
+static void file_menu(void) FARC;
 static unsigned char set_al = 255;      /* Ctrl-E: this alignment, not the next */
 static void
 set_align(unsigned char a)
@@ -4458,8 +4468,8 @@ type_over(unsigned char c)
   typed(c);
 }
 /* the selection to the clipboards; 0: none, or no memory */
-static unsigned char
-copy_sel(void)
+FARS static unsigned char
+copy_sel(void) __far
 {
   tpos a, b, p;
   unsigned short n = 0, m = 0;
@@ -4517,8 +4527,8 @@ copy_sel(void)
   return 1;
 }
 /* the clipboard put in at the cursor (the selection first taken out) */
-static void
-paste(void)
+FARS static void
+paste(void) __far
 {
   const unsigned char __far *src;
   unsigned short n, i = 0;
@@ -4613,8 +4623,8 @@ full:
 }
 /* a style, font or size given to the whole selection: the codes inside
    changed in place, one at its start, one at its end for what follows */
-static void
-format_sel(unsigned char what)
+FARS static void
+format_sel(unsigned char what) __far
 {
   tpos a, b, p, top = ls[0];
   struct st sa, sb, t;
@@ -4700,8 +4710,8 @@ letter_at(tpos p)
   return p < len ? char_at(p) : 0;
 }
 /* the search word matched at p (a letter): where the match ends; NONE */
-static tpos
-match_at(tpos p, tpos e)
+FARS static tpos
+match_at(tpos p, tpos e) __far
 {
   const unsigned char *w = (const unsigned char *)ftext;
   struct st t;
@@ -4722,8 +4732,8 @@ match_at(tpos p, tpos e)
 }
 /* the next match from document place d on, before e: its start (DNONE:
    none), *end; the window goes along */
-static dpos
-find_from(dpos d, dpos e, dpos *end)
+FARS static dpos
+find_from(dpos d, dpos e, dpos *end) __far
 {
   struct st t;
   unsigned char n;
@@ -4756,8 +4766,8 @@ find_from(dpos d, dpos e, dpos *end)
   return DNONE;
 }
 /* where the search goes: all the text, or the cursor's page */
-static void
-find_scope(dpos *s, dpos *e)
+FARS static void
+find_scope(dpos *s, dpos *e) __far
 {
   *s = 0;
   *e = DLEN;
@@ -4771,8 +4781,8 @@ find_scope(dpos *s, dpos *e)
   }
 }
 /* the match a .. b (in the document) shown selected */
-static void
-find_show(dpos a, dpos b)
+FARS static void
+find_show(dpos a, dpos b) __far
 {
   tpos top;
   cursor_off();
@@ -4788,8 +4798,8 @@ find_show(dpos a, dpos b)
 }
 /* the next match after the cursor (from the scope's start past its
    end); 0 if none */
-static unsigned char
-find_next(void)
+FARS static unsigned char
+find_next(void) __far
 {
   dpos s, e, a, b, from = WD(cur);
   find_scope(&s, &e);
@@ -4810,8 +4820,8 @@ find_next(void)
   return 1;
 }
 /* the match a .. b replaced (no drawing); where the replacement ends */
-static tpos
-replace_at(tpos a, tpos b)
+FARS static tpos
+replace_at(tpos a, tpos b) __far
 {
   unsigned char k;
   cut_part(a, b);
@@ -4823,8 +4833,8 @@ replace_at(tpos a, tpos b)
   return a + k;
 }
 /* the selection replaced if it is a match, then the next one found */
-static void
-find_replace(void)
+FARS static void
+find_replace(void) __far
 {
   tpos a, b, top = ls[0];
   dpos m = DNONE, f = DNONE;
@@ -4847,8 +4857,8 @@ find_replace(void)
 /* every match in the scope replaced; how many said */
 /* (through the document: the window goes along, the view's places kept
    as the document's and put back after) */
-static void
-find_all(void)
+FARS static void
+find_all(void) __far
 {
   static char said[24];
   dpos s, e, a, b, top = WD(ls[0]), first = DNONE, c = WD(cur);
@@ -4889,8 +4899,8 @@ find_all(void)
   } while((n /= 10) != 0);
   message = q;
 }
-static void
-find_dialog(void)
+FARS static void
+find_dialog(void) __far
 {
   tpos a, b;
   if(sel_range(&a, &b) && b - a <= FINDLEN) {     /* a short selection: the word to find */
@@ -4944,8 +4954,8 @@ u_step(unsigned char typing)
 }
 /* a step played back (undo) or forward (redo); its changes may be
    anywhere in the document: the window goes to each */
-static void
-u_play(unsigned char back)
+FARS static void
+u_play(unsigned char back) __far
 {
   unsigned long e;
   dpos p, lo = DNONE, c = WD(cur), top = ls[0] != NONE ? WD(ls[0]) : c;
@@ -5012,8 +5022,8 @@ u_play(unsigned char back)
 
 /* a picture (w by h pixels, rows of bits taken over) put in at the
    cursor */
-static void
-pic_put(unsigned char __far *bits, unsigned short w, unsigned char h)
+FARS static void
+pic_put(unsigned char __far *bits, unsigned short w, unsigned char h) __far
 {
   unsigned char cd[CODE];
   tpos a, b, top = ls[0];
@@ -5065,8 +5075,8 @@ static struct st hv_topst;
 static unsigned short hv_npg, hv_pbh;
 static void refresh(tpos top);
 /* the text's view as it was left */
-static void
-hf_back(void)
+FARS static void
+hf_back(void) __far
 {
   tpos top = w_in(hv_top, NONE);
   if(top == NONE) {
@@ -5075,8 +5085,8 @@ hf_back(void)
     view_from(top, hv_topst);
   }
 }
-static void
-hf_view(unsigned char w)
+FARS static void
+hf_view(unsigned char w) __far
 {
   unsigned char was = hf_on;
   sel = NONE;
@@ -5123,8 +5133,8 @@ hf_view(unsigned char w)
   view_from(0, plain);
   shown_ok = 0;
 }
-static void
-start_over(void)
+FARS static void
+start_over(void) __far
 {
   if(hf_on) {
     hf_view(0);
@@ -5159,16 +5169,16 @@ static int iofd;
 static unsigned char iobad;
 
 /* the name ends in .e (e: three lower-case letters) */
-static unsigned char
-ends(const char *n, const char *e)
+FARS static unsigned char
+ends(const char *n, const char *e) __far
 {
   unsigned short k = strlen(n);
   return k > 4 && n[k - 4] == '.' && (n[k - 3] | 32) == e[0] && (n[k - 2] | 32) == e[1]
     && (n[k - 1] | 32) == e[2];
 }
 static unsigned long iocount;           /* bytes written so far */
-static void
-out(char c)
+FARS static void
+out(char c) __far
 {
   ++iocount;
   iob[ion++] = c;
@@ -5179,16 +5189,16 @@ out(char c)
     ion = 0;
   }
 }
-static void
-outs(const char *t)
+FARS static void
+outs(const char *t) __far
 {
   while(*t) {
     out(*t++);
   }
 }
 /* a control word with its number */
-static void
-outw(const char *w, long v)
+FARS static void
+outw(const char *w, long v) __far
 {
   char d[12], *q = d + sizeof(d);
   unsigned char neg = v < 0;
@@ -5206,8 +5216,8 @@ outw(const char *w, long v)
   }
   outs(q);
 }
-static void
-out_font(const struct st *t)
+FARS static void
+out_font(const struct st *t) __far
 {
   outw("plain\\f", t->fam);
   outw("fs", t->pt * 2);
@@ -5226,13 +5236,13 @@ out_font(const struct st *t)
 /* the text area stands for an A4 page, 11906 twips wide (no page margins
    in the file: they are the paragraphs' indents) */
 #define PAPERW 11906L
-static long
-px_tw(long px)
+FARS static long
+px_tw(long px) __far
 {
   return (px * PAPERW + pgw / 2) / pgw;
 }
-static void
-out_ruler(const struct ruler *r)
+FARS static void
+out_ruler(const struct ruler *r) __far
 {
   static const char *const q[] = {"\\ql", "\\qc", "\\qr", "\\qj"};
   unsigned char i;
@@ -5256,8 +5266,8 @@ out_ruler(const struct ruler *r)
    Word, LibreOffice and the others read it), in hexadecimal */
 static unsigned long pcrc, padl;
 static unsigned char pnl;
-static void
-png_b(unsigned char b, unsigned char z)
+FARS static void
+png_b(unsigned char b, unsigned char z) __far
 {
   static const char hex[] = "0123456789abcdef";
   unsigned char k;
@@ -5283,16 +5293,16 @@ png_b(unsigned char b, unsigned char z)
     pnl = 0;
   }
 }
-static void
-png_w(unsigned long v)
+FARS static void
+png_w(unsigned long v) __far
 {
   png_b((unsigned char)(v >> 24), 0);
   png_b((unsigned char)(v >> 16), 0);
   png_b((unsigned char)(v >> 8), 0);
   png_b((unsigned char)v, 0);
 }
-static void
-png_chunk(unsigned long n, const char *type)
+FARS static void
+png_chunk(unsigned long n, const char *type) __far
 {
   png_w(n);
   pcrc = 0xffffffffUL;
@@ -5300,8 +5310,8 @@ png_chunk(unsigned long n, const char *type)
     png_b(*type++, 0);
   }
 }
-static void
-out_pic(void)
+FARS static void
+out_pic(void) __far
 {
   static const unsigned char sig[] = {0x89, 'P', 'N', 'G', 13, 10, 26, 10};
   struct pic *q = &pics[pic_n];
@@ -5346,9 +5356,9 @@ out_pic(void)
   png_w(pcrc ^ 0xffffffffUL);
   outs("}");
 }
-static void write_text(void);
-static void
-write_rtf(void)
+static void write_text(void) FARC;
+FARS static void
+write_rtf(void) __far
 {
   /* the faces other programs have that look most like them, read back as
      the GEOS ones by their number when \generator says Alci Write (the
@@ -5395,8 +5405,8 @@ write_rtf(void)
 }
 /* the text in the engine, paragraph after paragraph (the window going
    through the document) */
-static void
-write_text(void)
+FARS static void
+write_text(void) __far
 {
   tpos p, lim;
   unsigned char c, n, start = 1;
@@ -5452,8 +5462,8 @@ write_text(void)
     }
   }
 }
-static void
-write_txt(void)
+FARS static void
+write_txt(void) __far
 {
   tpos p, lim;
   unsigned char c, n;
@@ -5478,8 +5488,8 @@ write_txt(void)
     out(c);
   }
 }
-static void
-store(void)
+FARS static void
+store(void) __far
 {
   {
     char *d = strrchr(filename, '/');
@@ -5529,8 +5539,8 @@ store(void)
 }
 
 /* reading: the bytes one at a time; -1 at the end */
-static int
-in(void)
+FARS static int
+in(void) __far
 {
   if(iop == ion) {
     int k = read(iofd, iob, sizeof(iob));
@@ -5544,8 +5554,8 @@ in(void)
 }
 static unsigned short lb_;              /* the block being filled */
 static dpos ldoc;                       /* the document's length, as it is read */
-static unsigned char
-emit(unsigned char c)
+FARS static unsigned char
+emit(unsigned char c) __far
 {
   if(dblen[lb_] == LFILL) {
     if(an == MAXBLK) {
@@ -5565,8 +5575,8 @@ emit(unsigned char c)
   return 1;
 }
 
-static void
-load(char *name)
+FARS static void
+load(char *name) __far
 {
   int c;
   unsigned char ok = 1;
@@ -5681,13 +5691,13 @@ static unsigned char pr_pdf;            /* lines out: 0 drawn (preview), 1 PDF; 
                                            function pointer: a program's own functions
                                            are reached through the desktop's slots) */
 static void pv_line(unsigned short y);
-static void pdf_line(unsigned short y);
+static void pdf_line(unsigned short y) FARC;
 
 /* the lines of page n (n 0: the header or footer in the engine), each
    given out with its top on the paper; the view's line arrays
    used for it (the view is drawn again after) */
-static void
-pr_lines(unsigned short n, unsigned short y0, unsigned short ymax)
+FARS static void
+pr_lines(unsigned short n, unsigned short y0, unsigned short ymax) __far
 {
   struct st t;
   w_park();                             /* (the window goes along the page) */
@@ -5735,8 +5745,8 @@ pr_lines(unsigned short n, unsigned short y0, unsigned short ymax)
   w_unpark();
 }
 /* page n, header, text and footer, line after line */
-static void
-pr_page(unsigned short n)
+FARS static void
+pr_page(unsigned short n) __far
 {
   unsigned char i;
   unsigned short save = pbh, m = TOPM, h = PGH;
@@ -5759,8 +5769,8 @@ pr_page(unsigned short n)
   fld_page = 0;
 }
 /* how many pages */
-static unsigned short
-pr_count(void)
+FARS static unsigned short
+pr_count(void) __far
 {
   struct st st;
   unsigned short n = 1;
@@ -5774,8 +5784,8 @@ static tpos pr_top;
 static struct st pr_topst;
 static tpos pr_sel;
 static unsigned short pr_hx;
-static void
-pr_begin(void)
+FARS static void
+pr_begin(void) __far
 {
   if(hf_on) {
     hf_view(0);
@@ -5789,8 +5799,8 @@ pr_begin(void)
   hx = 0;                               /* printed a pixel a point */
   zn = 4;
 }
-static void
-pr_end(void)
+FARS static void
+pr_end(void) __far
 {
   sel = pr_sel;
   hx = pr_hx;
@@ -5808,8 +5818,8 @@ pv_line(unsigned short y)
   ly[0] = y;
   draw_line(0);
 }
-static void
-pv_draw(void)
+FARS static void
+pv_draw(void) __far
 {
   unsigned char __far *page;
   unsigned char __far *keepbm = bm;
@@ -5908,8 +5918,8 @@ pv_draw(void)
   dx2 = wc;
   dy2 = crows;
 }
-static void
-pv_status(void)
+FARS static void
+pv_status(void) __far
 {
   static char said[24];
   char *q = said + 9;
@@ -5922,8 +5932,8 @@ pv_status(void)
   strcpy(q, ", ^P PDF");
   message = said;
 }
-static void
-pv_show(void)
+FARS static void
+pv_show(void) __far
 {
   pr_begin();
   pv_pages = pr_count();
@@ -5935,8 +5945,8 @@ pv_show(void)
   pv_status();
   pv_draw();
 }
-static void
-pv_leave(void)
+FARS static void
+pv_leave(void) __far
 {
   pv_on = 0;
   pr_end();
@@ -5987,8 +5997,8 @@ static const unsigned char pdfw[2][224] = {
 };
 /* PDF: the file written through out(), every object's place kept */
 static unsigned long __far *pdfoff;     /* where object k starts, k from 1 */
-static void
-pdf_num(long v)                         /* v hundredths */
+FARS static void
+pdf_num(long v) __far                   /* v hundredths */
 {
   char d[14], *q = d + sizeof(d);
   unsigned char neg = v < 0;
@@ -6011,15 +6021,15 @@ pdf_num(long v)                         /* v hundredths */
   outs(q);
   out(' ');
 }
-static void
-pdf_obj(unsigned short k)
+FARS static void
+pdf_obj(unsigned short k) __far
 {
   pdfoff[k] = iocount;
   pdf_num(k * 100L);
   outs("0 obj\n");
 }
-static long
-pdf_pt(long px)                         /* pixels to hundredths of a point */
+FARS static long
+pdf_pt(long px) __far                   /* pixels to hundredths of a point */
 {
   return px * 59528L / pgw;
 }
@@ -6029,8 +6039,8 @@ static unsigned short pr_x, pr_y, pr_w;
 static struct st pr_st;
 static struct fset *pr_f;
 /* the size the PDF's font takes to be as wide as set f's letters */
-static unsigned short
-pdf_size(struct fset *f)
+FARS static unsigned short
+pdf_size(struct fset *f) __far
 {
   if(f->pdfsz == 0) {
     unsigned char c;
@@ -6046,8 +6056,8 @@ pdf_size(struct fset *f)
   return f->pdfsz;
 }
 static unsigned char pr_ul, pr_under;
-static void
-pdf_run(void)
+FARS static void
+pdf_run(void) __far
 {
   unsigned char k, fi, c;
   long nat = 0, size, z;
@@ -6104,8 +6114,8 @@ pdf_run(void)
   pr_n = 0;
 }
 /* line 0 (laid out by pr_lines) as runs, its top at y */
-static void
-pdf_line(unsigned short y)
+FARS static void
+pdf_line(unsigned short y) __far
 {
   tpos p = ls[0], e = ls[1] == NONE ? len : ls[1];
   unsigned short x = lx[0], o, b, k;
@@ -6189,8 +6199,8 @@ pdf_line(unsigned short y)
   pdf_run();
 }
 /* the PDF of the whole text into file name; 0: it could not be written */
-static unsigned char
-write_pdf(const char *name)
+FARS static unsigned char
+write_pdf(const char *name) __far
 {
   static const char *const fonts[12] = {
     "Helvetica", "Helvetica-Bold", "Helvetica-Oblique", "Helvetica-BoldOblique",
@@ -6293,8 +6303,8 @@ write_pdf(const char *name)
   return 1;
 }
 
-static void
-save(void)
+FARS static void
+save(void) __far
 {
   if(filename[0] == 0) {
     dialog = 2;
@@ -6304,7 +6314,7 @@ save(void)
   }
 }
 static void
-line_up(void)
+line_up(void) __far
 {
   unsigned char r = row_of(cur);
   if(r == 0) {
@@ -6317,7 +6327,7 @@ line_up(void)
   cur = at_x(r - 1, want);
 }
 static void
-line_down(void)
+line_down(void) __far
 {
   unsigned char r = row_of(cur);
   if(r == 255 || ls[r + 1] == NONE) {
@@ -6395,10 +6405,10 @@ page_target(unsigned char down, tpos *s, struct st *s0)
   return 1;
 }
 
-/* The next page made while the desktop waits (its idle
+/* The next page and the one before made while the desktop waits (its idle
    call, one line at a time, so a key is not kept waiting): their canvases
    and line tables in far memory, taken when there is room and given back
-   as soon as the text needs it; a page down then shows it at once. A
+   as soon as the text needs it; a page down or up then shows one at once. A
    page is good while nothing it depends on changed (gen: the text and its
    formats; the view's zoom, sideways place, size; the selection; the window
    on the document; the target). */
@@ -6417,10 +6427,11 @@ struct ppage {
   unsigned char __far *ink;
   unsigned char __far *tab;             /* its line tables (tab_put) */
 };
-static struct ppage pp[1];              /* the page down */
+static struct ppage pp[2];              /* the page down, the page up */
 static unsigned short pp_last;          /* the last key's time (ms): pages are made
                                            only after a pause, so typing is not slowed */
 static unsigned char __far *pp_live;    /* the view's tables, while one is made */
+static unsigned char pp_up;             /* the last page key went up: that way first */
 #define TABSIZE (sizeof ls + sizeof lst + sizeof ly + sizeof lh + sizeof lb + sizeof lx + sizeof lq \
   + sizeof lrm + sizeof ljl + sizeof lpy + sizeof lpg + sizeof lce + sizeof lgp + sizeof lfb + 6)
 /* the line tables to far memory and back */
@@ -6455,8 +6466,9 @@ pp_drop(struct ppage *q)
 static unsigned char
 pp_free(void)
 {
-  unsigned char had = pp[0].bm != NULL || pp_live != NULL;
+  unsigned char had = pp[0].bm != NULL || pp[1].bm != NULL || pp_live != NULL;
   pp_drop(&pp[0]);
+  pp_drop(&pp[1]);
   if(pp_live != NULL) {
     fmemfree(pp_live);
     pp_live = NULL;
@@ -6488,9 +6500,9 @@ pp_good(struct ppage *q)
 /* one step of making q: begun, or its next line laid out and drawn, with
    its tables and canvas put in the view's place meanwhile */
 static void
-pp_step(void)
+pp_step(unsigned char down)
 {
-  struct ppage *q = &pp[0];
+  struct ppage *q = &pp[down ? 0 : 1];
   unsigned char __far *vb = bm;
   unsigned char __far *vi = ink;
   unsigned char ocur = cur_on, ocurl = curl, osame = same_row, j;
@@ -6503,8 +6515,8 @@ pp_step(void)
   unsigned char nfb;
   dpos ob = wbase;
   if(q->state == 0) {
-    if(sel != NONE) {
-      return;
+    if(sel != NONE || (!down && ls[0] == 0)) {
+      return;                           /* (no page above the first) */
     }
     if(q->bm != NULL && (q->k.wc != wc || q->k.ph != ph)) {
       pp_drop(q);                       /* (the view's size changed) */
@@ -6528,12 +6540,16 @@ pp_step(void)
     pp_key(&q->k);
   }
   if(q->state == 0) {
-    if(!page_target(1, &q->s, &q->s0)) {
+    if(!page_target(down, &q->s, &q->s0)) {
       return;
     }
-    for(j = 1; j < nv && ls[j] != q->s; ++j) ;     /* the line above it is in */
-    if(j >= nv) {                       /* the view: its page and place, no */
-      return;                           /* walk through the pages */
+    if(down) {
+      for(j = 1; j < nv && ls[j] != q->s; ++j) ;   /* the line above it is in */
+      if(j >= nv) {                     /* the view: its page and place, no */
+        return;                         /* walk through the pages */
+      }
+    } else {
+      j = 1;                            /* (up: found by a walk, below) */
     }
     npe = lpy[j - 1] + lce[j - 1];
     npg = lpg[j - 1];
@@ -6547,11 +6563,15 @@ pp_step(void)
   if(q->state == 0) {
     ls[0] = q->s;
     lst[0] = q->s0;
-    tpe = npe;
-    tpg = npg;
-    tfb = nfb;
-    lpy[0] = npy;
-    lpg[0] = npp;
+    if(down) {
+      tpe = npe;
+      tpg = npg;
+      tfb = nfb;
+      lpy[0] = npy;
+      lpg[0] = npp;
+    } else {
+      pg_walk(WD(q->s), 0, &lpg[0], &lpy[0]);      /* (as view_from) */
+    }
     ly[0] = 0;
     nv = 0;
     fzero(q->bm, ph * wc);
@@ -6600,11 +6620,11 @@ pp_step(void)
     q->state = 0;                       /* (the window moved: begun again) */
   }
 }
-/* the desktop's idle call: the next page made */
+/* the desktop's idle call: the next page made, then the one before */
 static void
 pp_idle(void)
 {
-  struct ppage *q = &pp[0];
+  unsigned char d;
 #ifndef WPTEST
   if(id == EK_ID_NONE) {
     return;
@@ -6619,13 +6639,20 @@ pp_idle(void)
     return;
   }
 #endif
-  if(q->state != 0 && !pp_good(q)) {
-    q->state = 0;
-  }
-  if(q->state != 2 && !ctk_arch_keyavail()) {    /* (a key first) */
-    pp_step();
-    if(q->state == 1) {
-      desk_wake_soon = 1;               /* (the next line soon) */
+  for(d = 0; d < 2; ++d) {
+    struct ppage *q = &pp[d ^ pp_up];
+    if(q->state != 0 && !pp_good(q)) {
+      q->state = 0;
+    }
+    if(q->state != 2) {
+      if(ctk_arch_keyavail()) {         /* (a key first) */
+        return;
+      }
+      pp_step(q == &pp[0]);
+      if(q->state != 0) {
+        desk_wake_soon = 1;             /* (the next line soon) */
+        return;
+      }                                 /* (not begun: the other one) */
     }
   }
 }
@@ -6635,13 +6662,14 @@ static void
 page_key(unsigned char down)
 {
   unsigned char r = row_of(cur), j;
-  struct ppage *q = &pp[0];
+  struct ppage *q = &pp[down ? 0 : 1];
   tpos s;
   struct st s0;
+  pp_up = !down;
   if(r == 255) {
     r = 0;
   }
-  if(down && q->state == 2 && pp_good(q)) {
+  if(q->state == 2 && pp_good(q)) {
     unsigned char __far *t = bm;
     bm = q->bm;                         /* its canvas and tables the view's */
     canvas.bitmap = bm;                 /* (the widget draws from it) */
@@ -6721,8 +6749,8 @@ move_key(ctk_arch_key_t k)
 static char pdfname[FILEDLG_PATHLEN + 1];
 /* a key in the preview: pages, the PDF, or back to the text (any other
    key goes on to the text) */
-static unsigned char
-pv_key(ctk_arch_key_t k)
+FARS static unsigned char
+pv_key(ctk_arch_key_t k) __far
 {
   switch(k) {
   case CH_PGDN:
@@ -7461,7 +7489,7 @@ act(unsigned char a)
   }
   redisplay();
 }
-static void ask_before_closing(void);
+static void ask_before_closing(void) FARC;
 /* a with the text not saved: asked first */
 static void
 ask(unsigned char a)
@@ -7473,8 +7501,8 @@ ask(unsigned char a)
   quitting = a;
   ask_before_closing();
 }
-static void
-ask_before_closing(void)
+FARS static void
+ask_before_closing(void) __far
 {
   if(quitting == 1) {
     ctk_window_open(&window);           /* CTK has closed it: back it comes */
@@ -7487,8 +7515,8 @@ ask_before_closing(void)
   CTK_WIDGET_FOCUS(&confirm, &csavebutton);
   ctk_dialog_open(&confirm);
 }
-static void
-pg_dialog(void)
+FARS static void
+pg_dialog(void) __far
 {
   unsigned short n = pg1;
   char *q = pgfirst + sizeof(pgfirst);
@@ -7523,8 +7551,8 @@ pg_dialog(void)
   pgopen = 1;
 }
 /* the dialog's answer taken (ok) or not */
-static void
-pg_done(unsigned char ok)
+FARS static void
+pg_done(unsigned char ok) __far
 {
   ctk_dialog_close();
   pgopen = 0;
@@ -7561,8 +7589,8 @@ pg_done(unsigned char ok)
     }
   }
 }
-static void
-file_menu(void)
+FARS static void
+file_menu(void) __far
 {
   ctk_dialog_new(&fmenu, 9, NMENU);
   CTK_WIDGET_ADD(&fmenu, &m_open);
@@ -7581,8 +7609,8 @@ file_menu(void)
   fmenu_open = 1;
 }
 /* an entry of the File menu chosen */
-static void
-file_item(struct ctk_button *b)
+FARS static void
+file_item(struct ctk_button *b) __far
 {
   if(b == &m_open) {
     key(0x0f);

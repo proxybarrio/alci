@@ -756,9 +756,8 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   (2026-12-08, `alci/docs/wp-os8088.md`); next, the faults that comparison
   found (`wp.md` 3u; fixed or faster 2026-12-09, 3v), the drawing's
   speed (3w; the next page made in idle time, 3x: page down 0.25 s on
-  the XT), next Alci Write in two modules (its code at the 64 KB of one
-  segment: the page above made ahead, the scroll bar and the menus need
-  room), then file formats in general
+  the XT; 3y: the code in two segments, the page above made too), then
+  file formats in general
   (Word 97 `.doc` and `.odt` read, `.docx` written), a scroll bar and
   menus, D9, printers later) Office programs: a word
   processor and a spreadsheet that run on an 8088, at first for

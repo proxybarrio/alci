@@ -1075,6 +1075,44 @@ before); page up 3.3 s as before; a line down 48 -> 104 to 144; End 84
 is being made waits 40 to 120 ms more; typing faster than a key every
 0.7 s never starts one.
 
+## 3y. A second code segment, and the page above made too (2026-12-10)
+
+Alci Write's code had reached the 64 KB of one segment (3x). The
+functions called seldom now live in a second one: gcc-ia16 compiles a
+function declared `__far` with `__attribute__((far_section))` (`FARC` on
+a declaration, `FARS` before a definition and `__far` after it, in
+`wp.c`) into `.fartext`, called with `lcall`; from there a near function
+is called through `__ia16_far_call_thunk` (libgcc), its address in BX.
+`wp.o` is compiled with `-msegment-relocation-stuff` for this (the other
+programs keep `-mno-segment-relocation-stuff`).
+
+- Far: reading and writing files (load, RTF, text, PNG pictures), the
+  preview, print to PDF, search and replace, undo's replay, the header
+  and footer views, the page dialog, the File menu, copy and paste,
+  formatting a selection: 18 KB. The near code went from 65,372 to
+  50,274 bytes; calls through the thunk cost 2.4 KB.
+- `tools/mkmod.py`: `.fartext` linked from FARBASE (`module.ld`); two
+  more links move each code segment, and the words that move are fixes
+  of two new kinds, 3 the far code's segment and 4 the code's. A word
+  that moves with TEXTPAD in the far code is a near address for the
+  thunk (`mov $f, %bx`) or an lcall's offset into the code: left as it
+  is (a slot only for a function's address given away). An import the
+  far code calls (its address in BX) is called through its stub. The
+  far code follows the rest of the file ("FT", its size, its packed
+  size, LZSA1); the magic is "Cm" or "Cz" then. `MKMOD_SYMS` also
+  writes `<name>.prg.fsym`; `MKMOD_KEEP` keeps the links.
+- The loader: a second segment for the far code, read and decoded after
+  the data; fixes in it applied in C (900 of them, a fraction of a
+  second on the XT); kept and freed with the program, as its code.
+  `ctk` grows by 560 bytes.
+
+With the room, the page above is made too (the one in the direction of
+the last page key first). On the 86Box XT, the 25 KB text, 8 s between
+the page keys, first / done in ms: page down 64 / 248 and 104 / 276,
+page up 124 / 308 and 184 / 360 (3.3 s before); os8088's WORD 28 / 684
+and 32 / 580. The other keys as in 3x. Opened, previewed, printed to
+PDF and saved on the XT as before.
+
 ## 4. Licences
 
 - PC/GEOS code (Apache 2.0): logic rewritten in C, the file keeps the

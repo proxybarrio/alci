@@ -57,6 +57,8 @@ HDRS = elks/ctk-conf.h elks/ctk-arch.h elks/www-conf.h gfx.h desk.h mouse.h file
 obj-mod/%.o: %.c $(HDRS)
 	mkdir -p obj-mod
 	$(CC) $(MODCFLAGS) -c -o $@ $<
+# far functions (FARC, FARS in wp.c: a second code segment, tools/mkmod.py)
+obj-mod/wp.o: MODCFLAGS += -msegment-relocation-stuff
 # mod <name> <object directory> <file>
 define mod
 $(2)/$(1).imp: $(SRC_$(1):%.c=$(2)/%.o) tools/mkmod.py

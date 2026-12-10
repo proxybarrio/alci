@@ -1,7 +1,8 @@
 /*
  * loader-elks.c: Contiki's program loader on ELKS, the counterpart of the
  * C64 loader (contiki-cc65/loader). A program on disk (tools/mkmod.py)
- * has its code loaded into a memory segment of its own and its data into
+ * has its code loaded into a memory segment of its own (its far code, if
+ * it has any, into a second one) and its data into
  * the desktop's data segment, so the desktop holds only the programs that
  * are open. Calls between the two go through ldr.S; the programs built
  * into the desktop are started directly.
@@ -41,6 +42,7 @@ unsigned ldr_core_back[2], ldr_core_out[2];
 static unsigned char slotmod[NSLOTS];   /* program number + 1, 0 free */
 static struct mod {
   unsigned short seg;                   /* code, 0 when free */
+  unsigned short fseg;                  /* far code (.fartext), 0 if none */
   char *data;                           /* data and bss */
   unsigned char dying;                  /* unloaded, freed after its call */
   unsigned char closed;                 /* quit, kept to be opened again */
@@ -96,6 +98,9 @@ free_mod(unsigned char m)
   if(mods[m].seg && (!mods[m].closed || _fmemkeep(mods[m].seg, 0) == 0)) {
     _fmemfree(mods[m].seg);
   }
+  if(mods[m].fseg && (!mods[m].closed || _fmemkeep(mods[m].fseg, 0) == 0)) {
+    _fmemfree(mods[m].fseg);
+  }
   free(mods[m].data);
   free(mods[m].initdata);
   memset(&mods[m], 0, sizeof(mods[m]));
@@ -142,6 +147,25 @@ read_far(int fd, unsigned seg, unsigned off, unsigned n)
   return 1;
 }
 
+/* A closed program whose code the kernel freed may have had segment seg,
+   just given to program m: that program is dropped. */
+static void
+ldr_reused(unsigned char m, unsigned short seg)
+{
+  unsigned char o;
+
+  for(o = 0; o < NMODS; ++o) {
+    if(o != m && mods[o].closed && (mods[o].seg == seg || mods[o].fseg == seg)) {
+      if(mods[o].seg == seg) {
+        mods[o].seg = 0;
+      } else {
+        mods[o].fseg = 0;
+      }
+      free_mod(o);
+    }
+  }
+}
+
 /* The code is read and fixed in a buffer, then copied to its segment
    (packed: read to the top of its segment and decoded in place there);
    the data is read and fixed in place. */
@@ -150,14 +174,20 @@ load(unsigned char m, int fd)
 {
   struct hdr h;
   unsigned off, v, *w, n, total, start, clen, ctext, ds, size, cstart = 0;
-  unsigned char *code, *buf = NULL, err, o, infar;
+  unsigned char *code, *buf = NULL, err, o, infar, far;
   unsigned char __far *fixes;
   unsigned char __far *f;
   unsigned __far *fw;
   unsigned short bseg = 0;              /* packed: the data and fixes decoded here (far) */
 
-  if(read(fd, &h, sizeof(h)) != sizeof(h) || h.magic[0] != 'C' ||
-     (h.magic[1] != 'M' && h.magic[1] != 'Z')) {
+  if(read(fd, &h, sizeof(h)) != sizeof(h) || h.magic[0] != 'C') {
+    return LOADER_ERR_HDR;
+  }
+  far = h.magic[1] == 'm' || h.magic[1] == 'z';   /* far code after the rest */
+  if(far) {
+    h.magic[1] -= 'a' - 'A';
+  }
+  if(h.magic[1] != 'M' && h.magic[1] != 'Z') {
     return LOADER_ERR_HDR;
   }
   if(h.hash != ldr_exports_hash) {
@@ -217,12 +247,7 @@ load(unsigned char m, int fd)
   }
   code = (unsigned char *)(((unsigned)buf + 15) & ~15);   /* a paragraph */
   /* a closed program whose code the kernel freed may have had this segment */
-  for(o = 0; o < NMODS; ++o) {
-    if(o != m && mods[o].closed && mods[o].seg == mods[m].seg) {
-      mods[o].seg = 0;
-      free_mod(o);
-    }
-  }
+  ldr_reused(m, mods[m].seg);
   err = LOADER_ERR_READ;
   if(clen) {
     __asm__ volatile ("movw %%ds, %0" : "=r" (ds));
@@ -263,6 +288,34 @@ load(unsigned char m, int fd)
     infar = 1;
   }
   memset(mods[m].data + h.data, 0, h.bss);
+  if(far) {
+    /* the far code: "FT", its size, its packed size (0: as it is), its
+       bytes, read into a segment of its own (packed: decoded from a
+       segment for the time) */
+    struct { char m[2]; unsigned n, p; } t;
+    unsigned short tseg = 0;
+    unsigned char ok;
+    err = LOADER_ERR_READ;
+    if(read(fd, &t, sizeof(t)) != sizeof(t) || t.m[0] != 'F' || t.m[1] != 'T') {
+      goto out;
+    }
+    err = LOADER_ERR_MEM;
+    if(_fmemalloc((t.n + 32 + 15) >> 4, &mods[m].fseg) != 0 ||
+       (t.p && _fmemalloc((t.p + 15) >> 4, &tseg) != 0)) {
+      goto out;
+    }
+    ldr_reused(m, mods[m].fseg);
+    if(t.p) {
+      ok = read_far(fd, tseg, 0, t.p) && lzsa1_decompress(tseg, mods[m].fseg, t.p, t.n) == t.n;
+      _fmemfree(tseg);
+    } else {
+      ok = read_far(fd, mods[m].fseg, 0, t.n);
+    }
+    err = LOADER_ERR_READ;
+    if(!ok) {
+      goto out;
+    }
+  }
   /* the fixes: data addresses, program functions, desktop symbols */
   err = LOADER_ERR_MEM;
   {
@@ -289,9 +342,12 @@ load(unsigned char m, int fd)
       continue;                         /* (done above) */
     }
     off = f[0] | f[1] << 8;
-    if(f[2]) {
+    if(f[2] == 1) {
       w = (unsigned *)(dat + off);
       v = *w;
+    } else if(f[2] == 2) {              /* the far code */
+      fw = (unsigned __far *)(((unsigned long)mods[m].fseg << 16) + off);
+      v = *fw;
     } else if(infar) {                  /* the code, already in its segment */
       fw = (unsigned __far *)(cbase + off);
       v = *fw;
@@ -306,10 +362,12 @@ load(unsigned char m, int fd)
       if(v == 0) {
         goto out;
       }
-    } else {
+    } else if(f[3] == 2) {
       v = (unsigned)ldr_exports[(v - 0xC000) >> 1];
+    } else {                            /* an lcall's segment: far code, code */
+      v = f[3] == 3 ? mods[m].fseg : mods[m].seg;
     }
-    if(!f[2] && infar) {
+    if(f[2] == 2 || (!f[2] && infar)) {
       *fw = v;
     } else {
       *w = v;
@@ -472,8 +530,14 @@ loader_arch_load(const char *name, char *arg)
      and kept: its data as loaded, then started */
   for(m = 0; m < NMODS; ++m) {
     if(mods[m].seg && !mods[m].dying && strcmp(mods[m].name, name) == 0) {
-      if(mods[m].closed && _fmemkeep(mods[m].seg, 0) != 0) {
-        mods[m].seg = 0;                /* the kernel took its code back: */
+      if(mods[m].closed && (_fmemkeep(mods[m].seg, 0) != 0 ||
+                            (mods[m].fseg && _fmemkeep(mods[m].fseg, 0) != 0))) {
+        if(_fmemkeep(mods[m].seg, 0) != 0) {
+          mods[m].seg = 0;              /* the kernel took its code back: */
+        }
+        if(mods[m].fseg && _fmemkeep(mods[m].fseg, 0) != 0) {
+          mods[m].fseg = 0;
+        }
         free_mod(m);                    /* loaded again from the disk */
         break;
       }
@@ -585,7 +649,8 @@ loader_arch_free(void)
         }
       }
       if(mods[m].initdata != NULL && o == NMODS &&
-         _fmemkeep(mods[m].seg, 1) == 0) {
+         _fmemkeep(mods[m].seg, 1) == 0 &&
+         (!mods[m].fseg || _fmemkeep(mods[m].fseg, 1) == 0)) {
         mods[m].closed = 1;
       } else {
         free_mod(m);
