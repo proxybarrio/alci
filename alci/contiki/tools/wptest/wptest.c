@@ -114,6 +114,7 @@ whole(void)
   wmax = WMAX;
   if (!hf_on) w_move(WD(cur), wmax / 2);
 }
+static unsigned short *sx_lx, *sx_lq; static unsigned char *sx_lrm; static tpos *sx_ljl;   /* (mine, for a difference shown) */
 static int
 check(int step)
 {
@@ -127,6 +128,9 @@ check(int step)
   memcpy(sls, ls, sizeof(ls)); memcpy(slst, lst, sizeof(lst)); memcpy(sly, ly, sizeof(ly));
   memcpy(slh, lh, sizeof(lh)); memcpy(slb, lb, sizeof(lb));
   memcpy(spy, lpy, sizeof(lpy)); memcpy(spg, lpg, sizeof(lpg));
+  { static unsigned short slx[MAXL + 1], slq[MAXL + 1]; static unsigned char slrm[MAXL + 1]; static tpos sljl[MAXL + 1];
+    memcpy(slx, lx, sizeof(lx)); memcpy(slq, lq, sizeof(lq)); memcpy(slrm, lrm, sizeof(lrm)); memcpy(sljl, ljl, sizeof(ljl));
+    sx_lx = slx; sx_lq = slq; sx_lrm = slrm; sx_ljl = sljl; }
   memcpy(mine, bm, n);
   for (y = 0; y < ph; ++y) { unsigned short x; for (x = ink[y]; x < wc; ++x) if (bm[y * wc + x]) {   /* each row's ink a bound */
     printf("step %d: row %u inked at byte %u, past its ink %u\n", step, y, x, ink[y]); return 1; } }
@@ -178,7 +182,8 @@ check(int step)
   if (memcmp(mine, fresh, n)) {
     for (y = 0; y < ph; ++y) if (memcmp(mine + y * wc, fresh + y * wc, wc)) break;
     printf("step %d: canvas differs from row %u (line?) cur %lu len %lu\n", step, y, (unsigned long)(cur), (unsigned long)(len));
-    for (j = 0; j < nv; ++j) printf("  line %d y %u h %u start %lu\n", j, ly[j], lh[j], (unsigned long)(ls[j]));
+    for (j = 0; j < nv; ++j) printf("  line %d y %u h %u start %lu x %u/%u q %u/%u rm %u/%u jl %u/%u\n", j, ly[j], lh[j], (unsigned long)(ls[j]),
+      sx_lx[j], lx[j], sx_lq[j], lq[j], sx_lrm[j], lrm[j], (unsigned)sx_ljl[j], (unsigned)ljl[j]);
     { unsigned long q; printf("  text: "); for (q = 0; q < len; ++q) { unsigned char c = char_at(q); if (c == ESC) printf("<"); else if (c == END) printf(">"); else if (c < 32) printf("\\%d", c); else putchar(c);} printf("\n"); }
     { unsigned short x, yy; for (yy = y; yy < y + 12 && yy < ph; ++yy) { printf("  %3u mine : ", yy); for (x = 0; x < wc; ++x) printf("%02x", mine[yy*wc+x]); printf("\n      fresh: "); for (x = 0; x < wc; ++x) printf("%02x", fresh[yy*wc+x]); printf("\n"); } }
     return 1;

@@ -699,3 +699,9 @@
   way to a key at once. On the XT: letters at the start of the text 364
   -> 224 ms, page down with keys close 1.5 -> 1.0 s, page up 2.8 -> 1.9 s.
   (`docs/wp.md` 3zb.)
+- Alci Write, two old faults found by longer random runs: the view's top
+  line left at the text's end after the last new line was taken out (a
+  line too many after the next move up); and where a justified line's
+  widened spaces end was not moved with the text after a letter or an
+  Enter above it, so a line taken from before put its last letters a
+  few pixels off.

@@ -4579,6 +4579,13 @@ shift_lines(unsigned char r, unsigned char n)
       *q += n;
     }
   }
+  /* and where the justified spaces end, a place in the text too (what a
+     line only moved takes from before is counted from its start) */
+  for(q = &ljl[r + 1], e = &ljl[MAXL + 1]; q < e; ++q) {
+    if(*q && *q > cur) {
+      *q += n;
+    }
+  }
 }
 /* after a change in the top line: if the line above it (off the screen)
    now takes some of its words, the view starts with that line; 1 if so */
@@ -4604,10 +4611,11 @@ top_moved(void)
 {
   tpos t;
   struct st s0;
-  if(ls[0] == 0 || ls[0] >= len || char_at(ls[0] - 1) == '\n') {
+  if(ls[0] == 0 || len == 0 || char_at((ls[0] < len ? ls[0] : len) - 1) == '\n') {
     return 0;
   }
-  t = line_start(ls[0], &s0);
+  /* (at the text's end, after the new line that went: the last line) */
+  t = line_start(ls[0] < len ? ls[0] : len - 1, &s0);
   if(t == ls[0]) {
     return 0;
   }
@@ -4740,6 +4748,9 @@ erased(tpos p, unsigned char n)
   for(j = r + 1; j <= MAXL; ++j) {
     if(ls[j] != NONE && ls[j] > p) {
       ls[j] = ls[j] >= p + n ? ls[j] - n : p;
+    }
+    if(ljl[j] > p) {                    /* (as shift_lines) */
+      ljl[j] = ljl[j] >= p + n ? ljl[j] - n : p;
     }
   }
   if(ls[r] != NONE && ls[r] > len) {
