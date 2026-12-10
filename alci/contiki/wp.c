@@ -2705,34 +2705,38 @@ line_h(tpos s, tpos e, struct st *t, unsigned char *upp, unsigned char *pb)
    the ruler's alignment, the spaces widened when justified (not in the
    last line of a paragraph) */
 static void
+place(unsigned char j, unsigned char h, unsigned char up)
+{
+  unsigned char gap = 0;
+  unsigned short pe = j ? lpy[j - 1] + lce[j - 1] : tpe, pg = j ? lpg[j - 1] : tpg;
+  if((j ? lfb[j - 1] : tfb) || (pe > 0 && pe + h > pbh)) {
+    lpy[j] = 0;                         /* its page: after the line above, or the next */
+    lpg[j] = pg + 1;
+  } else {
+    lpy[j] = pe;
+    lpg[j] = pg;
+  }
+  if(lpy[j] == 0 && lpg[j] > 1) {
+    gap = GAP;
+    pg_note(lpg[j], WD(ls[j]), &lst[j]);
+  }
+  lce[j] = h;
+  lgp[j] = gap;
+  lh[j] = h + gap;
+  lb[j] = up + gap;
+}
+static void
 measure(unsigned char j)
 {
   tpos p = ls[j], e = ls[j + 1] == NONE ? len : ls[j + 1], last = 0;
   struct st t = lst[j];
   unsigned char first = p != NONE && para_start(p, &t);
   struct fset *f;
-  unsigned char up, h, c, tabs = 0, gap = 0;
+  unsigned char up, h, c, tabs = 0;
   unsigned short b, o, x, x0, xv, sp = 0, spv = 0, right;
   struct st t0 = t;
   h = line_h(p, e, &t, &up, &lfb[j]);
-  {                                     /* its page: after the line above, or the next */
-    unsigned short pe = j ? lpy[j - 1] + lce[j - 1] : tpe, pg = j ? lpg[j - 1] : tpg;
-    if((j ? lfb[j - 1] : tfb) || (pe > 0 && pe + h > pbh)) {
-      lpy[j] = 0;
-      lpg[j] = pg + 1;
-    } else {
-      lpy[j] = pe;
-      lpg[j] = pg;
-    }
-  }
-  if(lpy[j] == 0 && lpg[j] > 1) {
-    gap = GAP;
-    pg_note(lpg[j], WD(p), &lst[j]);
-  }
-  lce[j] = h;
-  lgp[j] = gap;
-  lh[j] = h + gap;
-  lb[j] = up + gap;
+  place(j, h, up);
   t = t0;
   x0 = first ? t.r.indent : t.r.left;
   x = xv = x0;
@@ -3249,10 +3253,57 @@ static tpos ols[MAXL + 1];
 static unsigned short oly[MAXL + 1], osum[MAXL + 1];
 static unsigned char olh[MAXL + 1], onv;
 static unsigned char need[MAXL + 1];    /* lines to draw */
+/* and what measuring each line found that does not hang on its page, kept
+   in far memory: a line that only moved (one joined above it, or split)
+   is taken from there instead of measured again */
+struct oline {
+  struct st st;                         /* its formatting at the start */
+  unsigned char ce, up, fb, rm;
+  unsigned short x, q;
+  tpos jl;                              /* (from its start) */
+};
+static struct oline __far *ol;
+static tpos lo_ok = NONE;               /* lines starting from here on (and past the
+                                           lines changed) may be taken from ol */
+/* an old line (from row r on, before this layout) starting where line j
+   now starts, with the same formatting, its end known: 255 if none. Its
+   text is the same (it starts past lo_ok, after the line that changed) */
+static unsigned char
+old_line(unsigned char r, unsigned char j)
+{
+  unsigned char k;
+  struct st t;
+  if(ol == NULL || ls[j] == NONE || ls[j] <= lo_ok) {   /* (the letter before it as before) */
+    return 255;
+  }
+  for(k = r; k + 1 < onv; ++k) {
+    if(ols[k] == ls[j] && ols[k + 1] != NONE) {
+      fcopy(&t, &ol[k].st, sizeof t);
+      return st_eq(&t, &lst[j]) ? k : 255;
+    }
+  }
+  return 255;
+}
+/* line j measured as old line k was: only its place on its page found again */
+static void
+measure_as(unsigned char j, unsigned char k)
+{
+  struct oline o;
+  fcopy(&o, ol + k, sizeof o);
+  lfb[j] = o.fb;
+  place(j, o.ce, o.up);
+  lx[j] = o.x;
+  lq[j] = o.q;
+  lrm[j] = o.rm;
+  ljl[j] = o.jl == 0xffff ? 0 : ls[j] + o.jl;
+}
 /* lines that only moved (an Enter, a line joined): their pixels moved
    together, from where they were to where they go, rows and ink; 1 if
    any (they need no drawing). Only lines whole on the screen before,
    none of those that changed (first .. last), and not with the cursor on */
+/* line j among those that changed: but one after the first, wholly past
+   the text that changed (lo_ok), only moved if its look is the same */
+#define CHANGED(j) ((j) >= first && (j) <= last && ((j) == first || ls[j] < lo_ok))
 static unsigned char
 move_lines(unsigned char r, unsigned char first, unsigned char last)
 {
@@ -3263,7 +3314,7 @@ move_lines(unsigned char r, unsigned char first, unsigned char last)
     return 0;
   }
   for(j = r; j < nv; ++j) {
-    if(!need[j] || (j >= first && j <= last) || ls[j] == NONE) {
+    if(!need[j] || CHANGED(j) || ls[j] == NONE) {
       continue;
     }
     for(k = r; k < onv; ++k) {
@@ -3274,7 +3325,7 @@ move_lines(unsigned char r, unsigned char first, unsigned char last)
     if(k >= onv) {
       continue;
     }
-    for(m = 0; j + m < nv && k + m < onv && ls[j + m] != NONE && !(j + m >= first && j + m <= last)
+    for(m = 0; j + m < nv && k + m < onv && ls[j + m] != NONE && !CHANGED(j + m)
           && ols[k + m] == ls[j + m] && oly[k + m] + olh[k + m] <= ph
           && osum[k + m] == line_sum(j + m); ++m) ;
     src = oly[k];
@@ -3317,7 +3368,7 @@ move_lines(unsigned char r, unsigned char first, unsigned char last)
 static void
 layout_from(unsigned char r, unsigned char first, unsigned char last)
 {
-  unsigned char j, moved = 0, ended, oh, ob, orm, ofb, oce;
+  unsigned char j, k, moved = 0, ended, oh, ob, orm, ofb, oce;
   unsigned short oy, ox, oq, ojl, opy, opg, cb = 0xffff;
   tpos e;
   struct st t;
@@ -3328,6 +3379,18 @@ layout_from(unsigned char r, unsigned char first, unsigned char last)
       oly[j] = ly[j];
       olh[j] = lh[j];
       osum[j] = line_sum(j);
+      if(ol != NULL) {
+        struct oline o;
+        o.st = lst[j];
+        o.ce = lce[j];
+        o.up = lb[j] - lgp[j];
+        o.fb = lfb[j];
+        o.rm = lrm[j];
+        o.x = lx[j];
+        o.q = lq[j];
+        o.jl = ljl[j] ? ljl[j] - ls[j] : 0xffff;
+        fcopy(ol + j, &o, sizeof o);
+      }
     } else if(j < onv) {
       ols[j] = NONE;
     }
@@ -3342,8 +3405,14 @@ layout_from(unsigned char r, unsigned char first, unsigned char last)
       nv = j;
       goto draw;
     }
+    k = j > first ? old_line(r, j) : 255;  /* (past lo_ok: its text as before) */
     t = lst[j];
-    e = next_start(ls[j], &t);
+    if(k != 255) {                      /* as old line k, moved: its end */
+      e = ols[k + 1];
+      fcopy(&t, &ol[k + 1].st, sizeof t);
+    } else {
+      e = next_start(ls[j], &t);
+    }
     ended = e != ls[j + 1] || !st_eq(&t, &lst[j + 1]);
     ls[j + 1] = e;
     lst[j + 1] = t;
@@ -3357,7 +3426,11 @@ layout_from(unsigned char r, unsigned char first, unsigned char last)
     opg = lpg[j];
     ofb = lfb[j];
     oce = lce[j];
-    measure(j);
+    if(k != 255) {
+      measure_as(j, k);
+    } else {
+      measure(j);
+    }
     if(oh != lh[j] || ob != lb[j] || ox != lx[j] || oq != lq[j] || orm != lrm[j]
        || ojl != (ljl[j] ? ljl[j] - ls[j] : 0xffff)) {
       moved = 1;                        /* drawn again */
@@ -4087,11 +4160,14 @@ typed(unsigned char c)
     /* Enter at the end of a line: the line keeps its letters, only the
        new one below is drawn */
     same_row = r;
+    lo_ok = cur;                        /* (lines from here on only moved) */
     layout_from(r, r + 1, r + 1);
     same_row = 255;
   } else {
+    lo_ok = cur;
     layout_from(back_from(r), r, r);
   }
+  lo_ok = NONE;
 }
 /* n bytes at p taken out (p in the cursor's line or the line before) */
 static void
@@ -4125,7 +4201,10 @@ erased(tpos p, unsigned char n)
     return;
   }
   /* a new line gone: the line after it is no longer a paragraph's first */
+  lo_ok = n == 1 ? p : p + 1;           /* (lines from here on only moved; one starting
+                                           in what went is set at p) */
   layout_from(back_from(r), r, nl ? r + 1 : r);
+  lo_ok = NONE;
 }
 /* Formatting, for the cursor (format) and for a selection (format_sel):
    what: b i u o r d (bold ... subscript), t plain, f the next font, s the
@@ -6677,8 +6756,9 @@ page_key(unsigned char down)
   if(r == 255) {
     r = 0;
   }
-  if(q->state == 2 && pp_good(q)) {
+  if(q->state != 0 && pp_good(q)) {     /* made, or begun: shown at once */
     unsigned char __far *t = bm;
+    unsigned char part = q->state == 1;
     bm = q->bm;                         /* its canvas and tables the view's */
     canvas.bitmap = bm;                 /* (the widget draws from it) */
     q->bm = t;
@@ -6692,6 +6772,19 @@ page_key(unsigned char down)
     dx1 = dy1 = 0;
     dx2 = wc;
     dy2 = crows;
+    if(part) {                          /* its lines made so far shown, */
+      update();                         /* the others drawn here one by one */
+      for(j = q->j; j < MAXL && ls[j] != NONE && ly[j] < ph; ++j) {
+        struct st t = lst[j];
+        ls[j + 1] = next_start(ls[j], &t);
+        lst[j + 1] = t;
+        measure(j);
+        ly[j + 1] = ly[j] + lh[j];
+        draw_line(j);
+        update();
+      }
+      for(nv = 0; nv < MAXL && ls[nv] != NONE && ly[nv] < ph; ++nv) ;
+    }
   } else if(page_target(down, &s, &s0)) {
     view_from(s, s0);
   } else {
@@ -7731,6 +7824,10 @@ bufs_free(void)
     fmemfree(pgt);
     pgt = NULL;
   }
+  if(ol != NULL) {
+    fmemfree(ol);
+    ol = NULL;
+  }
   if(ink != NULL) {
     fmemfree(ink);
     ink = NULL;
@@ -8223,6 +8320,7 @@ LOADER_INIT_FUNC(wp_init, arg)
     vbm = fmemalloc(ph);
     hbm = fmemalloc((unsigned short)wc * ch);
     pgt = fmemalloc(MAXPG * sizeof(struct pgent));
+    ol = fmemalloc((MAXL + 1) * sizeof(struct oline));     /* (none: measured) */
     if(bm == NULL || ink == NULL || rb == NULL || tb == NULL || pgt == NULL || vbm == NULL || hbm == NULL) {
       bufs_free();
       arg_free(arg);

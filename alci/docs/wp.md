@@ -1148,6 +1148,30 @@ a page with the track, the thumb dragged to page 7, the lower track
 moving the view sideways. Alci Write's code: 53,093 bytes near, 17,970
 far.
 
+## 3za. Fewer lines measured and drawn after an edit (2026-12-10)
+
+- A page down or up pressed while the page is still being made (3x)
+  takes what is made: the lines drawn so far shown at once, the others
+  drawn there one by one. Keys 2 s apart: page down 3.7 s -> 2.2 s.
+- After a letter, an Enter or a Backspace, the lines below that only
+  moved are no longer measured again: what measuring found that does not
+  hang on the page (end, formatting at the end, height, ascent, page
+  break, alignment, justification) is kept per line in far memory
+  (`struct oline`) at the start of a layout, and a line that starts where
+  an old one started, with the same formatting, past the text that
+  changed (`lo_ok`, set by the typing and deleting paths: the letter
+  before its start unchanged too), takes it from there; only its place on
+  its page is found again (`place`, split out of `measure`).
+- The line after a joined one (Backspace on a line's first letter) was
+  drawn again in any case, in case it stopped being a paragraph's first:
+  now only if its look changed.
+- On the 86Box XT, the 25 KB text: Enter in the middle 544 -> 304 ms,
+  Backspace in the middle 1,404 -> 924 ms, Enter at the start 1,244 ->
+  924 ms. What is left of the Backspace is drawing: the joined line and
+  the two at the bottom of the view (the last one was cut before), about
+  120 ms each in the wide view, and the copy to the screen of the rows
+  between them (one rectangle of changed cells).
+
 ## 4. Licences
 
 - PC/GEOS code (Apache 2.0): logic rewritten in C, the file keeps the

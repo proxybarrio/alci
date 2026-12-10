@@ -671,3 +671,8 @@
   path after a key runs. A click in the text no longer types an Enter
   (CTK's activation of the canvas on the button's release was taken for
   Enter). (`docs/wp.md` 3z.)
+- Alci Write: a page key takes a page half made (keys 2 s apart: 3.7 s
+  -> 2.2 s); lines that only moved after an edit are taken from what
+  measuring found before instead of measured again (Enter 544 -> 304 ms,
+  Backspace 1.4 -> 0.9 s in the middle of the 25 KB text on the XT).
+  (`docs/wp.md` 3za.)
