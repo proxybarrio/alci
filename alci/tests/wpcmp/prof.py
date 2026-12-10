@@ -13,7 +13,7 @@ from box import Box
 hd, fat, f, keys, ms = sys.argv[1:6]
 pre = sys.argv[6] if len(sys.argv) > 6 else ''
 out = os.environ.get('OUT', '/tmp')
-codes = {'d': 0x51, 'u': 0x49, 'n': 0x50, 'e': 0x4f, 'E': 0x1c, 'B': 0x0e, 'a': 0x1e}
+codes = {'d': 0x51, 'u': 0x49, 'n': 0x50, 'e': 0x4f, 'E': 0x1c, 'B': 0x0e, 'a': 0x1e, 'h': 0x47}
 b = Box(None, fat, video='cga', hd=hd)
 b.q('wait text 300000 # '); b.step(1000)
 b.type('mount -t msdos /dev/fd1 /mnt\n', gap=30); b.step(8000)
