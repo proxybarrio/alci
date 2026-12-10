@@ -1250,7 +1250,10 @@ far.
   drawn whole (`draw_all`: page up with nothing made, a jump) shows each
   line as it is drawn: page up 1,944 -> 1,004 ms to the first change.
 - Not yet for the narrow 1.25 view (the CGA view when it is chosen):
-  there drawing the letters again is all that is faster.
+  there drawing the letters again is all that is faster. On the XT,
+  letters at the start 484/464/644 -> 344/364/564 ms, the switch to that
+  view 5.2 -> 3.1 s to the first change; the screens the same as before,
+  with and without the .wp2 files.
 
 ## 4. Licences
 
