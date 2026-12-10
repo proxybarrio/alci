@@ -132,6 +132,7 @@ desktop() {   # desktop <image> <must|fit> <own|all> <KB kept free> <program>...
     # asks for them with the binaries; the About window points here)
     has $img /lib/ctk/CREDITS || $MFS $img cp alci/contiki/CREDITS /lib/ctk/CREDITS > /dev/null
   fi
+  [ -z "$put" ] || has $img /bin || $MFS $img mkdir /bin > /dev/null   # (disk 2 may hold no program)
   for f in $put; do
     $MFS $img cp $CTK/$f /bin/$f > /dev/null; echo "  $(basename $img): $f"
   done
