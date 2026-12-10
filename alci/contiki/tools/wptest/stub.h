@@ -87,6 +87,11 @@ static unsigned char *clipb; static unsigned short clipn, clipv;
 static unsigned char clip_put(const unsigned char *p, unsigned short n) { free(clipb); clipb = malloc(n + 1); memcpy(clipb, p, n); clipn = n; ++clipv; return 1; }
 static unsigned short clip_get(const unsigned char **p) { *p = clipb; return clipb ? clipn : 0; }
 static unsigned short clip_version(void) { return clipv; }
+static void ctk_gfx_bitmap_now(struct ctk_widget *w, unsigned char a, unsigned char b, unsigned char c, unsigned char d) {
+  scr_now();                            /* (ctk-gfx.c: what waits first, then these cells at once) */
+  scr_x1 = a; scr_y1 = b; scr_x2 = c; scr_y2 = d; scr_p = 1;
+  scr_now();
+}
 static void ctk_gfx_scroll_px(unsigned char x1, unsigned char x2, unsigned char y1, unsigned char y2, short n) {
   int top = (y1 - scr_wy) * scr_ch, bottom = (y2 - scr_wy) * scr_ch, a = x1 - scr_wx, l = x2 - x1, y, d = n > 0 ? n : -n;
   if (!scr_on) return;

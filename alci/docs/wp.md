@@ -1186,6 +1186,14 @@ far.
   first changed, or the page or style changes). On the XT: page down
   with keys 2 s apart 2.0 -> 1.5 s, page up 3.0 -> 2.8 s, Backspace 844
   -> 744 ms, the first letter typed 364 -> 204 ms; the screens the same.
+- Lines that only moved go on the screen as they go in the canvas: their
+  rows moved in video memory (`ctk_gfx_scroll_px`), only the rows of the
+  cells around them drawn from the canvas; and each run of lines drawn is
+  shown at once and alone (`update_now`, the desktop's new
+  `ctk_gfx_bitmap_now`), so a line at the top and one at the bottom no
+  longer make one rectangle of everything between them. The first change
+  on the screen after a Backspace in the middle 744 -> 344 ms, after an
+  Enter at the start 764 -> 304 ms; the last one about the same.
 
 ## 4. Licences
 

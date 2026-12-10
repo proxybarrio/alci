@@ -5487,6 +5487,26 @@ ctk_gfx_bitmap_part(struct ctk_widget *w, unsigned char x1, unsigned char y1,
   }
   ctk_widget_redraw(w);
 }
+/* (ALCI) the same, drawn now: what waits drawn first, then these cells
+   alone (not joined: two parts far apart cost only themselves) */
+void
+ctk_gfx_bitmap_now(struct ctk_widget *w, unsigned char x1, unsigned char y1,
+                   unsigned char x2, unsigned char y2)
+{
+  if(part_w != NULL && part_w != w) {
+    ctk_gfx_bitmap_part(w, x1, y1, x2, y2);     /* (another waits: as before) */
+    return;
+  }
+  if(part_w == w) {
+    ctk_draw_widget(w, 0, 0, 255);
+  }
+  part_w = w;
+  part_x1 = x1; part_y1 = y1; part_x2 = x2; part_y2 = y2;
+  ctk_draw_widget(w, 0, 0, 255);
+  part_w = w;                           /* (its redraw to come draws nothing) */
+  part_x1 = part_y1 = 255;
+  part_x2 = part_y2 = 0;
+}
 /*---------------------------------------------------------------------------*/
 void
 ctk_draw_clear_window(struct ctk_window *window, unsigned char focus,

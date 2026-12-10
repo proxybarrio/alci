@@ -74,6 +74,8 @@
 void ctk_gfx_bitmap_part(struct ctk_widget *w, unsigned char x1, unsigned char y1,
                          unsigned char x2, unsigned char y2);
 void ctk_gfx_bitmap_rows(struct ctk_widget *w);
+void ctk_gfx_bitmap_now(struct ctk_widget *w, unsigned char x1, unsigned char y1,
+                        unsigned char x2, unsigned char y2);
 unsigned char ctk_draw_cellh(void);
 unsigned char ctk_window_isfront(struct ctk_window *w);
 extern unsigned char desk_wake_soon;    /* main.c: the next idle call soon */
@@ -1748,6 +1750,16 @@ dirty_px(unsigned short y1, unsigned short y2, unsigned char x1, unsigned char x
   if(a < dy1) dy1 = a;
   if(b > dy2) dy2 = b;
 }
+/* the cells changed so far drawn now, alone (the window in front), so
+   that cells changed later far from them are not joined to them */
+static void
+update_now(void)
+{
+  if(dx2 != 0 && ctk_window_isfront(&window)) {
+    ctk_gfx_bitmap_now((struct ctk_widget *)&canvas, dx1, dy1, dx2, dy2);
+    dx2 = 0;
+  }
+}
 static void sb_show(void);
 static void
 update(void)
@@ -3344,7 +3356,7 @@ measure_as(unsigned char j, unsigned char k)
 static unsigned char
 move_lines(unsigned char r, unsigned char first, unsigned char last)
 {
-  unsigned char j, k, m;
+  unsigned char j, k, m, front, c1 = 0, c2 = 0;
   unsigned short src, dst, n, y;
   unsigned char w = 0;
   if(cur_on) {
@@ -3377,6 +3389,18 @@ move_lines(unsigned char r, unsigned char first, unsigned char last)
     for(y = dst < src ? dst : src; y < (dst < src ? src : dst) + n && y < ph; ++y) {
       if(ink[y] > w) w = ink[y];        /* (what was there before, wiped) */
     }
+    front = ctk_window_isfront(&window) && w;
+    if(front) {                         /* on the screen too: the rows moved in */
+      unsigned short lo = dst < src ? dst : src, hi = (dst < src ? src : dst) + n;
+      update_now();                     /* video memory (what waits drawn first) */
+      c1 = (unsigned char)(lo / ch);
+      c2 = (unsigned char)((hi + ch - 1) / ch);
+      if(c2 > crows) {
+        c2 = crows;
+      }
+      ctk_gfx_scroll_px(window.x + 1, window.x + 1 + w, window.y + 4 + c1, window.y + 4 + c2,
+                        (short)src - (short)dst);
+    }
     fmove(bm + dst * wc, bm + src * wc, n * wc);
     fmove(ink + dst, ink + src, n);
     if(dst < src) {                     /* rows left behind below: wiped by */
@@ -3390,7 +3414,18 @@ move_lines(unsigned char r, unsigned char first, unsigned char last)
         ink[y] = 0;
       }
     }
-    dirty_px(dst < src ? dst : src, (dst < src ? src : dst) + n, 0, w);
+    if(front) {                         /* the rows of those cells around them */
+      if(c1 * ch < dst) {               /* (moved with them, or left behind) */
+        dirty_px(c1 * ch, dst, 0, w);   /* from the canvas, each part alone */
+        update_now();
+      }
+      if(dst + n < (unsigned short)c2 * ch) {
+        dirty_px(dst + n, (unsigned short)c2 * ch > ph ? ph : (unsigned short)c2 * ch, 0, w);
+        update_now();
+      }
+    } else {
+      dirty_px(dst < src ? dst : src, (dst < src ? src : dst) + n, 0, w);
+    }
     for(y = 0; y < m; ++y) {
       need[j + y] = 0;
     }
@@ -3507,6 +3542,9 @@ draw:
   for(j = r; j < MAXL; ++j) {
     if(need[j]) {
       draw_line(j);
+      if(j + 1 < MAXL && !need[j + 1]) {
+        update_now();                   /* (a run of lines drawn: shown alone) */
+      }
     }
   }
   if(cb != 0xffff) {

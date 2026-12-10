@@ -682,3 +682,6 @@
 - Alci Write: a letter's rows drawn in one assembly block; the button
   bar's words a byte at a time (page down with keys close 2.0 -> 1.5 s,
   first letter typed 364 -> 204 ms on the XT).
+- Alci Write: lines that only moved are moved in video memory and each run
+  of lines drawn is shown at once (desktop: `ctk_gfx_bitmap_now`); first
+  change on the screen after a Backspace 744 -> 344 ms on the XT.
