@@ -411,8 +411,14 @@ main(int argc, char **argv)
       k = sk[rand() % 16]; if (k == 0x01 && rand() % 4) k = CH_SHIFT_RIGHT; }
     else if (r < 97) k = CH_TAB;
     else if (r < 98) { int q = rand() % 6; k = q < 2 ? 0x05 : q < 4 ? 0x10 : q == 4 ? CH_F2 : (rand() & 1 ? CH_F7 : CH_F8); }
-    else if (r < 99) { int q = rand() % 20; k = q < 9 ? 2000 : q < 10 ? 0x1d : q < 12 ? 2001 : q < 13 ? CH_F4 : q < 14 ? 2002 : q < 16 ? 2003 : q < 17 ? 2004 : rand() & 1 ? CH_F9 : CH_F10; }
+    else if (r < 99) { int q = rand() % 24; k = q < 9 ? 2000 : q < 10 ? 0x1d : q < 12 ? 2001 : q < 13 ? CH_F4 : q < 14 ? 2002 : q < 16 ? 2003 : q < 17 ? 2004 : q >= 20 ? 2005 : rand() & 1 ? CH_F9 : CH_F10; }
     else k = rand() % 3 ? CH_HOME : CH_END;
+    if (k == 2005) {                    /* the scroll bars: a line, sideways, a place in the document */
+      int q = rand() % 4;
+      if (q == 0) k = SB_UP; else if (q == 1) k = SB_DOWN;
+      else if (q == 2) { sb_hx = rand() % (pgw + 8); k = SB_SIDE; }
+      else { sb_to = (dpos)((unsigned long)rand() % (DLEN + 1)); k = SB_JUMP; }
+    }
     if (k == 2000) {                    /* a ruler: margins and tabs at random */
       struct st t; int i, n = rand() % 4, x = 0;
       x_of(curl, cur, &t);

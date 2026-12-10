@@ -54,6 +54,12 @@
 /* Functions called seldom (files, printing, the dialogs) are far, in the
    program's second code segment (tools/mkmod.py): the first is full.
    FARC on a declaration, FARS before a definition (and __far after it). */
+/* keys of the scroll bars (codes no key sends): the view a line up or
+   down, to document place sb_to, sideways to sb_hx */
+#define SB_UP   0x9e
+#define SB_DOWN 0x9f
+#define SB_JUMP 0x1e
+#define SB_SIDE 0x1f
 #ifdef WPTEST
 #define FARC
 #define FARS
@@ -109,7 +115,7 @@ static void zoom(unsigned char z);
 static void redisplay(void);
 #define STATUS_MAX 60
 static char statustext[STATUS_MAX];
-static struct ctk_bitmap canvas, rulerbar, toolbar;
+static struct ctk_bitmap canvas, rulerbar, toolbar, vbar, hbar;
 
 static struct ctk_window confirm;
 static struct ctk_label confirmlabel = {CTK_LABEL(0, 0, 22, 1, "The text is not saved.")};
@@ -1726,6 +1732,7 @@ dirty_px(unsigned short y1, unsigned short y2, unsigned char x1, unsigned char x
   if(a < dy1) dy1 = a;
   if(b > dy2) dy2 = b;
 }
+static void sb_show(void);
 static void
 update(void)
 {
@@ -1733,6 +1740,7 @@ update(void)
     ctk_gfx_bitmap_part((struct ctk_widget *)&canvas, dx1, dy1, dx2, dy2);
     dx2 = 0;
   }
+  sb_show();
 }
 /* the 8 bits b at pixel x of row y, added */
 static void
@@ -6693,6 +6701,253 @@ page_key(unsigned char down)
   for(j = r; j > 0 && (j >= nv || ls[j] == NONE); --j) ;
   cur = at_x(j, want);
 }
+/* The scroll bars, drawn by the program as the ruler is: on the right,
+   where the view is in the document (by its bytes); below, where it is
+   across the page. The arrows at the ends move the view a line (a few
+   points sideways), the track a page (most of the view), the thumb
+   dragged takes it there when let go. The cursor stays in the view. */
+static unsigned char __far *vbm;        /* one cell wide, the text's height */
+static unsigned char __far *hbm;        /* the text's width, a cell tall: cell after cell */
+static unsigned short sb_v[2], sb_h[2]; /* the thumbs drawn: start on the track, length */
+static unsigned char sb_drag;           /* its thumb held: 1 the right bar, 2 the lower one */
+static unsigned char let_go;            /* the button just let go: the activation that
+                                           follows is the click's, not Enter */
+static short sb_grab;                   /* where in the thumb */
+static dpos sb_to;                      /* SB_JUMP's place */
+static unsigned short sb_hx;            /* SB_SIDE's left edge */
+static const unsigned char sb_arrow[4][7] = {
+  {0x10, 0x38, 0x7c, 0xfe, 0x38, 0x38, 0x38},   /* up */
+  {0x38, 0x38, 0x38, 0xfe, 0x7c, 0x38, 0x10},   /* down */
+  {0x10, 0x30, 0x7e, 0xfe, 0x7e, 0x30, 0x10},   /* left */
+  {0x10, 0x18, 0xfc, 0xfe, 0xfc, 0x18, 0x10}    /* right */
+};
+/* the document's length and the view's part of it (bytes) */
+static void
+sb_vpart(dpos *tot, dpos *top, dpos *vis)
+{
+  *tot = DLEN;
+  *top = WD(ls[0]);
+  *vis = (nv > 0 && ls[nv] != NONE ? WD(ls[nv]) : WD(len)) - *top;
+}
+/* a thumb on a track t long, for a part v of a whole w at place p */
+static void
+sb_geom(unsigned short t, unsigned long w, unsigned long v, unsigned long p,
+        unsigned short *a, unsigned short *n)
+{
+  unsigned short m = ch > 8 ? ch / 2 : 4;
+  if(w <= v || w == 0) {
+    *a = 0;
+    *n = t;
+    return;
+  }
+  *n = (unsigned short)((unsigned long)t * v / w);
+  if(*n < m) {
+    *n = m;
+  }
+  if(*n > t) {
+    *n = t;
+  }
+  *a = p >= w - v ? t - *n : (unsigned short)((unsigned long)(t - *n) * p / (w - v));
+}
+static void
+sb_vthumb(unsigned short *a, unsigned short *n)
+{
+  dpos tot, top, vis;
+  sb_vpart(&tot, &top, &vis);
+  sb_geom(ph - 2 * ch, tot, vis, top, a, n);
+}
+static void
+sb_hthumb(unsigned short *a, unsigned short *n)
+{
+  sb_geom(pw - 16, pgw + 8, VW, hx, a, n);
+}
+/* the right bar drawn with its thumb at a, n long */
+static void
+sb_vdraw(unsigned short a, unsigned short n)
+{
+  unsigned short y, o = (ch - 7) >> 1;
+  for(y = 0; y < ph; ++y) {
+    vbm[y] = y < ch || y >= ph - ch ? 0 : (y & 1) ? 0x81 : 0xa5;
+  }
+  for(y = 0; y < 7; ++y) {
+    vbm[o + y] = sb_arrow[0][y];
+    vbm[ph - ch + o + y] = sb_arrow[1][y];
+  }
+  for(y = ch + a; y < ch + a + n; ++y) {
+    vbm[y] = 0xff;
+  }
+  CTK_WIDGET_REDRAW(&vbar);
+}
+/* the lower one */
+static void
+sb_hdraw(unsigned short a, unsigned short n)
+{
+  unsigned short c, y, o = (ch - 7) >> 1, x0 = 8 + a, x1 = 8 + a + n - 1;
+  unsigned char __far *q;
+  unsigned char m;
+  fzero(hbm, (unsigned short)wc * ch);
+  for(c = 1; c + 1 < wc; ++c) {
+    q = hbm + c * ch;
+    q[0] = q[ch - 1] = 0xff;
+    for(y = 2; y + 2 < ch; y += 2) {
+      q[y] = y & 2 ? 0x55 : 0xaa;
+    }
+  }
+  for(y = 0; y < 7; ++y) {
+    hbm[o + y] = sb_arrow[2][y];
+    hbm[(wc - 1) * ch + o + y] = sb_arrow[3][y];
+  }
+  for(c = x0 >> 3; n && c <= x1 >> 3; ++c) {
+    m = 0xff;
+    if(c == x0 >> 3) {
+      m &= 0xff >> (x0 & 7);
+    }
+    if(c == x1 >> 3) {
+      m &= 0xff << (7 - (x1 & 7));
+    }
+    for(q = hbm + c * ch, y = 0; y < ch; ++y) {
+      q[y] |= m;
+    }
+  }
+  CTK_WIDGET_REDRAW(&hbar);
+}
+/* after a change (update): the thumbs drawn again where they moved */
+static void
+sb_show(void)
+{
+  unsigned short a, n;
+  if(vbm == NULL || pv_on || sb_drag) {
+    return;
+  }
+  sb_vthumb(&a, &n);
+  if(a != sb_v[0] || n != sb_v[1]) {
+    sb_v[0] = a;
+    sb_v[1] = n;
+    sb_vdraw(a, n);
+  }
+  sb_hthumb(&a, &n);
+  if(a != sb_h[0] || n != sb_h[1]) {
+    sb_h[0] = a;
+    sb_h[1] = n;
+    sb_hdraw(a, n);
+  }
+}
+/* SB_UP, SB_DOWN: the view a line up or down; the cursor, if it left
+   the view (or would be cut at its bottom), on the nearest whole line */
+static void
+sb_line(unsigned char down)
+{
+  unsigned char r;
+  scroll(down ? 1 : -1);
+  r = row_of(cur);
+  if(r == 255 || (r > 0 && ly[r] + lh[r] > ph)) {
+    r = 0;
+    if(!down) {
+      for(r = nv ? nv - 1 : 0; r > 0 && (ls[r] == NONE || ly[r] + lh[r] > ph); --r) ;
+    }
+    cur = at_x(r, want);
+  }
+}
+/* SB_SIDE: the view's left edge to sb_hx; the cursor kept inside it */
+static void
+sb_side(void)
+{
+  unsigned short vw = VW, m = vw / 4, x = curx;
+  unsigned short most = pgw > vw ? pgw + 8 - vw : 0;
+  if(sb_hx > most) {
+    sb_hx = most;
+  }
+  sb_hx &= ~7;
+  if(sb_hx != hx) {
+    hx = sb_hx;
+    xc_ok = 0;
+    draw_all();
+    shown_ok = 0;
+  }
+  if(x < hx + (hx ? m : 0)) {
+    x = hx + m;
+  }
+  if(x + m > hx + vw) {
+    x = hx + vw - m;
+  }
+  cur = at_x(curl, x);
+}
+static void key(ctk_arch_key_t k);
+/* sideways by d points (as a key) */
+static void
+sb_by(short d)
+{
+  sb_hx = d < 0 && (unsigned short)-d > hx ? 0 : hx + d;
+  key(SB_SIDE);
+}
+/* a click on bar lower (0 the right one, 1 the lower) at pixel p along it */
+static void
+sb_click(unsigned char lower, unsigned short p)
+{
+  unsigned short s = lower ? 8 : ch, e = lower ? pw - 8 : ph - ch;
+  unsigned short a = s + (lower ? sb_h[0] : sb_v[0]), n = lower ? sb_h[1] : sb_v[1];
+  unsigned short pg = (VW * 3 / 4) & ~7;
+  if(p < s) {
+    lower ? sb_by(-32) : key(SB_UP);
+  } else if(p >= e) {
+    lower ? sb_by(32) : key(SB_DOWN);
+  } else if(p < a) {
+    lower ? sb_by(-(short)pg) : key(CH_PGUP);
+  } else if(p >= a + n) {
+    lower ? sb_by(pg) : key(CH_PGDN);
+  } else {
+    sb_drag = 1 + lower;                /* the thumb taken */
+    sb_grab = p - a;
+  }
+}
+/* the pointer along the bar held, its thumb's start on the track */
+static unsigned short
+sb_at(void)
+{
+  unsigned char lower = sb_drag == 2;
+  short p = lower ? (int)ctk_mouse_x() - (window.x + 1) * 8 - 8
+                  : (int)ctk_mouse_y() - (int)(window.y + 4) * ch - ch;
+  short t = lower ? pw - 16 : ph - 2 * ch, n = lower ? sb_h[1] : sb_v[1];
+  p -= sb_grab;
+  return p < 0 ? 0 : p > t - n ? t - n : p;
+}
+/* the thumb held moved with the pointer */
+static void
+sb_move(void)
+{
+  unsigned short a = sb_at();
+  if(sb_drag == 2 && a != sb_h[0]) {
+    sb_h[0] = a;
+    sb_hdraw(a, sb_h[1]);
+  } else if(sb_drag == 1 && a != sb_v[0]) {
+    sb_v[0] = a;
+    sb_vdraw(a, sb_v[1]);
+  }
+}
+/* let go: the view to where the thumb is */
+static void
+sb_let_go(void)
+{
+  unsigned short a = sb_at();
+  unsigned char lower = sb_drag == 2;
+  sb_drag = 0;
+  if(lower) {
+    unsigned short t = pw - 16 - sb_h[1], w = pgw + 8, v = VW;
+    sb_hx = t && w > v ? (unsigned short)((unsigned long)(w - v) * a / t) : 0;
+    sb_h[1] = 0;                        /* (drawn again after) */
+    key(SB_SIDE);
+  } else {
+    dpos tot, top, vis;
+    unsigned short t = ph - 2 * ch - sb_v[1];
+    sb_vpart(&tot, &top, &vis);
+    sb_to = t && tot > vis ? (dpos)((unsigned long)(tot - vis) * a / t) : 0;
+    if(a >= t) {
+      sb_to = tot > vis ? tot - vis : 0;
+    }
+    sb_v[1] = 0;
+    key(SB_JUMP);
+  }
+}
 static void ruler_show(void);
 static char fontmsg[24];
 /* the cursor moved by key k; 1: keep the x wanted (up and down) */
@@ -6742,6 +6997,20 @@ move_key(ctk_arch_key_t k)
     break;
   case CH_END:
     cur = ls[curl + 1] == NONE ? len : ls[curl + 1] - 1;
+    break;
+  case SB_UP:
+  case SB_DOWN:
+    sb_line(k == SB_DOWN);
+    keep = 1;
+    break;
+  case SB_JUMP:
+    cur = w_at(sb_to);                  /* the view from that place's line, */
+    refresh(cur);
+    cur = ls[0];                        /* the cursor at its start */
+    break;
+  case SB_SIDE:
+    sb_side();
+    keep = 1;
     break;
   }
   return keep;
@@ -6809,6 +7078,7 @@ key(ctk_arch_key_t k)
   unsigned char r, keep = 0;
   tpos a, b;
   struct st s;
+  let_go = 0;
 #ifndef WPTEST
   pp_last = (unsigned short)clock_time();
 #endif
@@ -6854,6 +7124,10 @@ key(ctk_arch_key_t k)
   case CH_PGDN:
   case CH_HOME:
   case CH_END:
+  case SB_UP:
+  case SB_DOWN:
+  case SB_JUMP:
+  case SB_SIDE:
     sel_clear();
     keep = move_key(k);
     break;
@@ -7333,6 +7607,14 @@ click(void)
     return;
   }
   in = at_pointer(&y, &p);
+  if(x >= (int)pw && x < (int)pw + 8 && y >= 0 && y < (int)ph) {
+    sb_click(0, (unsigned short)y);     /* the bar on the right */
+    return;
+  }
+  if(y >= (int)ph && y < (int)(ph + ch) && x >= 0 && x < (int)pw) {
+    sb_click(1, (unsigned short)x);     /* the bar below */
+    return;
+  }
   if(x < 0 || x >= (int)pw) {
     return;
   }
@@ -7368,6 +7650,10 @@ drag(void)
   if(pv_on) {
     return;
   }
+  if(sb_drag) {
+    sb_move();
+    return;
+  }
   if(!dragging || !at_pointer(&y, &p)) {
     return;
   }
@@ -7387,6 +7673,10 @@ drag(void)
 static void
 release(void)
 {
+  if(sb_drag) {
+    sb_let_go();
+    return;
+  }
   dragging = 0;
   if(sel == cur) {
     sel = NONE;
@@ -7428,6 +7718,14 @@ bufs_free(void)
   if(tb != NULL) {
     fmemfree(tb);
     tb = NULL;
+  }
+  if(vbm != NULL) {
+    fmemfree(vbm);
+    vbm = NULL;
+  }
+  if(hbm != NULL) {
+    fmemfree(hbm);
+    hbm = NULL;
   }
   if(pgt != NULL) {
     fmemfree(pgt);
@@ -7823,7 +8121,7 @@ EK_EVENTHANDLER(wp_eventhandler, ev, data)
     return;
   }
   if(ev == EK_EVENT_INIT) {
-    ctk_window_new(&window, wc, hc, "Alci Write");
+    ctk_window_new(&window, wc + 1, hc, "Alci Write");
     CTK_BITMAP_NEW(&toolbar, 0, 0, wc, 1, tb);
     CTK_WIDGET_ADD(&window, &toolbar);
     CTK_BITMAP_NEW(&rulerbar, 0, 1, wc, 1, rb);
@@ -7831,6 +8129,11 @@ EK_EVENTHANDLER(wp_eventhandler, ev, data)
     CTK_BITMAP_NEW(&canvas, 0, 2, wc, crows, bm);
     CTK_WIDGET_ADD(&window, &canvas);
     ctk_gfx_bitmap_rows((struct ctk_widget *)&canvas);
+    CTK_BITMAP_NEW(&vbar, wc, 2, 1, crows, vbm);
+    CTK_WIDGET_ADD(&window, &vbar);
+    CTK_BITMAP_NEW(&hbar, 0, 2 + crows, wc, 1, hbm);
+    CTK_WIDGET_ADD(&window, &hbar);
+    sb_v[1] = sb_h[1] = 0;              /* (drawn at the first update) */
     ctk_tabkey_window = &window;        /* Tab types a tab */
     if(filename[0]) {
       load(filename);
@@ -7842,6 +8145,7 @@ EK_EVENTHANDLER(wp_eventhandler, ev, data)
     ruler_show();
     dx2 = 0;                            /* the window is drawn whole */
     status();
+    sb_show();
     ctk_window_open(&window);
     CTK_WIDGET_FOCUS(&window, NULL);
   } else if(ev == ctk_signal_keypress) {
@@ -7851,12 +8155,17 @@ EK_EVENTHANDLER(wp_eventhandler, ev, data)
       click();
     } else {
       release();
+      let_go = 1;                       /* (the widget under it is activated next) */
     }
   } else if(ev == ctk_signal_pointer_move) {
+    let_go = 0;
     drag();
   } else if(ev == ctk_signal_widget_activate) {
     CTK_WIDGET_FOCUS(&window, NULL);    /* Enter goes back to the text */
-    if(data == (ek_data_t)&canvas || data == (ek_data_t)&rulerbar || data == (ek_data_t)&toolbar) {
+    if(let_go) {
+      let_go = 0;                       /* a click: done (click, release) */
+    } else if(data == (ek_data_t)&canvas || data == (ek_data_t)&rulerbar || data == (ek_data_t)&toolbar
+              || data == (ek_data_t)&vbar || data == (ek_data_t)&hbar) {
       key(CH_ENTER);                    /* the pointer over the text took the focus */
     }
   } else if(ev == ctk_signal_window_close && data == (ek_data_t)&window) {
@@ -7899,10 +8208,10 @@ LOADER_INIT_FUNC(wp_init, arg)
 {
   if(id == EK_ID_NONE) {
     unsigned char i;
-    wc = ctk_draw_width() - 2;
+    wc = ctk_draw_width() - 3;          /* (a cell for the scroll bar on the right) */
     hc = ctk_draw_height() - 4;
     ch = ctk_draw_cellh();
-    crows = hc - 2;                     /* the buttons, the ruler, the text */
+    crows = hc - 3;                     /* the buttons, the ruler, the text, the bar below */
     pw = (unsigned short)wc * 8;
     ph = (unsigned short)crows * ch;
     pgw = pw >= 512 ? 496 : pw;
@@ -7911,8 +8220,10 @@ LOADER_INIT_FUNC(wp_init, arg)
     ink = fmemalloc(ph);
     rb = fmemalloc((unsigned short)wc * ch);
     tb = fmemalloc((unsigned short)wc * ch);
+    vbm = fmemalloc(ph);
+    hbm = fmemalloc((unsigned short)wc * ch);
     pgt = fmemalloc(MAXPG * sizeof(struct pgent));
-    if(bm == NULL || ink == NULL || rb == NULL || tb == NULL || pgt == NULL) {
+    if(bm == NULL || ink == NULL || rb == NULL || tb == NULL || pgt == NULL || vbm == NULL || hbm == NULL) {
       bufs_free();
       arg_free(arg);
       LOADER_UNLOAD();

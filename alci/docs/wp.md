@@ -1113,6 +1113,41 @@ page up 124 / 308 and 184 / 360 (3.3 s before); os8088's WORD 28 / 684
 and 32 / 580. The other keys as in 3x. Opened, previewed, printed to
 PDF and saved on the XT as before.
 
+## 3z. Scroll bars (2026-12-10)
+
+A bar on the right of the text and one below it, drawn by the program
+in two bitmap widgets as the ruler is (cells of 8 by the cell height,
+far memory): arrows at the ends, a dotted track, a black thumb. The
+window is a cell wider and a row taller for them (the text keeps the
+size it had less that cell and row).
+
+- On the right, the view's place in the document by bytes: the thumb's
+  length is the part shown, its place where the view starts. The arrows
+  move the view a line (the cursor kept in it, on the nearest whole
+  line), the track a page (as Page Up and Down, so the pages made ahead
+  serve), the thumb dragged takes the view, when let go, to the line at
+  that place, the cursor at its start.
+- Below, the view across the page in the wide view (or whenever the
+  page is wider than the window): the arrows move it 32 points, the
+  track three quarters of the view, the thumb dragged takes it there; the
+  cursor moves into the view if it was left out.
+- They work through keys no keyboard sends (`SB_UP`, `SB_DOWN`,
+  `SB_JUMP`, `SB_SIDE`), so the usual path after a key runs (the window
+  on the document, undo, the status); `tools/wptest` presses them among
+  its random keys. The thumbs are drawn again only when they move
+  (`sb_show`, from `update`).
+- Found on the way: a click in the text typed an Enter. CTK activates
+  the widget under the pointer when the button is let go, and the
+  activation of the canvas stood for Enter (the canvas holds the focus
+  while the pointer is over it). An activation that follows the
+  button's release is now the click's.
+
+Tried on the 86Box XT with the mouse driven from the automation socket
+(the pointer found on screenshots): a line down and up with the arrows,
+a page with the track, the thumb dragged to page 7, the lower track
+moving the view sideways. Alci Write's code: 53,093 bytes near, 17,970
+far.
+
 ## 4. Licences
 
 - PC/GEOS code (Apache 2.0): logic rewritten in C, the file keeps the

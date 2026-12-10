@@ -756,8 +756,10 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   (2026-12-08, `alci/docs/wp-os8088.md`); next, the faults that comparison
   found (`wp.md` 3u; fixed or faster 2026-12-09, 3v), the drawing's
   speed (3w; the next page made in idle time, 3x: page down 0.25 s on
-  the XT; 3y: the code in two segments, the page above made too), then
-  file formats in general
+  the XT; 3y: the code in two segments, the page above made too),
+  scroll bars on the right and below (3z), then the slow cases left
+  (page down pressed again before the next page is made, Backspace and
+  letters inside a paragraph), then file formats in general
   (Word 97 `.doc` and `.odt` read, `.docx` written), a scroll bar and
   menus, D9, printers later) Office programs: a word
   processor and a spreadsheet that run on an 8088, at first for

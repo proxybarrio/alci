@@ -666,3 +666,8 @@
   (files, preview, PDF, search, dialogs) moved there: near code 65,372
   -> 50,274 bytes. With the room the page above is made ahead too: page
   up on the 86Box XT 3.3 s -> 0.12 s. (`docs/wp.md` 3y.)
+- Alci Write: scroll bars on the right of the text and below it (arrows,
+  track, thumb dragged), through keys no keyboard sends so that the usual
+  path after a key runs. A click in the text no longer types an Enter
+  (CTK's activation of the canvas on the button's release was taken for
+  Enter). (`docs/wp.md` 3z.)
