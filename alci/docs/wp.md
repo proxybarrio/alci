@@ -1195,6 +1195,48 @@ far.
   on the screen after a Backspace in the middle 744 -> 344 ms, after an
   Enter at the start 764 -> 304 ms; the last one about the same.
 
+## 3zb. Lines changed by an edit moved instead of drawn (2026-12-10)
+
+- A letter typed or taken out changes the lines around it only by
+  moving their letters along: the letters before it stay where they
+  are, those after it move by its width, and a word that goes to the
+  next line (or comes back) moves that line's letters too. Such a line is
+  now made from what its row held (`shift_line`): each pixel row copied,
+  the part before the edit kept, the part past it moved by bits (a byte
+  at a time in assembly, `bits_or`), and only the rest drawn (the new
+  letter, a word that came from another line). The typing and deleting
+  paths say what the edit was (`ed_a`, `ed_b`, `ed_w`: a plain letter
+  only).
+- Only where the result is the same, pixel for pixel, as drawing the
+  line whole: the normal and the wide view (1.25 places each letter on
+  its own rounding, so letters do not move by one amount there), the
+  view not scrolled sideways, the old line and the moved letters in one
+  formatting without codes, tabs, fields or italic, the line and the
+  lines above and below it with all their pixels inside their own rows,
+  no selection, no page gap, not justified. A letter cut by the view's
+  right edge before is drawn, not moved. Anything else: drawn whole, as
+  before. `tools/wptest` checks every such line against the same line
+  drawn whole (`WPSHCHK`), in a new run of plain typing (`WPPLAIN`).
+- A letter's rows with ink found once (its first and past-last row,
+  kept after the letters' places in `offs` and `o5`): the blank rows
+  above and below are not drawn. A letter of one byte or less (most of
+  them outside the wide view) drawn by a shorter loop: a word of the
+  strip's row masked, moved once, or-ed into two bytes, the strides in
+  registers. The letters' widths in a table in each set (`cw`), read
+  straight in the loops that measure (`WID`). Blocks of text copied with
+  the assembly copy (`bcopy_` was a byte at a time).
+- The page above made ahead (3y) walked back through the text without
+  looking at the keyboard, and the desktop asks the keyboard only at one
+  call in eight: a letter typed then waited up to 400 ms. The walks now
+  give up for a key (begun again later), asking the keyboard at once.
+- On the 86Box XT, the 25 KB text (`tests/wpcmp`): letters at the
+  start of the text 364/464/704 -> 224/264/404 ms, Enter there 1,000 ->
+  832 ms to the last row, Backspace there 1,252 -> 1,068 ms, Backspace
+  in the middle 964 -> 800 ms, page down with keys 2 s apart 1,484 ->
+  1,004 ms, page up 2,764 -> 1,944 ms; the screens the same as before.
+- Not yet for the narrow 1.25 view (the CGA view when it is chosen):
+  there drawing the letters again is all that is faster.
+
 ## 4. Licences
 
 - PC/GEOS code (Apache 2.0): logic rewritten in C, the file keeps the

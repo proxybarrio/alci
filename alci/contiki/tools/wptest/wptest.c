@@ -128,6 +128,8 @@ check(int step)
   memcpy(slh, lh, sizeof(lh)); memcpy(slb, lb, sizeof(lb));
   memcpy(spy, lpy, sizeof(lpy)); memcpy(spg, lpg, sizeof(lpg));
   memcpy(mine, bm, n);
+  for (y = 0; y < ph; ++y) { unsigned short x; for (x = ink[y]; x < wc; ++x) if (bm[y * wc + x]) {   /* each row's ink a bound */
+    printf("step %d: row %u inked at byte %u, past its ink %u\n", step, y, x, ink[y]); return 1; } }
   if (cur_on) {
     unsigned short y1 = ly[curl] + lh[curl] > ph ? ph : ly[curl] + lh[curl];
     short sx = SX(curx) - 1;            /* (as flip_cursor: the view's pixels) */
@@ -386,13 +388,15 @@ main(int argc, char **argv)
   if (getenv("WPSCR")) scr_sync();
   for (i = 0; i < steps; ++i) {
     int r = rand() % 100; unsigned short k;
+    if (getenv("WPPLAIN")) r = r % 92;   /* plain typing: letters, deletes, moves (no formatting) */
     if (getenv("WPBIG") && rand() % 200 == 0) {      /* a long way through the text */
       int j, m = 5 + rand() % 30; unsigned short kk = rand() % 3 ? CH_PGDN : CH_PGUP;
       if (rand() % 4 == 0) kk = rand() & 1 ? CH_F8 : CH_F7;
       for (j = 0; j < m; ++j) { if (getenv("WPLW")) printf("long way %d/%d: cur %lu top %lu nv %d len %lu wafter %lu\n", j, m, (unsigned long)cur, (unsigned long)ls[0], nv, (unsigned long)len, wafter);
         key(kk); if (check(i)) { printf("seed %d after a long way (%u)\n", seed, kk); return 1; } }
     }
-    if (r < 50) k = "abcdefghij klmnop qrstuvwxyz ABC.,WMi"[rand() % 37];
+    if (getenv("WPPLAIN") && rand() % 150 == 0) k = 0x1d;   /* (the other view now and then) */
+    else if (r < 50) k = "abcdefghij klmnop qrstuvwxyz ABC.,WMi"[rand() % 37];
     else if (r < 52) k = (unsigned char)"\xe0\xe8\xe9\xec\xf2\xf9\xc8\xe7\xf1\xa3\xb0\xdf"[rand() % 12];
     else if (r < 59) k = ' ';
     else if (r < 62) k = CH_ENTER;
@@ -493,6 +497,7 @@ main(int argc, char **argv)
       printf("\n");
     }
     if (getenv("WPHF") && (k == CH_F9 || k == CH_F10)) { unsigned long q, nf = 0; for (q = 0; q < len; ++q) nf += ISFIELD(char_at(q)); printf("step %d: F%d (in %d, fields %lu, top %lu)\n", i, k == CH_F9 ? 9 : 10, hf_on, nf, (unsigned long)(ls[0])); }
+    if (getenv("WPKLOG") && i >= atoi(getenv("WPKLOG"))) printf("step %d key %u cur %lu curl %d len %lu\n", i, k, (unsigned long)cur, curl, (unsigned long)len);
     if (!(getenv("WPNOHF") && (k == CH_F9 || k == CH_F10))) key(k);
     if (getenv("WPDBG") && i == atoi(getenv("WPDBG"))) {
       unsigned char jj;
@@ -536,6 +541,6 @@ main(int argc, char **argv)
       if (system(c) != 0) { printf("seed %d: RTF through the window differs\n", seed); return 1; } }
   }
   { char c[100]; sprintf(c, "rm -f /tmp/wpt%d-*", (int)getpid()); system(c); }
-  printf("seed %d ok, len %lu blocks %u sets %u, header %u footer %u, view %s, sideways %lu\n", seed, (unsigned long)(len), nblk, nfs, hf_len(0), hf_len(1), zx ? "wide" : znar == 5 ? "narrow 1.25" : "narrow", hmoves);
+  printf("seed %d ok, len %lu blocks %u sets %u, header %u footer %u, view %s, sideways %lu, shifted %lu\n", seed, (unsigned long)(len), nblk, nfs, hf_len(0), hf_len(1), zx ? "wide" : znar == 5 ? "narrow 1.25" : "narrow", hmoves, n_shift);
   return 0;
 }

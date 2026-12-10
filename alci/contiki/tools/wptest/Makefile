@@ -15,6 +15,11 @@ wptest: wptest.c stub.h ../../wp.c ../../wpin.c ../../wpcore.h ../../wpin.h
 	# what the screen shows checked against the canvas after every key (stub.h's model)
 	for s in 41 42 43; do WPSCR=1 ./wptest $$s 10000 || exit 1; done
 	for s in 44 45 46; do WPSCR=1 WPW=80 WPH=25 WPC=8 ./wptest $$s 10000 || exit 1; done
+	# plain typing (no formatting): the lines an edit changed made by moving their
+	# pixels along (shift_line), each one checked against the line drawn whole
+	for s in 1 2 3; do WPSHCHK=1 WPPLAIN=1 ./wptest $$s 12000 || exit 1; done
+	for s in 50 51; do WPSHCHK=1 WPPLAIN=1 WPSCR=1 WPW=80 WPH=25 WPC=8 ./wptest $$s 6000 || exit 1; done
+	for s in 7 8; do WPSHCHK=1 WPPLAIN=1 WPBIG=30000 WPWIN=8000 ./wptest $$s 8000 || exit 1; done
 	# the wide view without .wp2 files (the floppies): the narrow letters doubled
 	for s in 47 48; do WPNOWIDE=1 WPSCR=1 WPW=80 WPH=25 WPC=8 ./wptest $$s 10000 || exit 1; done
 	for s in 1 2 3; do WPW=80 WPH=25 WPC=8 ./wptest $$s 15000 || exit 1; done

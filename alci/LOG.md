@@ -692,3 +692,10 @@
   stops when the programs do not fit on disk 3 instead of moving them by
   size. Disk names and every reference updated (`docs/disks.md` section
   10, README of the extra disks, release notes, tasks). Disk 1 unchanged.
+- Alci Write: the lines an edit changes made from their rows' pixels,
+  moved along, instead of drawn again (normal and wide view, plain
+  formatting); letters drawn without their blank rows, narrow letters by
+  a shorter assembly loop; widths from a table; pages made ahead give
+  way to a key at once. On the XT: letters at the start of the text 364
+  -> 224 ms, page down with keys close 1.5 -> 1.0 s, page up 2.8 -> 1.9 s.
+  (`docs/wp.md` 3zb.)
