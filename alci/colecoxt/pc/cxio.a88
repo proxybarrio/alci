@@ -1,0 +1,751 @@
+// cxio.a88: the PC drivers of ColecoXT, for PC XT (8088) and up.
+//
+// The 60 Hz frame clock (PIT channel 0, IRQ 0), the keyboard as the two
+// controllers (IRQ 1), the SN76489 sound (PC speaker, the same chip of a
+// Tandy 1000 / PCjr at port C0h, or an AdLib / Sound Blaster), the display
+// mode set-up and the adapter test. One flat module, CXIO.BIN (a88 -mflat, see build.sh),
+// loaded at offset 0 of a segment and far-called by the loaders. Entries
+// (a near jump each, at 3 * k):
+//
+//   0 cx_par()      AX = offset of the parameter block below
+//   1 cx_install()  vectors 08h and 09h, timer at 60 Hz
+//   2 cx_restore()  everything back, text mode
+//   3 cx_detect()   AX = 2 VGA, 1 EGA, 0 CGA or other
+//   4 cx_video()    the display mode of the game
+//
+// Parameter block (written by the loader before install):
+//   +0 rt_cs, +2 rt_par, +4 scratch (words), +6 mode, +7 flags, +8 port 3D9h
+//   flags: 1 DOS clock, 2 Tandy sound, 4 no sound, 8 50 Hz, 10h AdLib
+//
+// The game runs in other segments: the Z80 address space (zseg) and the
+// translated code with its runtime (rt_cs). The runtime keeps a block of
+// shared bytes at rt_cs:rt_par (translator/pc.asm, pc_params):
+//   +0 zseg  +2 tseg  +4 vseg  +6 mode  +7 flags  +8 port 3D9h  +9 skip
+//   +10 quit (set here on Esc)  +11 controller reading mode
+//   +12 joystick byte  +13 keypad byte  +14 sound queue head (word)
+//   +16 sound queue: 64 SN76489 bytes written by the game
+//   +80 timer ticks (dword, counted here), +84 frame interrupts taken,
+//   +88 frames seen by the runtime (dwords, counted by the runtime)
+// and the VDP state of the Z80 space at zseg:scratch (+19h pending, +1Ah
+// status, +29h register 1).
+//
+// The interrupt handlers run on stacks of their own: the game keeps the
+// Z80's stack on the 8086's, and nothing may be written below its SP.
+
+const PIT_HZ_DIV = 19886;      // 1193182 / 60
+const PIT_PAL_DIV = 23864;     // 1193182 / 50
+const QSIZE = 64;
+const P_RTCS = 0;
+const P_RTPAR = 2;
+const P_SCR = 4;
+const P_MODE = 6;
+const P_FLAGS = 7;
+const OWED_MAX = 20;               // frame interrupts a late game may still get (then they are lost)
+const NODRAW_MAX = 7;              // while the game is behind, a picture at least every 8 frames
+const SYNC_MAX = 8;                // a game that does not wait for so many ticks gets it anyway
+const SYNC_KEEP = 3;               // interrupts kept at most (a slower game loses the rest)              // at least one picture every 8 frames (7.5 a second at 60 Hz)
+const P_3D9 = 8;
+
+data word tdiv = 19886;          // the frame tick's PIT divisor
+data byte par[10] = {0, 0, 0, 0, 0, 0, 0, 0, 0x30, 0};
+data cs word old8[2];
+data cs word old9[2];
+data cs word stseg;              // the segment of both handler stacks (this one)
+data cs word ttop;               // their tops
+data cs word ktop;
+data cs word mpick[2];          // the video engine's note picker (option 20h)
+data byte tstack[256];           // the timer's (the DOS clock runs on it too)
+data byte kstack[128];
+data word acc;
+data word tail;
+data word mtail;                 // frames of sound played (marks read)
+data byte sfwait;                // ticks without a new frame of sound
+data word tone[3];
+data word pdiv;
+data byte vol[4] = {15, 15, 15, 15};
+data byte latch;
+sub opl_f(in: ax);
+sub adl_upd();
+sub spk_note(in: ax);
+data byte nctl;                 // the noise control (latch 6)
+data byte osh[256];             // AdLib: the last value of every OPL2 register
+// AdLib: SN76489 attenuation (2 dB a step) -> OPL2 total level (0.75 dB a step)
+data byte tla[16] = {0, 3, 5, 8, 11, 13, 16, 19, 21, 24, 27, 29, 32, 35, 37, 63};
+// AdLib set-up, register and value: rhythm mode (the snare drum is the
+// noise); channels 0-2 the three tones, two operators added, the second at
+// three times the pitch and 9 dB lower (the first two harmonics of a square)
+data byte oinit[] = {
+  0x01, 0x20, 0xBD, 0x20,
+  0x20, 0x21, 0x23, 0x23, 0x60, 0xF0, 0x63, 0xF0, 0x80, 0x0F, 0x83, 0x0F,
+  0xE0, 0x00, 0xE3, 0x00, 0xC0, 0x01, 0x40, 0x3F, 0x43, 0x3F,
+  0x21, 0x21, 0x24, 0x23, 0x61, 0xF0, 0x64, 0xF0, 0x81, 0x0F, 0x84, 0x0F,
+  0xE1, 0x00, 0xE4, 0x00, 0xC1, 0x01, 0x41, 0x3F, 0x44, 0x3F,
+  0x22, 0x21, 0x25, 0x23, 0x62, 0xF0, 0x65, 0xF0, 0x82, 0x0F, 0x85, 0x0F,
+  0xE2, 0x00, 0xE5, 0x00, 0xC2, 0x01, 0x42, 0x3F, 0x45, 0x3F,
+  0x34, 0x20, 0x54, 0x3F, 0x74, 0xF0, 0x94, 0x0F, 0xF4, 0x00,
+  0x31, 0x20, 0x51, 0x3F, 0x71, 0xF0, 0x91, 0x0F,
+  0xBD, 0x28 };
+// AdLib off: keys up, levels down
+data byte ooff[] = {
+  0xBD, 0x00, 0xB0, 0x00, 0xB1, 0x00, 0xB2, 0x00,
+  0x40, 0x3F, 0x43, 0x3F, 0x41, 0x3F, 0x44, 0x3F, 0x42, 0x3F, 0x45, 0x3F,
+  0x54, 0x3F };
+data byte nodraw;
+data byte sync;                 // 1: option 8 (the interrupt kept for the game's wait)
+data byte syncw;                // ticks since the game took one at a wait
+data byte ioff;                 // 1: option 10h (pictures at half rate while the frame interrupt is off)
+data byte itog;                 // alternates every tick for option 10h
+data byte spk;
+data byte last = 0x0F;
+data byte held[128];
+// scan code -> Coleco keypad code (0Fh: not a keypad key)
+data byte kcode[128] = {
+  0x0F, 0x0F, 0x0D, 0x07, 0x0C, 0x02, 0x03, 0x0E,    // 00: . Esc 1 2 3 4 5 6
+  0x05, 0x01, 0x0B, 0x0A, 0x06, 0x09, 0x0F, 0x0F,    // 08: 7 8 9 0 - =
+  0x0F, 0x0F, 0x0F, 0x0F, 0x0F, 0x0F, 0x0F, 0x0F,
+  0x0F, 0x0F, 0x0F, 0x0F, 0x09, 0x0F, 0x0F, 0x0F,    // 1C: Enter is #
+  0x0F, 0x0F, 0x0F, 0x0F, 0x0F, 0x0F, 0x0F, 0x0F,
+  0x0F, 0x0F, 0x0F, 0x0F, 0x0F, 0x0F, 0x0F, 0x0F,
+  0x0F, 0x0F, 0x0F, 0x0F, 0x0F, 0x0F, 0x0F, 0x06,    // 37: keypad * is *
+  0x0F, 0x0F, 0x0F, 0x0F, 0x0F, 0x0F, 0x0F, 0x0F,
+  0x0F, 0x0F, 0x0F, 0x0F, 0x0F, 0x0F, 0x0F, 0x0F,
+  0x0F, 0x0F, 0x0F, 0x0F, 0x0F, 0x0F, 0x0F, 0x0F,
+  0x0F, 0x0F, 0x0F, 0x0F, 0x0F, 0x0F, 0x0F, 0x0F,
+  0x0F, 0x0F, 0x0F, 0x0F, 0x0F, 0x0F, 0x0F, 0x0F,
+  0x0F, 0x0F, 0x0F, 0x0F, 0x0F, 0x0F, 0x0F, 0x0F,
+  0x0F, 0x0F, 0x0F, 0x0F, 0x0F, 0x0F, 0x0F, 0x0F,
+  0x0F, 0x0F, 0x0F, 0x0F, 0x0F, 0x0F, 0x0F, 0x0F,
+  0x0F, 0x0F, 0x0F, 0x0F, 0x0F, 0x0F, 0x0F, 0x0F };
+data byte crtc[10] = {4, 0x7F, 5, 0x06, 6, 0x64, 7, 0x70, 9, 0x01};
+// the TMS9918 colours, 6 bits per component, for the VGA DAC
+data byte dac[48] = {
+  0,0,0, 0,0,0, 8,50,16, 23,55,30, 21,21,59, 31,29,63,
+  53,20,19, 16,58,61, 63,21,21, 63,30,30, 53,48,21, 57,51,32,
+  8,44,14, 50,22,46, 51,51,51, 63,63,63 };
+
+// ---- entries ------------------------------------------------------------------
+proc cx_par()
+{
+  ax = &par;
+}
+
+// vectors 08h and 09h, the timer at 60 Hz
+proc cx_install()
+{
+  ax = cs;
+  stseg = ax;
+  ax = &tstack;
+  ax += 256;
+  ttop = ax;
+  ax = &kstack;
+  ax += 128;
+  ktop = ax;
+  ax = 0;
+  es = ax;
+  cli;
+  ax = es:word[0x20];
+  old8.w[0] = ax;
+  ax = es:word[0x22];
+  old8.w[1] = ax;
+  ax = es:word[0x24];
+  old9.w[0] = ax;
+  ax = es:word[0x26];
+  old9.w[1] = ax;
+  es:word[0x20] = &cx_tick;
+  es:word[0x22] = cs;
+  es:word[0x24] = &cx_key;
+  es:word[0x26] = cs;
+  ax = PIT_HZ_DIV;               // 60 Hz (NTSC console)
+  if (byte par[P_FLAGS] & 8) { ax = PIT_PAL_DIV; }   // 50 Hz (PAL console)
+  tdiv = ax;
+  al = 0x36;                     // channel 0, mode 3
+  out(0x43, al);
+  ax = tdiv;
+  out(0x40, al);
+  al = ah;
+  out(0x40, al);
+  acc = 0;
+  sti;
+  if (byte par[P_FLAGS] & 0x10) {   // AdLib / Sound Blaster (OPL2 at 388h)
+    si = 0;
+    do {
+      ax = word oinit[si];
+      call opl_f;
+      si += 2;
+    } while (si < 90);
+  }
+}
+
+// 18.2 Hz, the old vectors, the speaker off, text mode
+proc cx_restore()
+{
+  ax = 0;
+  es = ax;
+  cli;
+  al = 0x36;
+  out(0x43, al);
+  al = 0;
+  out(0x40, al);
+  out(0x40, al);
+  ax = old8.w[0];
+  es:word[0x20] = ax;
+  ax = old8.w[1];
+  es:word[0x22] = ax;
+  ax = old9.w[0];
+  es:word[0x24] = ax;
+  ax = old9.w[1];
+  es:word[0x26] = ax;
+  in(al, 0x61);
+  al &= 0xFC;
+  out(0x61, al);
+  spk = 0;
+  sti;
+  if (byte par[P_FLAGS] & 0x10) {
+    si = 0;
+    do {
+      ax = word ooff[si];
+      call opl_f;
+      si += 2;
+    } while (si < 22);
+  }
+  ax = 0x0003;
+  int 0x10 (in: ax; clobbers: ax);
+}
+
+// 2 VGA, 1 EGA, 0 CGA or other
+proc cx_detect()
+{
+  ax = 0x1A00;
+  int 0x10 (in: ax; out: ax, bx);
+  if (al == 0x1A && bl >= 7) {
+    ax = 2;
+    return;
+  }
+  ah = 0x12;
+  bx = 0xFF10;
+  int 0x10 (in: ah, bx; out: bx; clobbers: ax, cx);
+  ax = 0;
+  if (bh <= 1) { ax = 1; }
+}
+
+// the display mode of the game (0-4, see video/video.asm)
+proc cx_video()
+{
+  al = byte par[P_MODE];
+  if (al == 0) {
+    ax = 0x0004;
+    int 0x10 (in: ax; clobbers: ax);
+    dx = 0x3D9;
+    al = byte par[P_3D9];
+    out(dx, al);
+  } else if (al == 1) {
+    ax = 0x0006;
+    int 0x10 (in: ax; clobbers: ax);
+  } else if (al == 2) {
+    ax = 0x0003;
+    int 0x10 (in: ax; clobbers: ax);
+    dx = 0x3D8;
+    al = 0x01;                   // video off while the CRTC changes
+    out(dx, al);
+    si = 0;
+    do {
+      dx = 0x3D4;
+      al = crtc[si];
+      out(dx, al);
+      ++dx;
+      al = crtc[si + 1];
+      out(dx, al);
+      si += 2;
+    } while (si < 10);
+    dx = 0x3D8;
+    al = 0x09;                   // 80 columns, video on, no blinking
+    out(dx, al);
+  } else if (al == 3) {
+    ax = 0x000D;
+    int 0x10 (in: ax; clobbers: ax);
+  } else {
+    ax = 0x0013;
+    int 0x10 (in: ax; clobbers: ax);
+    dx = 0x3C8;                  // DAC 0-15: the TMS9918 colours
+    al = 0;
+    out(dx, al);
+    ++dx;
+    si = 0;
+    do {
+      al = dac[si];
+      out(dx, al);
+      ++si;
+    } while (si < 48);
+  }
+}
+
+// ---- IRQ 0: the end of a frame, 60 times a second ------------------------
+interrupt proc cx_tick() stack(stseg, ttop)
+{
+  ds = data;
+  // option 8 of the video byte: the frame interrupt is kept for the game's
+  // next wait (HALT or a waiting loop); one still kept means it is behind
+  es = word par[P_RTCS];
+  bx = word par[P_RTPAR];
+  sync = 0;
+  ioff = 0;
+  cx = es:word[bx + 4];
+  if (cx) {
+    es = cx;
+    if (es:byte[5] & 8) { sync = 1; }
+    if (es:byte[5] & 0x10) { ioff = 1; }
+    es = word par[P_RTCS];
+  }
+  dh = es:byte[bx + 92];         // frames owed to the game
+  if (sync) {
+    // its frames are paced by its own waits: drawings at the slowest rate
+    // allowed, the time goes to the game
+    if (es:byte[bx + 94] < 255) { es:byte[bx + 94] += 1; }
+    al = es:byte[bx + 94];
+    syncw = al;
+    dh = 1;
+  }
+  // the VDP frame flag and the runtime's flags, in the Z80 space
+  ax = es:word[bx];
+  es = ax;
+  bx = word par[P_SCR];
+  es:byte[bx + 0x1A] |= 0x80;
+  al = es:byte[bx + 0x19];
+  dl = 0;
+  if (es:byte[bx + 0x29] & 0x20) {
+    if (al & 1) { dl = 1; }      // the last one is still waiting: the game is behind
+    if (sync && syncw < SYNC_MAX) {
+      sync = 2;                  // kept for its next wait (set below)
+    } else {
+      al |= 1;                   // the frame interrupt (NMI) is enabled
+    }
+  } else if (ioff) {
+    // option 10h: with the frame interrupt off the game waits by reading
+    // the VDP itself, and a picture asked every tick may leave it no time;
+    // every other tick goes to the game
+    itog ^= 1;
+    if (itog) { dl = 1; }
+  }
+  // a frame to draw, unless the game is behind: then its time goes to the
+  // game, with a picture at least every NODRAW_MAX + 1 ticks
+  al |= 2;                       // a frame to draw
+  es:byte[bx + 0x19] = al;
+  // without a picture when the game is behind (now, or still owed frames):
+  // its time goes to the game, with a picture at least every NODRAW_MAX + 1
+  // frames; the video engine reads this at offset 29h
+  dh |= dl;
+  al = 0;
+  if (dh && nodraw < NODRAW_MAX) {
+    nodraw += 1;
+    al = 1;
+  } else {
+    nodraw = 0;
+  }
+  es = word par[P_RTCS];
+  bx = word par[P_RTPAR];
+  cx = es:word[bx + 4];
+  if (cx) {                      // (0: no video engine)
+    es = cx;
+    es:byte[0x29] = al;
+  }
+  // ticks during the game, for the speed shown at the end (rt_par+80)
+  es = word par[P_RTCS];
+  bx = word par[P_RTPAR];
+  es:word[bx + 80] += 1;
+  es:word[bx + 82] += 0 + carry;
+  if (sync == 2) {
+    if (es:byte[bx + 93] < SYNC_KEEP) { es:byte[bx + 93] += 1; }
+  } else if (dl && !sync) {      // owed: the runtime gives it at the next HALT
+    if (es:byte[bx + 92] < OWED_MAX) { es:byte[bx + 92] += 1; }
+  }
+
+  // the sound the game wrote since the last frame (queue at rt_par+16)
+  es = word par[P_RTCS];
+  bx = word par[P_RTPAR];
+  si = tail;
+  // one frame of the game's sound a tick (its frame interrupts mark where
+  // each ends): an even tempo when the game runs in bursts; two when it
+  // has fallen 4 behind, all of it when no frame came for 6 ticks
+  ax = es:word[bx + 96];
+  if (ax != mtail) {
+    cx = ax;
+    cx -= mtail;
+    if (cx > 4) { mtail += 1; }
+    di = mtail;
+    di &= 7;
+    dl = es:byte[bx + di + 98];
+    dh = 0;
+    mtail += 1;
+    sfwait = 0;
+  } else {
+    dx = si;
+    if (sfwait < 6) {
+      sfwait += 1;
+    } else {
+      dx = es:word[bx + 14];
+    }
+  }
+  bx += 16;
+  if (si != dx) {
+    if (byte par[P_FLAGS] & 2) { // Tandy 1000 / PCjr: the bytes as they are
+      do {
+        al = es:byte[bx + si];
+        if (!(byte par[P_FLAGS] & 4)) {
+          out(0xC0, al);
+        }
+        ++si;
+        si &= (QSIZE - 1);
+      } while (si != dx);
+    } else {
+      do {
+        al = es:byte[bx + si];
+        ++si;
+        si &= (QSIZE - 1);
+        if (al & 0x80) {         // latch: 1 cc t dddd
+          ah = al;
+          ah >>= 4;
+          ah &= 7;
+          latch = ah;
+          cl = ah;
+          ch = 0;
+          di = cx;               // 2 * channel (+1 for a volume)
+          if (al & 0x10) {
+            di >>= 1;
+            al &= 0x0F;
+            vol[di] = al;
+          } else {
+            if (ah < 6) {
+              al &= 0x0F;
+              ah = 0;
+              cx = tone[di];
+              cx &= 0x3F0;
+              cx |= ax;
+              tone[di] = cx;
+            } else {
+              al &= 7;
+              nctl = al;
+            }
+          }
+        } else {
+          ah = latch;
+          if (!(ah & 1) && ah < 6) {
+            cl = ah;
+            ch = 0;
+            di = cx;
+            al &= 0x3F;
+            ah = 0;
+            ax <<= 4;
+            cx = tone[di];
+            cx &= 0x0F;
+            cx |= ax;
+            tone[di] = cx;
+          }
+        }
+      } while (si != dx);
+      tail = si;
+      if (byte par[P_FLAGS] & 0x10) {
+        if (!(byte par[P_FLAGS] & 4)) {
+          cld;
+          call adl_upd;
+        }
+        goto sdone;
+      }
+      // option 20h of the video byte: the video engine picks the note (below)
+      cx = es:word[bx - 12];
+      if (cx) {
+        es = cx;
+        if (es:byte[5] & 0x20) { goto sdone; }
+      }
+      // the loudest of the three tone channels on the speaker
+      di = 0xFFFF;
+      ah = 15;
+      al = vol[0];
+      if (al < ah) { ah = al; di = 0; }
+      al = vol[1];
+      if (al < ah) { ah = al; di = 2; }
+      al = vol[2];
+      if (al < ah) { ah = al; di = 4; }
+      if (di == 0xFFFF || byte par[P_FLAGS] & 4) {
+        pdiv = 0;
+        if (spk) {
+          spk = 0;
+          in(al, 0x61);
+          al &= 0xFC;
+          out(0x61, al);
+        }
+      } else {
+        // f = 3579545 / (32 N); PIT divisor = 1193182 / f = 32 N / 3
+        ax = tone[di];
+        if (!ax) { ax = 1024; }
+        ax <<= 5;
+        cx = 3;
+        dx = 0;
+        div(cx);
+        if (ax != pdiv) {
+          pdiv = ax;
+          cx = ax;
+          al = 0xB6;            // channel 2, mode 3
+          out(0x43, al);
+          al = cl;
+          out(0x42, al);
+          al = ch;
+          out(0x42, al);
+        }
+        if (!spk) {
+          spk = 1;
+          in(al, 0x61);
+          al |= 3;
+          out(0x61, al);
+        }
+      }
+    }
+    tail = si;
+  }
+sdone:
+  // option 20h of the video byte: on the speaker, every tick, the note the
+  // video engine picks from what it knows of the game (a far call to the
+  // offset at 2Eh of its segment, with DS the Z80 space: AX the PIT
+  // divisor, 0 silent)
+  if (!(byte par[P_FLAGS] & 0x12)) {
+    es = word par[P_RTCS];
+    bx = word par[P_RTPAR];
+    cx = es:word[bx + 4];
+    if (cx) {
+      es = cx;
+      if (es:byte[5] & 0x20) {
+        mpick.w[1] = cx;
+        ax = es:word[0x2E];
+        mpick.w[0] = ax;
+        es = word par[P_RTCS];
+        ax = es:word[bx];
+        ds = ax;
+        cld;
+        call far mpick (out: ax; ds: other);
+        ds = data;
+        if (byte par[P_FLAGS] & 4) { ax = 0; }
+        call spk_note;
+      }
+    }
+  }
+
+  // the old 18.2 Hz handler keeps the DOS clock; it sends the EOI
+  if (byte par[P_FLAGS] & 1) {
+    ax = tdiv;
+    acc += ax;
+    if (carry) {
+      goto far old8;
+    }
+  }
+  al = 0x20;
+  out(0x20, al);
+}
+
+// the speaker on one note: ax the PIT divisor, 0 off
+sub spk_note(in: ax)
+{
+  if (!ax) {
+    pdiv = 0;
+    if (spk) {
+      spk = 0;
+      in(al, 0x61);
+      al &= 0xFC;
+      out(0x61, al);
+    }
+    return;
+  }
+  if (ax != pdiv) {
+    pdiv = ax;
+    cx = ax;
+    al = 0xB6;                   // channel 2, mode 3
+    out(0x43, al);
+    al = cl;
+    out(0x42, al);
+    al = ch;
+    out(0x42, al);
+  }
+  if (!spk) {
+    spk = 1;
+    in(al, 0x61);
+    al |= 3;
+    out(0x61, al);
+  }
+}
+
+// ---- AdLib: the SN76489 state on the OPL2 ----------------------------------
+// one register: al the register, ah the value (with the waits of the card:
+// 6 reads of the status after the index, 35 after the data)
+sub opl_f(in: ax)
+{
+  bl = al;
+  bh = 0;
+  osh[bx] = ah;
+  dx = 0x388;
+  out(dx, al);
+  cx = 6;
+  loop { in(al, dx); }
+  ++dx;
+  al = ah;
+  out(dx, al);
+  --dx;
+  cx = 35;
+  loop { in(al, dx); }
+}
+
+// the same, only when the value changes
+sub opl_w(in: ax)
+{
+  bl = al;
+  bh = 0;
+  if (osh[bx] != ah) { call opl_f; }
+}
+
+// pitch of a period N (SN76489 counts at 3579545 / 16 Hz, f = 111861 / N):
+// F-number = 9 * 2^(18 - block) / N; ax = N in, al = F-number low byte,
+// ah = block << 2 | F-number high bits out
+sub opl_pitch(in: ax; out: ax; clobbers: cx, dx)
+{
+  if (!ax) { ax = 1024; }
+  if (ax < 37) { ax = 37; }
+  cx = ax;
+  dx = 0x24;                     // 2359296 = 9 * 2^18
+  ax = 0;
+  div(cx);
+  cl = 0;
+  while (ax >= 1024) {
+    ax >>= 1;
+    cl += 4;
+  }
+  ah |= cl;
+}
+
+// every tick: three tones and the noise
+sub adl_upd()
+{
+  si = 0;
+  do {
+    di = si;
+    di += si;
+    ax = tone[di];
+    call opl_pitch;
+    bx = ax;
+    ax = si;
+    al += 0xA0;
+    ah = bl;
+    call opl_w;
+    ax = si;
+    al += 0xB0;
+    ah = bh;
+    ah |= 0x20;                  // key on
+    call opl_w;
+    bl = vol[si];
+    bh = 0;
+    bl = tla[bx];
+    ax = si;
+    al += 0x40;
+    ah = bl;
+    call opl_w;
+    al += 3;
+    ah += 12;
+    if (ah > 63) { ah = 63; }
+    call opl_w;
+    ++si;
+  } while (si < 3);
+  // the noise on the snare drum: 2 N for the white noise, 32 N for the
+  // periodic one (N: 16, 32, 64 or the third tone's period)
+  bl = nctl;
+  bl &= 3;
+  ax = 16;
+  if (bl == 1) { ax = 32; }
+  if (bl == 2) { ax = 64; }
+  if (bl == 3) { ax = tone.w[2]; }
+  ax += ax;
+  if (!(nctl & 4)) {
+    ax <<= 4;
+  }
+  call opl_pitch;
+  bx = ax;
+  al = 0xA7;
+  ah = bl;
+  call opl_w;
+  al = 0xB7;
+  ah = bh;
+  call opl_w;
+  bl = vol[3];
+  bh = 0;
+  ah = tla[bx];
+  al = 0x54;
+  call opl_w;
+}
+
+// ---- IRQ 1: the keyboard as the controllers --------------------------------
+// arrows (or numeric keypad 8 4 6 2): joystick; Ctrl, Space or Z: left fire;
+// Alt or X: right fire; 1-9 0 on the top row: keypad, - or keypad *: '*',
+// = or Enter: '#'. Esc ends the game at the next frame.
+interrupt proc cx_key() stack(stseg, ktop)
+{
+  ds = data;
+  in(al, 0x60);
+  ah = al;
+  in(al, 0x61);                  // acknowledge (XT keyboard)
+  al |= 0x80;
+  out(0x61, al);
+  al &= 0x7F;
+  out(0x61, al);
+  es = word par[P_RTCS];
+  bx = word par[P_RTPAR];
+  if (ah == 0x01) {              // Esc: the runtime leaves at the next frame
+    es:byte[bx + 10] = 1;
+    ax = es:word[bx];
+    es = ax;
+    bx = word par[P_SCR];
+    es:byte[bx + 0x19] |= 2;
+    goto eoi;
+  }
+  if (ah >= 0xE0) {              // prefixes: the next code is the same key
+    goto eoi;
+  }
+  bl = ah;
+  bl &= 0x7F;
+  bh = 0;
+  al = 1;
+  if (ah & 0x80) { al = 0; }
+  held[bx] = al;
+  if (al) {
+    al = kcode[bx];              // a keypad key just pressed is the one read
+    if (al != 0x0F) { last = al; }
+  }
+  // directions and left fire
+  ah = 0;
+  if (held[0x48]) { ah |= 1; }
+  if (held[0x4D]) { ah |= 2; }
+  if (held[0x50]) { ah |= 4; }
+  if (held[0x4B]) { ah |= 8; }
+  al = held[0x1D];
+  al |= held[0x39];
+  al |= held[0x2C];
+  if (al) { ah |= 0x40; }
+  al = 0x7F;
+  al ^= ah;
+  bx = word par[P_RTPAR];
+  es:byte[bx + 12] = al;
+  // keypad: the last keypad key pressed, while one with its code is held
+  al = last;
+  if (al != 0x0F) {
+    si = 0;
+    do {
+      if (held[si] && kcode[si] == al) { goto found; }
+      ++si;
+    } while (si < 0x58);
+    al = 0x0F;
+    last = al;
+  }
+found:
+  al |= 0x70;
+  ah = held[0x38];
+  ah |= held[0x2D];
+  if (ah) { al &= 0xBF; }       // right fire
+  es:byte[bx + 13] = al;
+eoi:
+  al = 0x20;
+  out(0x20, al);
+}

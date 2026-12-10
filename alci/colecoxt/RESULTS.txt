@@ -1,0 +1,21 @@
+== space_attack
+flag writes, static :  1396 of  1510 dead (92.5%)
+flag writes, executed: 92.0% dead
+flag-writing instructions with no flag needed: static 71.1%, executed 59.0%
+per flag, executed dead %: S=99.9 Z=68.9 H=99.9 P=99.9 N=99.9 C=79.3
+safe points: 77.1% of executed instructions; gap between them: median 1, 99.9% 15, max 71 instructions
+soundness violations vs trace: 0 | observed returns not predicted: 0
+== viboritas
+flag writes, static :  1925 of  2108 dead (91.3%)
+flag writes, executed: 92.8% dead
+flag-writing instructions with no flag needed: static 63.8%, executed 62.7%
+per flag, executed dead %: S=100.0 Z=72.9 H=100.0 P=100.0 N=100.0 C=79.9
+safe points: 77.7% of executed instructions; gap between them: median 1, 99.9% 9, max 37 instructions
+soundness violations vs trace: 0 | observed returns not predicted: 0
+== brinquitos
+flag writes, static :  1834 of  1989 dead (92.2%)
+flag writes, executed: 92.5% dead
+flag-writing instructions with no flag needed: static 65.6%, executed 67.9%
+per flag, executed dead %: S=98.5 Z=70.8 H=98.8 P=98.6 N=98.8 C=86.1
+safe points: 80.4% of executed instructions; gap between them: median 1, 99.9% 6, max 49 instructions
+soundness violations vs trace: 0 | observed returns not predicted: 0

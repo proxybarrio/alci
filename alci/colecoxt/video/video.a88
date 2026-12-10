@@ -1,0 +1,3776 @@
+// video.a88: TMS9918 video engine of the ColecoXT runtime, in a88.
+//
+// A code segment of its own (VIDEO.BIN: vhead.S + this file + the tables
+// that gen_tables.py writes, see build.sh). The runtime jumps (far) to
+// offset 0 once per frame with DS = the Z80 space: VRAM at DS:2000h, VDP
+// state in the runtime's scratch corner (vr_scr). Every register may be
+// used; the caller saved them. The engine runs on the runtime's render
+// stack and leaves by a far jump to vr_ret.
+//
+// A common core decodes the TMS9918 mode, works out from the log of VRAM
+// ranges written which 8x8 cells changed, and handles sprites (at most four
+// on a line, lower number in front). It hands each cell to the drawing
+// module of the chosen display mode as 8 rows of (pattern, fg, bg), with
+// transparent colours already replaced by the backdrop; Text and Multicolor
+// screens are turned into the same form. Sprites go out one line at a time.
+//
+// Display modes (vr_mode, chosen at start):
+//   0 CGA 320x200, 4 colours       1 CGA 640x200 monochrome (dithered)
+//   2 CGA 160x100, 16 colours (text mode, half blocks)
+//   3 EGA 320x200, 16 colours      4 VGA 320x200, 256 colours (exact)
+// The display mode itself is set by the loader (pc/cxio.a88, cx_video).
+//
+// Every variable of the engine lives in its code segment (data cs): DS is
+// the Z80 space and ES the video memory.
+
+const VRAM = 0x2000;
+const S_REGS = 0x28;             // offsets in the runtime scratch corner
+const S_CMAP = 0x40;             // 256 bytes: 64-byte chunks of VRAM written
+const S_ALL = 0x1B;
+const S_RUN = 0x1C;
+const S_ADDR = 0x10;
+
+const T_G1 = 0;
+const T_G2 = 1;
+const T_TEXT = 2;
+const T_MULTI = 3;
+const T_BLANK = 4;
+
+// the header (vhead.S), at fixed offsets read by the runtime and the loaders
+extern cs byte vr_mode, vr_opts, vr_drawn, vr_hold, vr_owed, vr_map[];
+extern cs word vr_scr, st_full, st_all, st_cells, st_cellsh, st_lines, st_linesh, st_drawn;
+extern cs far vr_ret;
+// dblx, expb, dbl: tables written by gen_tables.py (vtables.a88, put first)
+
+// ---- state -----------------------------------------------------------------
+data cs word v_scr;
+data cs byte v_skip;
+data cs byte v_bmode;
+data cs byte v_started;
+data cs byte v_full;
+data cs byte v_any;
+data cs byte v_anycell;
+data cs byte v_allcells;
+data cs byte v_anypat;
+data cs byte v_sprchg;
+data cs byte v_sprdraw;
+data cs byte v_type;
+data cs byte v_back;
+data cs byte v_textfg;
+data cs byte v_g2full;
+data cs byte v_last[8];
+data cs byte tmap[64];           // tables in each 256-byte page of VRAM
+data cs byte t_chg;
+data cs byte r_mask;
+data cs word v_nt;
+data cs word v_pg;
+data cs word v_ct;
+data cs word v_sat;
+data cs word v_spg;
+data cs word r_lo;
+data cs word r_hi;
+data cs word be_clear;
+data cs word be_cell;
+data cs word be_line;
+data cs word be_tables;
+data cs byte c_col;
+data cs byte c_row;
+data cs byte t_fg;
+data cs word t_buf;
+data cs word c_patp;
+data cs word c_colp;
+data cs word c_colstep;
+data cs word v_tabkey = 0xFFFF;
+// per colour byte (fg << 4 | bg): video words for fg and bg, on even and
+// odd screen lines (the monochrome dither differs); VGA uses the first
+// pair, the text mode their low bytes; EGA: 4 bytes a colour byte for fg
+// at FG0 (1 KB) and for bg at FG1 (1 KB)
+const FG0 = 0;
+const BG0 = 512;
+const FG1 = 1024;
+const BG1 = 1536;
+data cs word wtab[1024];
+data cs byte t_bits;
+data cs byte t_px;
+data cs byte g_bytes[4];
+data cs byte pcache[4096];       // Graphics I on CGA 320: each pattern as drawn (8 words, even/odd banks)
+data cs byte pcvalid[256];       // 1: its pcache entry is good
+data cs byte c_pidx;             // pattern number of the cell being drawn (Graphics I)
+data cs word crow[24] = { 0x00A8, 0x01E8, 0x0328, 0x0468, 0x05A8, 0x06E8, 0x0828, 0x0968,
+  0x0AA8, 0x0BE8, 0x0D28, 0x0E68, 0x0FA8, 0x10E8, 0x1228, 0x1368, 0x14A8, 0x15E8, 0x1728,
+  0x1868, 0x19A8, 0x1AE8, 0x1C28, 0x1D68 };   // CGA: first byte of cell row r (line 4r+2 of bank 0, +8)
+data cs byte t_pe;
+data cs byte t_px2;               // sprite colour, even and odd lines (CGA)
+data cs byte t_po;
+data cs word l_c4;               // first screen byte + 8
+data cs word l_bp;               // smask part for its shift
+data cs byte l_clip;             // 1: the sprite crosses a side edge        // a sprite line's pattern bytes, leftmost first
+data cs byte s_size;
+data cs byte s_mag;
+data cs byte s_h;
+data cs byte n_spr;
+data cs word ob_top[32];         // the sprites on the screen (as last painted)
+data cs word ob_x[32];
+data cs byte ob_n;
+data cs byte ob_col[32];
+data cs byte u_gen;              // cunder[c] == u_gen: under a sprite
+data cs byte ob_h;
+data cs byte u_val;
+data cs byte u_sh;
+data cs byte ubox[4];
+data cs byte cunder[768];        // cells under a sprite (old or new place)
+data cs byte n_box;
+data cs word s_top[32];
+data cs word s_x[32];
+data cs word s_pat[32];
+data cs byte s_col[32];
+data cs byte sv_use;             // sprites the save-under way (CGA 320, no limit)
+data cs byte sv_on;              // their saved bytes are good (the screen has them)
+data cs byte sv_list[256];       // per painted sprite: line, lines, column, bytes, -, -, buffer
+data cs word svl_n;              // (bytes of sv_list)
+data cs word sv_p;
+data cs byte sv_buf[2560];       // the bytes under them (32 x 16 lines x 5)
+data cs byte sv_y;
+data cs byte sv_nl;
+data cs byte sv_c;
+data cs byte sv_nb;
+data cs byte s_vis[128];
+data cs byte s_count[192];
+data cs byte boxes[128];
+// the sprites on screen (as last drawn), to compare with the new ones
+data cs byte o_raw[128];
+data cs byte o_box[128];
+data cs byte s_kc[128];          // per sprite, 4 bytes: kept, colour, where it was, overlaps
+data cs byte o_kc[128];          // s_kc of the sprites on screen
+data cs byte o_ok;               // 1: o_kc is good (spr_match made it)
+data cs byte o_ok2;
+data cs word sv_n;
+data cs byte m_bloom[32];        // keys of the sprites on screen, a bit each
+data cs byte m_chgl[32];         // 4 * the changed shown sprites
+data cs byte m_nchg;
+data cs byte m_cnt;              // sprites found unchanged
+data cs byte m_chg;              // 1: a sprite found kept had its shape changed
+data cs byte n_spr4;             // 4 * n_spr
+data cs word n_spr4w;
+data cs word m_next;             // spr_match: where to look first
+data cs word m_end;
+data cs word rhd[256];           // Graphics I: first cell (* 2) of each pattern's list
+data cs word rnx[768];           // next cell (* 2) with the same pattern
+data cs word rpv[768];           // previous one
+data cs byte ri_ok;              // 1: the lists match sh_name
+data cs byte o_n;
+data cs byte o_over;
+data cs byte o_h;
+data cs byte s_paint[32];
+data cs byte v_over;
+data cs byte sh_spg[0x800];      // the sprite patterns as last compared
+data cs byte spdirty[256];       // sprite patterns changed since
+data cs byte v_spd;              // one or more
+data cs byte l_col;
+data cs byte l_n;
+data cs word l_x;
+data cs word l_y;
+data cs word l_top;
+data cs word l_pat;
+data cs word l_vis;
+data cs word l_bits[2];
+data cs word m_src;
+data cs word dcount;             // bytes used in dlist
+data cs word dlist[768];         // cells to draw
+data cs byte cdirty[768];
+data cs byte pdirty[768];
+data cs word plist[16];          // patterns marked this frame (pattern index)
+data cs byte pnum;               // how many are in plist; 0xFF: more than fit
+// what is on screen now: names, patterns, colours (Graphics II size)
+data cs byte sh_name[768];
+data cs byte sh_pg[0x1800];
+data cs byte sh_ct[0x1800];
+// CGA
+data cs word cga4w[4] = {0x0000, 0x5555, 0xAAAA, 0xFFFF};
+data cs byte mono_pat[10] = {0,0, 2,0, 2,1, 3,1, 3,3};   // level 0-4: even, odd line
+data cs byte v_par;
+
+// cell BX is to be drawn: flag it and put it on the list (MARKD: DI changed)
+macro MARKD {
+  if (!cdirty[bx]) {
+    cdirty[bx] = 1;
+    di = dcount;
+    dlist[di] = bx;
+    dcount += 2;
+    v_anycell = 1;
+  }
+}
+macro MARK {
+  if (!cdirty[bx]) {
+    cdirty[bx] = 1;
+    push(di);
+    di = dcount;
+    dlist[di] = bx;
+    dcount += 2;
+    pop(di);
+    v_anycell = 1;
+  }
+}
+
+sub be_select(in: al; out: es; clobbers: ax, bx; ds: any);
+sub vr_decode(clobbers: ax, bx, cx, dx, si; ds: other);
+sub build_tmap(clobbers: ax, bx, cx, dx, di; ds: any);
+sub tmap_set(in: ax, cx, dl; clobbers: ax, bx, cx; ds: any);
+sub vr_ranges(clobbers: ax, bx, cx, dx, si, di; ds: other; es: set);
+sub rn_names(clobbers: ax, bx, cx, dx, si, di; ds: other; es: set);
+sub rn_g2(clobbers: ax, bx, cx, dx, si, di; ds: other; es: set);
+sub vr_all_dirty(clobbers: ax, cx, si, di; ds: other; es: set);
+sub vr_pat_cells(clobbers: ax, bx, cx, dx, si, di; ds: other; es: set);
+sub pd_clear(clobbers: ax, cx, di; ds: any);
+sub ri_walk(in: dx; clobbers: ax, bx, si, di; ds: any);
+sub ri_move(in: bx, ax; clobbers: ax, dx, si, di; ds: any);
+sub ri_build(clobbers: ax, bx, cx, si, di; ds: any);
+sub pc_clear(clobbers: ax, cx, di; ds: any);
+sub vr_spr_prepare(clobbers: ax, bx, cx, dx, si, di; ds: other; es: set);
+sub spg_mark(in: ax, dx; clobbers: ax, bx, cx, dx, si, di; ds: other; es: set);
+sub vr_draw_cells(clobbers: ax, bx, cx, dx, si, di, bp; ds: other; es: set);
+sub g1_cell(in: bx; clobbers: ax, cx, dx, si, di, bp; ds: other; es: set);
+sub pc_fill(in: bp; clobbers: ax, bx, cx, dx, si, di; ds: other);
+sub vr_spr_draw(clobbers: ax, bx, cx, dx, si, di, bp; ds: other; es: set);
+sub sv_parse(clobbers: ax, bx, cx, dx, si, di; ds: other);
+sub vr_free_cells(clobbers: ax, bx, cx, dx, si, di, bp; ds: other; es: set);
+sub under_all(clobbers: ax, bx, cx, dx, si, di; ds: any);
+sub under_one(in: ax, dx; clobbers: ax, bx, cx, dx; ds: any);
+sub box_of(in: ax, dx, di; clobbers: ax, cx, dx; ds: any);
+sub sv_restore(clobbers: ax, bx, cx, dx, si, di; ds: other; es: set);
+sub sv_draw(clobbers: ax, bx, cx, dx, si, di, bp; ds: other; es: set);
+sub sv_save1(in: bx; out: al; clobbers: ah, bx, cx, dx, si, di; ds: other; es: set);
+sub sv_put8(in: bx; out: al; clobbers: ah, bx, cx, dx, si, di, bp; ds: other; es: set);
+sub spr_all(clobbers: ax, bx, cx, dx, si, di; ds: other);
+sub spr_match(clobbers: ax, bx, cx, dx, si, di; ds: other);
+sub box_dirty(in: si; out: al; clobbers: ah, cx, dx, di; ds: any);
+sub ovl_changed(clobbers: ax, bx, cx, dx, si, di; ds: any);
+sub spr_save(clobbers: ax, bx, cx, si, di; ds: other);
+sub spr_vis(clobbers: ax, bx, cx, dx, si, di; ds: any);
+sub cga_clear(in: al; clobbers: ax, bx, cx, di; ds: any; es: set);
+sub cga_cell(clobbers: ax, bx, cx, dx, si, di, bp; ds: other; es: set);
+sub cga_line(clobbers: ax, bx, cx, dx, si, di, bp; ds: any; es: set);
+sub cga_lsetup(clobbers: ax, bx; ds: any);
+sub cga_lfast(clobbers: ax, bx, cx, dx, si, di, bp; ds: any; es: set);
+sub cga_spr(in: bx; clobbers: ax, bx, cx, dx, si, di, bp; ds: other; es: set);
+sub spr_bits(in: dx; clobbers: ax, bx; ds: any);
+sub cga_grp(in: al, di, bp; clobbers: ax, bx; ds: any; es: set);
+sub cga_tables(clobbers: ax, bx; ds: any);
+sub txt_clear(in: al; clobbers: ax, cx, di; ds: any; es: set);
+sub txt_cell(clobbers: ax, bx, cx, dx, si, di, bp; ds: other; es: set);
+sub txt_line(clobbers: ax, bx, cx, dx, si, di; ds: any; es: set);
+sub txt_tables(clobbers: ax, bx, dx; ds: any);
+sub ega_clear(in: al; clobbers: ax, bx, cx, dx, di; ds: any; es: set);
+sub ega_cell(clobbers: ax, bx, cx, dx, si, di, bp; ds: other; es: set);
+sub ega_line(clobbers: ax, bx, cx, dx, si, di; ds: any; es: set);
+sub ega_tables(clobbers: ax, bx, cx, dx, si; ds: any);
+sub vga_clear(in: al; clobbers: ax, cx, di; ds: any; es: set);
+sub vga_cell(clobbers: ax, bx, cx, dx, si, di, bp; ds: other; es: set);
+sub vga_line(clobbers: ax, bx, cx, dx, si, di, bp; ds: any; es: set);
+sub vga_tables(clobbers: ax, bx, cx, dx; ds: any);
+
+data cs word vsegs[5] = {0xB800, 0xB800, 0xB800, 0xA000, 0xA000};
+data cs word vecs[] = {
+  &cga_clear, &cga_cell, &cga_line, &cga_tables,
+  &cga_clear, &cga_cell, &cga_line, &cga_tables,
+  &txt_clear, &txt_cell, &txt_line, &txt_tables,
+  &ega_clear, &ega_cell, &ega_line, &ega_tables,
+  &vga_clear, &vga_cell, &vga_line, &vga_tables };
+
+// ======================================================================
+// once per frame: entered and left with far jumps
+entry vr_frame(ds: other)
+{
+  cld;
+  al = vr_opts;
+  al &= 3;
+  if (al) {
+    ++v_skip;
+    if (v_skip <= al) {
+      goto hold;                 // not this one: the VRAM log keeps building up
+    }
+    v_skip = 0;
+  }
+  if (vr_hold) {
+    goto hold;
+  }
+  vr_drawn = 1;
+  vr_owed = 0;
+  st_drawn += 1;
+  bx = vr_scr;
+  v_scr = bx;
+  al = vr_mode;
+  v_bmode = al;
+  call be_select;                // ES = video memory, back-end vectors
+  call vr_decode;                // mode, table bases; v_full if registers changed
+  al = v_back;
+  ah = vr_mode;
+  if (ax != v_tabkey) {
+    v_tabkey = ax;
+    call be_tables like cga_tables;   // colour byte -> video words, for this backdrop
+    call pc_clear;
+  }
+  call vr_ranges;                // cells, patterns, sprites touched
+  al = v_type;
+  if (al == T_BLANK) {
+    if (v_full) {
+      al = v_back;
+      call be_clear like cga_clear;
+      sv_on = 0;                 // (the saved bytes went with the screen)
+    }
+    goto done;
+  }
+  if (v_full) {
+    st_full += 1;
+    al = v_back;
+    call be_clear like cga_clear;
+    sv_on = 0;
+    call vr_all_dirty;
+    goto cells;
+  }
+  if (al >= T_TEXT) {            // Text, Multicolor: any change redraws the whole screen
+    if (!v_any) { goto done; }
+    call vr_all_dirty;
+    goto cells;
+  }
+  call vr_pat_cells;             // changed patterns -> cells using them
+cells:
+  if (v_type != T_TEXT) {
+    call vr_spr_prepare;         // boxes: old and new sprite areas dirty
+    if (sv_use && v_sprdraw && sv_on) {
+      call vr_free_cells;        // cells away from the sprites first: the
+      call sv_restore;           // sprites are off the screen a shorter time
+    }
+  }
+  call vr_draw_cells;
+  if (v_type != T_TEXT) {
+    call vr_spr_draw;
+  }
+done:
+  v_full = 0;
+  v_any = 0;
+  goto far vr_ret;
+hold:
+  // no picture: the chunks of VRAM written stay marked for the next one
+  // (the runtime may draw it while the game waits, see rt_wait_poll)
+  vr_owed = 1;
+  goto far vr_ret;
+}
+
+// ---- mode and table bases ----------------------------------------------------
+sub vr_decode(clobbers: ax, bx, cx, dx, si; ds: other)
+{
+  si = v_scr;
+  dx = 0;
+  bx = 0;
+  do {
+    al = byte[si + bx + S_REGS];
+    if (al != v_last[bx]) {
+      v_last[bx] = al;
+      ++dx;
+    }
+    ++bx;
+  } while (bx < 8);
+  if (!v_started) {
+    v_started = 1;
+    ++dx;
+  }
+  if (dx) { v_full = 1; }
+  t_chg = dl;
+  al = v_last[7];
+  al &= 15;
+  v_back = al;
+  al = v_last[7];
+  al >>= 4;
+  v_textfg = al;
+  // type
+  ah = v_last[1];
+  v_type = T_BLANK;
+  if (ah & 0x40) {
+    v_type = T_TEXT;
+    if (!(ah & 0x10)) {
+      v_type = T_MULTI;
+      if (!(ah & 0x08)) {
+        v_type = T_G1;
+        if (v_last[0] & 2) { v_type = T_G2; }
+      }
+    }
+  }
+  cl = 10;                       // name table: R2 * 400h
+  al = v_last[2];
+  ah = 0;
+  ax &= 15;
+  ax <<= cl;
+  v_nt = ax;
+  al = v_last[4];                // pattern generator
+  ah = 0;
+  if (v_type == T_G2) {
+    ax &= 4;
+    cl = 11;
+    ax <<= cl;
+    v_pg = ax;                   // 0 or 2000h
+    al = v_last[3];
+    ah = 0;
+    ax &= 0x80;
+    cl = 6;
+    ax <<= cl;
+    v_ct = ax;                   // 0 or 2000h
+    // masks: anything but the full tables is redrawn whole on writes
+    v_g2full = 0;
+    al = v_last[4];
+    al &= 3;
+    if (al == 3) {
+      al = v_last[3];
+      al &= 0x7F;
+      if (al == 0x7F) { v_g2full = 1; }
+    }
+  } else {
+    ax &= 7;
+    cl = 11;
+    ax <<= cl;
+    v_pg = ax;
+    al = v_last[3];
+    ah = 0;
+    cl = 6;
+    ax <<= cl;
+    v_ct = ax;
+  }
+  al = v_last[5];
+  ah = 0;
+  ax &= 0x7F;
+  cl = 7;
+  ax <<= cl;
+  v_sat = ax;
+  al = v_last[6];
+  ah = 0;
+  ax &= 7;
+  cl = 11;
+  ax <<= cl;
+  v_spg = ax;
+  if (t_chg) { call build_tmap; }
+}
+
+// ---- VRAM ranges written since the last frame --------------------------------
+// does [r_lo, r_hi) meet the table [BX, BX+CX)? carry if so, with
+// AX..DX = the common part, relative to BX
+sub r_meet(in: bx, cx; out: ax, dx, flags; clobbers: cx; ds: any)
+{
+  ax = r_lo;
+  dx = r_hi;
+  cx += bx;                      // table end
+  if (ax >= cx) { goto no; }
+  if (dx <= bx) { goto no; }
+  if (ax < bx) { ax = bx; }
+  if (dx > cx) { dx = cx; }
+  ax -= bx;
+  dx -= bx;
+  stc;
+  return;
+no:
+  clc;
+}
+
+sub mark_idx(in: ax, dx; clobbers: ax, bx, si; ds: any)   // pattern indices AX..DX-1
+{
+  v_anypat = 1;
+  do {
+    si = ax;
+    if (si < 256) { pcvalid[si] = 0; }   // its drawn form is stale
+    if (!pdirty[si]) {
+      pdirty[si] = 1;
+      bl = pnum;
+      if (bl < 16) {
+        bh = 0;
+        bx += bx;
+        plist[bx] = si;
+        ++pnum;
+      } else {
+        pnum = 0xFF;
+      }
+    }
+    ++ax;
+  } while (ax < dx);
+}
+
+// bytes AX..DX-1 of a pattern/colour table: patterns AX/8 .. (DX-1)/8
+// (only those whose 8 bytes differ from the shadow copy: m_src = 0 the
+// pattern table, 1 the Graphics II colour table)
+sub mark_pats(in: ax, dx; clobbers: ax, bx, cx, dx, si, di; ds: other; es: set)
+{
+  cl = 3;
+  ax >>= cl;
+  --dx;
+  dx >>= cl;
+  ++dx;
+  do {
+    push(ax);
+    push(dx);
+    cl = 3;
+    ax <<= cl;                   // byte offset in the table
+    si = ax;
+    di = ax;
+    if (!m_src) {
+      si += v_pg;
+      di = &sh_pg[di];
+    } else {
+      si += v_ct;
+      di = &sh_ct[di];
+    }
+    si += VRAM;
+    push(es);
+    bx = cs;
+    es = bx;
+    cx = 4;
+    push(si);
+    push(di);
+    repe_cmpsw;
+    if (!zero) {
+      pop(di);
+      pop(si);
+      cx = 4;
+      rep_movsw;                 // shadow = VRAM
+      pop(es);
+      pop(dx);
+      pop(ax);
+      push(ax);
+      push(dx);
+      dx = ax;
+      ++dx;
+      call mark_idx;
+    } else {
+      pop(di);
+      pop(si);
+      pop(es);
+    }
+    pop(dx);
+    pop(ax);
+    ++ax;
+  } while (ax < dx);
+}
+
+// bytes AX..DX-1 of the sprite pattern table: the 8-byte patterns that
+// differ from the shadow copy are marked in spdirty
+sub spg_mark(in: ax, dx; clobbers: ax, bx, cx, dx, si, di; ds: other; es: set)
+{
+  cl = 3;
+  ax >>= cl;
+  --dx;
+  dx >>= cl;
+  ++dx;
+  do {
+    push(ax);
+    push(dx);
+    cl = 3;
+    ax <<= cl;
+    si = ax;
+    di = ax;
+    si += v_spg;
+    si += VRAM;
+    di = &sh_spg[di];
+    push(es);
+    bx = cs;
+    es = bx;
+    cx = 4;
+    push(si);
+    push(di);
+    repe_cmpsw;
+    if (!zero) {
+      pop(di);
+      pop(si);
+      cx = 4;
+      rep_movsw;                 // shadow = VRAM
+      pop(es);
+      pop(dx);
+      pop(ax);
+      si = ax;
+      spdirty[si] = 1;
+      v_spd = 1;
+      push(ax);
+      push(dx);
+    } else {
+      pop(di);
+      pop(si);
+      pop(es);
+    }
+    pop(dx);
+    pop(ax);
+    ++ax;
+  } while (ax < dx);
+}
+
+// [AX, DX) with AX < DX: what it touches
+sub vr_range1(in: ax, dx; clobbers: ax, bx, cx, dx, si, di; ds: other; es: set)
+{
+  v_any = 1;
+  r_lo = ax;
+  r_hi = dx;
+  // the tables of the pages it covers
+  bl = ah;
+  bh = 0;
+  cl = tmap[bx];
+  r_mask = cl;
+  cx = dx;
+  --cx;
+  ch -= bl;                      // pages after the first
+  if (ch) {
+    r_mask = 0xFF;               // (more than two: all of them)
+    if (ch == 1) {
+      ++bx;
+      cl = tmap[bx];
+      --bx;
+      cl |= tmap[bx];
+      r_mask = cl;
+    }
+  }
+  // sprite tables: attributes (128 bytes) and patterns (2 KB)
+  if (r_mask & 1) {
+    bx = v_sat;
+    cx = 128;
+    call r_meet;
+    if (carry) { v_sprchg = 1; }
+  }
+  if (r_mask & 2) {
+    bx = v_spg;
+    cx = 0x800;
+    call r_meet;
+    if (carry) {
+      v_sprchg = 1;
+      call spg_mark;             // sprite shapes that changed
+    }
+  }
+  if (v_type >= T_TEXT) { return; }   // Text, Multicolor, blank: any write redraws
+  if (!(r_mask & 28)) { return; }     // no names, patterns or colours
+  // name table: the cells written
+  if (r_mask & 4) { call rn_names; }
+  if (!(r_mask & 24)) { return; }
+  if (v_type != T_G2) {
+    // Graphics I: pattern table (256 x 8) and colour table (32 groups of 8)
+    if (r_mask & 8) {
+      ax = r_lo;
+      dx = r_hi;
+      bx = v_pg;
+      cx = 0x800;
+      call r_meet;
+      if (carry) {
+        m_src = 0;               // compare with the pattern shadow
+        call mark_pats;
+      }
+    }
+    if (!(r_mask & 16)) { return; }
+    ax = r_lo;
+    dx = r_hi;
+    bx = v_ct;
+    cx = 32;
+    call r_meet;
+    if (!carry) { return; }
+    // colour groups AX..DX-1 that changed -> patterns group*8 .. +7
+    do {
+      si = ax;
+      bx = v_ct;
+      cl = byte[si + bx + VRAM];
+      if (cl != sh_ct[si]) {
+        sh_ct[si] = cl;
+        push(ax);
+        push(dx);
+        cl = 3;
+        ax <<= cl;
+        dx = ax;
+        dx += 8;
+        call mark_idx;
+        pop(dx);
+        pop(ax);
+      }
+      ++ax;
+    } while (ax < dx);
+    return;
+  }
+  call rn_g2;
+}
+
+// the names in r_lo..r_hi that differ from what is on screen
+sub rn_names(clobbers: ax, bx, cx, dx, si, di; ds: other; es: set)
+{
+  ax = r_lo;
+  dx = r_hi;
+  bx = v_nt;
+  cx = 768;
+  call r_meet;
+  if (carry) {
+    // AX..DX-1 = part inside, relative to the table; only names that
+    // differ from what is on screen: a string compare runs over the equal ones
+    si = ax;
+    si += bx;
+    si += VRAM;
+    di = ax;
+    di = &sh_name[di];
+    cx = dx;
+    cx -= ax;
+    push(es);
+    push(bx);
+    bx = cs;
+    es = bx;
+    pop(bx);
+    forever {
+      if (!cx) { break; }
+      repe_cmpsb;
+      if (zero) { break; }       // equal to the end
+      al = byte[si - 1];
+      ah = es:byte[di - 1];      // the name it had
+      es:byte[di - 1] = al;
+      push(bx);
+      bx = di;
+      bx -= &sh_name;
+      --bx;
+      MARK;
+      if (ri_ok) {               // the cell goes to its new pattern's list
+        push(si);
+        push(di);
+        call ri_move;
+        pop(di);
+        pop(si);
+      }
+      pop(bx);
+    }
+    pop(es);
+  }
+}
+
+// Graphics II: pattern and colour tables, 6 KB each, parallel
+sub rn_g2(clobbers: ax, bx, cx, dx, si, di; ds: other; es: set)
+{
+  ax = r_lo;
+  dx = r_hi;
+  bx = v_pg;
+  cx = 0x1800;
+  call r_meet;
+  if (carry) {
+    if (!v_g2full) { v_full = 1; return; }
+    m_src = 0;                   // pattern table
+    call mark_pats;
+  }
+  ax = r_lo;
+  dx = r_hi;
+  bx = v_ct;
+  cx = 0x1800;
+  call r_meet;
+  if (carry) {
+    if (!v_g2full) { v_full = 1; return; }
+    m_src = 1;                   // colour table (Graphics II)
+    call mark_pats;
+  }
+}
+
+// which tables each 256-byte page of VRAM holds (bits: 1 attributes, 2
+// sprite patterns, 4 names, 8 patterns, 16 colours): a range is checked
+// only against the tables of its pages
+sub build_tmap(clobbers: ax, bx, cx, dx, di; ds: any)
+{
+  push(es);
+  ax = cs;
+  es = ax;
+  di = &tmap;
+  cx = 32;
+  ax = 0;
+  rep_stosw;
+  pop(es);
+  ax = v_sat;
+  cx = 128;
+  dl = 1;
+  call tmap_set;
+  ax = v_spg;
+  cx = 0x800;
+  dl = 2;
+  call tmap_set;
+  ax = v_nt;
+  cx = 768;
+  dl = 4;
+  call tmap_set;
+  cx = 0x800;
+  if (v_type == T_G2) { cx = 0x1800; }
+  ax = v_pg;
+  dl = 8;
+  call tmap_set;
+  cx = 32;
+  if (v_type == T_G2) { cx = 0x1800; }
+  ax = v_ct;
+  dl = 16;
+  call tmap_set;
+}
+
+sub tmap_set(in: ax, cx, dl; clobbers: ax, bx, cx; ds: any)
+{
+  bl = ah;
+  bh = 0;                        // first page
+  ax += cx;
+  --ax;
+  cl = ah;                       // last page
+  ch = 0;
+  do {
+    if (bx < 64) { tmap[bx] |= dl; }
+    ++bx;
+  } while (bx <= cx);
+}
+
+// one range [AX, DX): a wrapped one is two
+sub vr_range(in: ax, dx; clobbers: ax, bx, cx, dx, si, di; ds: other; es: set)
+{
+  if (ax == dx) { return; }
+  if (ax < dx) {
+    call vr_range1;
+    return;
+  }
+  push(dx);
+  dx = 0x4000;
+  call vr_range1;
+  pop(dx);
+  ax = 0;
+  call vr_range1;
+}
+
+sub vr_ranges(clobbers: ax, bx, cx, dx, si, di; ds: other; es: set)
+{
+  si = v_scr;
+  if (byte[si + S_ALL]) {
+    st_all += 1;
+    v_full = 1;
+    v_any = 1;
+    v_sprchg = 1;
+  }
+  // runs of marked chunks: one range each, the marks cleared; the
+  // unmarked ones are skipped a word at a time
+  bx = 0;
+  forever {
+    bx &= 0xFFFE;
+    cx = 256;
+    cx -= bx;
+    if (!cx) { break; }
+    cx >>= 1;
+    di = si;
+    di += bx;
+    di += S_CMAP;
+    ax = ds;
+    es = ax;
+    ax = 0;
+    repe_scasw;
+    if (zero) { break; }         // none left
+    di -= 2;
+    di -= si;
+    di -= S_CMAP;
+    bx = di;
+    if (!byte[si + bx + S_CMAP]) { ++bx; }
+    ax = bx;
+    do {
+      byte[si + bx + S_CMAP] = 0;
+      ++bx;
+      if (bx >= 256) { break; }
+    } while (byte[si + bx + S_CMAP]);
+    dx = bx;
+    cl = 6;
+    ax <<= cl;
+    dx <<= cl;
+    push(bx);
+    call vr_range;
+    pop(bx);
+    si = v_scr;
+  }
+  si = v_scr;
+  ax = word[si + S_RUN];
+  dx = word[si + S_ADDR];
+  call vr_range;                 // the range still being written
+  si = v_scr;
+  ax = word[si + S_ADDR];
+  word[si + S_RUN] = ax;
+  byte[si + S_ALL] = 0;
+}
+
+sub vr_all_dirty(clobbers: ax, cx, si, di; ds: other; es: set)
+{
+  push(es);
+  ax = cs;
+  es = ax;
+  v_allcells = 1;                // every cell, in order (the list is not needed)
+  // the shadows take the tables as they are now
+  si = v_nt;
+  si += VRAM;
+  di = &sh_name;
+  cx = 384;
+  rep_movsw;
+  si = v_pg;
+  si += VRAM;
+  di = &sh_pg;
+  cx = 0xC00;
+  rep_movsw;
+  si = v_ct;
+  si += VRAM;
+  di = &sh_ct;
+  cx = 0xC00;
+  rep_movsw;
+  pop(es);
+  call ri_build;
+  v_anycell = 1;
+  v_sprchg = 1;
+  if (v_anypat) { call pd_clear; }   // the marks are covered by the full redraw
+  o_h = 0;                       // the sprites too: all of them, shadow again
+  call pc_clear;
+  v_anypat = 0;
+}
+
+// changed patterns: every cell showing one of them is dirty. A few
+// patterns: each is looked for in the name table with a string scan (a
+// third of it in Graphics II). Many: one pass over the 768 names.
+sub vr_pat_cells(clobbers: ax, bx, cx, dx, si, di; ds: other; es: set)
+{
+  if (!v_anypat) { return; }
+  v_anypat = 0;
+  if (ri_ok) {                   // Graphics I: the cells of each pattern are listed
+    al = pnum;
+    if (al != 0xFF) {
+      cl = al;
+      ch = 0;
+      si = 0;
+      forever {
+        if (!cx) { break; }
+        dx = plist[si];
+        bx = dx;
+        pdirty[bx] = 0;
+        push(si);
+        call ri_walk;
+        pop(si);
+        si += 2;
+        --cx;
+      }
+    } else {
+      dx = 0;
+      do {
+        bx = dx;
+        if (pdirty[bx]) { call ri_walk; }
+        ++dx;
+      } while (dx < 256);
+      call pd_clear;
+    }
+    pnum = 0;
+    return;
+  }
+  al = pnum;
+  ah = 12;                       // Graphics II: 256 names per pattern
+  if (v_type != T_G2) { ah = 4; }   // Graphics I: 768
+  if (al <= ah) {
+    cl = al;
+    ch = 0;
+    if (!cx) { return; }
+    push(es);
+    ax = ds;
+    es = ax;
+    si = 0;
+    do {
+      push(cx);
+      push(si);
+      dx = plist[si];            // pattern index
+      bx = dx;
+      pdirty[bx] = 0;
+      di = v_nt;
+      di += VRAM;
+      cx = 768;
+      if (v_type == T_G2) {
+        cx = 256;
+        ah = dh;                 // its third of the screen
+        al = 0;
+        di += ax;
+      }
+      al = dl;
+      forever {
+        if (!cx) { break; }
+        repne_scasb;
+        if (!zero) { break; }
+        bx = di;
+        bx -= v_nt;
+        bx -= VRAM;
+        --bx;                    // cell number
+        MARK;
+      }
+      pop(si);
+      pop(cx);
+      si += 2;
+      --cx;
+    } while (cx);
+    pop(es);
+    pnum = 0;
+    return;
+  }
+  si = v_nt;
+  si += VRAM;
+  bx = 0;                        // cell number
+  dx = 0;                        // third * 256 (Graphics II)
+  do {
+    al = byte[si + bx];
+    ah = 0;
+    ax += dx;
+    di = ax;
+    if (pdirty[di]) {
+      MARK;
+    }
+    ++bx;
+    if (v_type == T_G2) {
+      if (!bl) { dx += 256; }    // next third of the screen
+    }
+  } while (bx < 768);
+  call pd_clear;
+}
+
+// forget the drawn patterns (tables, backdrop or mode changed)
+sub pc_clear(clobbers: ax, cx, di; ds: any)
+{
+  push(es);
+  ax = cs;
+  es = ax;
+  di = &pcvalid;
+  cx = 128;
+  ax = 0;
+  rep_stosw;
+  pop(es);
+}
+
+// Graphics I: for each pattern, the list of the cells that show it
+// (rhd: first cell * 2, rnx/rpv: next and previous, FFFFh: none)
+sub ri_walk(in: dx; clobbers: ax, bx, si, di; ds: any)   // DX = pattern: its cells are dirty
+{
+  bx = dx;
+  bx <<= 1;
+  si = rhd[bx];
+  while (si != 0xFFFF) {
+    bx = si;
+    bx >>= 1;
+    MARKD;
+    si = rnx[si];
+  }
+}
+
+sub ri_move(in: bx, ax; clobbers: ax, dx, si, di; ds: any)   // cell BX: from pattern AH to AL
+{
+  push(bx);
+  bx <<= 1;                      // the cell's node
+  si = rnx[bx];
+  di = rpv[bx];
+  if (di != 0xFFFF) {
+    rnx[di] = si;
+  } else {
+    dl = ah;
+    dh = 0;
+    di = dx;
+    di <<= 1;
+    rhd[di] = si;
+  }
+  if (si != 0xFFFF) {
+    di = rpv[bx];
+    rpv[si] = di;
+  }
+  ah = 0;
+  di = ax;
+  di <<= 1;                      // the new pattern
+  si = rhd[di];
+  rnx[bx] = si;
+  rpv[bx] = 0xFFFF;
+  if (si != 0xFFFF) { rpv[si] = bx; }
+  rhd[di] = bx;
+  pop(bx);
+}
+
+// the lists from the names in sh_name (after a full redraw, Graphics I)
+sub ri_build(clobbers: ax, bx, cx, si, di; ds: any)
+{
+  ri_ok = 0;
+  if (v_type != T_G1) { return; }
+  push(es);
+  ax = cs;
+  es = ax;
+  di = &rhd;
+  cx = 256;
+  ax = 0xFFFF;
+  rep_stosw;
+  pop(es);
+  bx = 0;                        // cell * 2
+  si = 0;                        // cell
+  do {
+    al = sh_name[si];
+    ah = 0;
+    di = ax;
+    di <<= 1;
+    ax = rhd[di];
+    rnx[bx] = ax;
+    rpv[bx] = 0xFFFF;
+    if (ax != 0xFFFF) {
+      push(si);
+      si = ax;
+      rpv[si] = bx;
+      pop(si);
+    }
+    rhd[di] = bx;
+    bx += 2;
+    ++si;
+  } while (si < 768);
+  ri_ok = 1;
+}
+
+// clear the pattern marks
+sub pd_clear(clobbers: ax, cx, di; ds: any)
+{
+  push(es);
+  ax = cs;
+  es = ax;
+  di = &pdirty;
+  cx = 384;
+  ax = 0;
+  rep_stosw;
+  pop(es);
+  pnum = 0;
+}
+
+// ---- cells ----------------------------------------------------------------------
+// the cell (c_col, c_row) for the drawing module: c_patp = its 8 pattern
+// bytes, c_colp = its colour bytes (fg << 4 | bg), c_colstep = 0 when one
+// colour byte serves the 8 rows (Graphics I), 1 when each row has its own.
+// All three are DS offsets (VRAM, or a buffer in the runtime corner).
+
+// Text and Multicolor cells are built in a buffer of the runtime corner
+// (offset 1E0h: 8 pattern bytes, then 8 colour bytes)
+sub cbuf_set(out: di; clobbers: ax; ds: any)
+{
+  ax = v_scr;
+  ax += 0x1E0;
+  c_patp = ax;
+  ax += 8;
+  c_colp = ax;
+  c_colstep = 1;
+  di = v_scr;
+  di += 0x1E0;                   // DS:DI = the buffer
+}
+
+// Multicolor: two 4x4 blocks per row of the cell -> pattern F0h, the
+// colour byte as it is (left block = fg, right = bg)
+sub build_multi(clobbers: ax, cx, si, di; ds: other)
+{
+  call cbuf_set;
+  al = c_row;
+  ah = 32;
+  mul(ah);
+  al += c_col;
+  ah += 0 + carry;
+  si = v_nt;
+  si += ax;
+  al = byte[si + VRAM];
+  ah = 0;
+  cl = 3;
+  ax <<= cl;
+  ax += v_pg;
+  si = ax;
+  al = c_row;
+  ax &= 3;
+  al <<= 1;
+  si += ax;                      // + (row & 3) * 2
+  si += VRAM;
+  al = byte[si];
+  ah = byte[si + 1];
+  cx = 4;
+  loop {
+    byte[di] = 0xF0;
+    byte[di + 8] = al;
+    byte[di + 4] = 0xF0;
+    byte[di + 12] = ah;
+    ++di;
+  }
+}
+
+// Text: 40 columns of 6 pixels from x=8; the cell takes 8 pixels of it
+sub build_text(clobbers: ax, bx, cx, dx, di; ds: other)
+{
+  call cbuf_set;
+  t_buf = di;
+  al = v_textfg;
+  al <<= 4;
+  al |= v_back;
+  t_fg = al;                     // colour byte: text colour on the backdrop
+  bx = 0;
+  do {
+    t_bits = 0;
+    dx = 0;                      // pixel 0..7 of the cell
+    do {
+      al = c_col;
+      al <<= 3;
+      al += dl;
+      al -= 8;
+      if (carry) { goto off; }   // left border
+      if (al >= 240) { goto off; }   // right border
+      ah = 0;
+      cl = 6;
+      div(cl);                   // AL = column, AH = pixel in the char
+      t_px = ah;
+      ah = 0;
+      di = ax;
+      al = c_row;
+      cl = 40;
+      mul(cl);
+      di += ax;
+      di += v_nt;
+      al = byte[di + VRAM];      // the character
+      ah = 0;
+      cl = 3;
+      ax <<= cl;
+      ax += bx;
+      ax += v_pg;
+      di = ax;
+      al = byte[di + VRAM];      // its pattern row
+      cl = t_px;
+      al <<= cl;
+      if (al & 0x80) {
+        al = 0x80;
+        cl = dl;
+        al >>= cl;
+        t_bits |= al;
+      }
+    off:
+      ++dx;
+    } while (dx < 8);
+    di = t_buf;
+    al = t_bits;
+    byte[di + bx] = al;
+    al = t_fg;
+    byte[di + bx + 8] = al;
+    ++bx;
+  } while (bx < 8);
+}
+
+sub vr_build_cell(clobbers: ax, bx, cx, dx, si, di; ds: other)
+{
+  al = v_type;
+  if (al == T_TEXT) { call build_text; return; }
+  if (al == T_MULTI) { call build_multi; return; }
+  al = c_row;
+  ah = 32;
+  mul(ah);
+  al += c_col;
+  ah += 0 + carry;
+  si = v_nt;
+  si += ax;
+  al = byte[si + VRAM];          // the name
+  ah = 0;
+  if (v_type != T_G2) {
+    // Graphics I
+    dx = ax;
+    cl = 3;
+    ax <<= cl;
+    ax += v_pg;
+    ax += VRAM;
+    c_patp = ax;
+    dx >>= cl;
+    dx += v_ct;
+    dx += VRAM;
+    c_colp = dx;
+    c_colstep = 0;
+    return;
+  }
+  // Graphics II: index = third * 256 + name, masked
+  dl = c_row;
+  cl = 3;
+  dl >>= cl;
+  ah = dl;                       // AX = index
+  dx = ax;
+  bl = v_last[4];
+  bh = 0;
+  bx &= 3;
+  bh = bl;
+  bl = 0xFF;                     // pattern mask
+  ax &= bx;
+  cl = 3;
+  ax <<= cl;
+  ax += v_pg;
+  ax += VRAM;
+  c_patp = ax;
+  al = v_last[3];
+  ah = 0;
+  ax &= 0x7F;
+  ax <<= cl;
+  al |= 7;                       // colour mask
+  dx &= ax;
+  dx <<= cl;
+  dx += v_ct;
+  dx += VRAM;
+  c_colp = dx;
+  c_colstep = 1;
+}
+
+// cell BX: its row and column, pointers, then the drawing module
+sub draw_cell(in: bx; clobbers: ax, bx, cx, dx, si, di, bp; ds: other; es: set)
+{
+  ax = bx;
+  al &= 31;
+  c_col = al;
+  ax = bx;
+  cl = 5;
+  ax >>= cl;
+  c_row = al;
+  if (v_type == T_G1) {
+    // Graphics I, the common case
+    si = v_nt;
+    al = byte[si + bx + VRAM];
+    c_pidx = al;
+    ah = 0;
+    dx = ax;
+    cl = 3;
+    ax <<= cl;
+    ax += v_pg;
+    ax += VRAM;
+    c_patp = ax;
+    dx >>= cl;
+    dx += v_ct;
+    dx += VRAM;
+    c_colp = dx;
+    c_colstep = 0;
+  } else if (v_type == T_G2 && v_g2full) {
+    // Graphics II with full tables: index = third * 256 + name
+    si = v_nt;
+    al = byte[si + bx + VRAM];
+    ah = bh;                     // cell / 256 = third
+    cl = 3;
+    ax <<= cl;
+    dx = ax;
+    ax += v_pg;
+    ax += VRAM;
+    c_patp = ax;
+    dx += v_ct;
+    dx += VRAM;
+    c_colp = dx;
+    c_colstep = 1;
+  } else {
+    call vr_build_cell;
+  }
+  call be_cell like cga_cell;
+  st_cells += 1;
+  st_cellsh += carry;
+}
+
+sub vr_draw_cells(clobbers: ax, bx, cx, dx, si, di, bp; ds: other; es: set)
+{
+  if (!v_anycell) { return; }
+  v_anycell = 0;
+  if (v_type == T_G1) {
+    if (!v_bmode) {              // Graphics I on CGA 320: cells from pcache
+      if (v_allcells) {
+        v_allcells = 0;
+        bx = 0;
+        do {
+          cdirty[bx] = 0;
+          call g1_cell;
+          ++bx;
+        } while (bx < 768);
+        dcount = 0;
+        return;
+      }
+      si = 0;
+      while (si < dcount) {
+        bx = dlist[si];
+        if (bx != 0xFFFF) {      // (0FFFFh: drawn already, vr_free_cells)
+          cdirty[bx] = 0;
+          push(si);
+          call g1_cell;
+          pop(si);
+        }
+        si += 2;
+      }
+      dcount = 0;
+      return;
+    }
+  }
+  if (v_allcells) {
+    v_allcells = 0;
+    bx = 0;
+    do {
+      cdirty[bx] = 0;
+      push(bx);
+      call draw_cell;
+      pop(bx);
+      ++bx;
+    } while (bx < 768);
+    dcount = 0;
+    return;
+  }
+  si = 0;
+  while (si < dcount) {
+    bx = dlist[si];
+    cdirty[bx] = 0;
+    push(si);
+    call draw_cell;
+    pop(si);
+    si += 2;
+  }
+  dcount = 0;
+}
+
+// the cells to draw that are under no sprite, old place or new, drawn now
+// (Graphics I on CGA 320, save-under sprites), before the sprites are taken
+// off the screen; the rest after
+sub vr_free_cells(clobbers: ax, bx, cx, dx, si, di, bp; ds: other; es: set)
+{
+  if (!v_anycell) { return; }
+  if (v_type != T_G1) { return; }
+  if (v_bmode) { return; }
+  if (v_allcells) { return; }
+  u_gen += 1;
+  if (zero) {                    // (a new round of marks: the old ones off)
+    push(es);
+    ax = cs;
+    es = ax;
+    di = &cunder;
+    cx = 384;
+    ax = 0;
+    rep_stosw;
+    pop(es);
+    u_gen = 1;
+  }
+  call under_all;
+  si = 0;
+  while (si < dcount) {
+    bx = dlist[si];
+    al = u_gen;
+    if (cunder[bx] != al) {
+      cdirty[bx] = 0;
+      dlist[si] = 0xFFFF;
+      push(si);
+      call g1_cell;
+      pop(si);
+    }
+    si += 2;
+  }
+}
+
+// the cells of the sprites' boxes, where they are and where they will be,
+// set to u_gen in cunder
+sub under_all(clobbers: ax, bx, cx, dx, si, di; ds: any)
+{
+  al = u_gen;
+  u_val = al;
+  al = ob_h;
+  u_sh = al;
+  si = &ob_top;
+  di = &ob_x;
+  bl = ob_n;
+  bh = 0;
+  forever {
+    --bx;
+    if (sign) { break; }
+    if (ob_col[bx]) {
+      push(bx);
+      bx <<= 1;
+      ax = cs:word[si + bx];
+      dx = cs:word[di + bx];
+      call under_one;
+      pop(bx);
+    }
+  }
+  al = s_h;
+  u_sh = al;
+  si = &s_top;
+  di = &s_x;
+  bl = n_spr;
+  bh = 0;
+  forever {
+    --bx;
+    if (sign) { break; }
+    if (s_col[bx]) {
+      push(bx);
+      bx <<= 1;
+      ax = cs:word[si + bx];
+      dx = cs:word[di + bx];
+      call under_one;
+      pop(bx);
+    }
+  }
+}
+
+// the cells of a sprite at line AX, column DX (u_sh pixels a side) set to
+// u_val in cunder
+sub under_one(in: ax, dx; clobbers: ax, bx, cx, dx; ds: any)
+{
+  cl = u_sh;
+  ch = 0;
+  bx = ax;
+  bx += cx;
+  --bx;                          // last line
+  if (ax s< 0) { ax = 0; }
+  if (bx s> 191) { bx = 191; }
+  if (ax s> bx) { return; }
+  ubox[0] = al;                  // (lines for now)
+  ubox[1] = bl;
+  bx = dx;
+  bx += cx;
+  bx += 3;                       // last column, and the screen bytes saved past
+                                 // it (whole bytes of 4 pixels; 3 for 8 pixels)
+  if (dx s< 0) { dx = 0; }
+  if (bx s> 255) { bx = 255; }
+  if (dx s> bx) { return; }
+  cl = 3;
+  dx >>= cl;                     // first cell column
+  bx >>= cl;
+  bl -= dl;
+  ++bl;                          // cells a row
+  ubox[2] = bl;
+  al = ubox[0];
+  al >>= cl;                     // first cell row
+  ah = ubox[1];
+  ah >>= cl;
+  ubox[1] = ah;
+  forever {
+    bl = al;
+    bh = 0;
+    cl = 5;
+    bx <<= cl;
+    bx += dx;
+    cl = ubox[2];
+    ch = u_val;
+    do {
+      cunder[bx] = ch;
+      ++bx;
+      --cl;
+    } while (cl);
+    if (al >= ubox[1]) { break; }
+    ++al;
+  }
+}
+
+// cell BX in Graphics I on CGA 320: its pattern as drawn, copied in
+sub g1_cell(in: bx; clobbers: ax, cx, dx, si, di, bp; ds: other; es: set)
+{
+  push(bx);
+  di = v_nt;
+  al = byte[di + bx + VRAM];     // its pattern
+  ah = 0;
+  bp = ax;
+  if (!pcvalid[bp]) {
+    push(bx);
+    call pc_fill;
+    pop(bx);
+  }
+  ax = bp;
+  ax <<= 1;
+  ax <<= 1;
+  ax <<= 1;
+  ax <<= 1;
+  ax += &pcache;
+  si = ax;
+  ax = bx;
+  al &= 31;
+  ax <<= 1;                      // (AH = 0: column * 2)
+  ah = 0;
+  di = ax;
+  ax = bx;
+  cl = 5;
+  ax >>= cl;
+  ax <<= 1;
+  bx = ax;
+  di += crow[bx];
+  ax = cs:word[si];
+  es:word[di] = ax;
+  ax = cs:word[si + 2];
+  es:word[di + 0x2000] = ax;
+  ax = cs:word[si + 4];
+  es:word[di + 80] = ax;
+  ax = cs:word[si + 6];
+  es:word[di + 0x2050] = ax;
+  ax = cs:word[si + 8];
+  es:word[di + 160] = ax;
+  ax = cs:word[si + 10];
+  es:word[di + 0x20A0] = ax;
+  ax = cs:word[si + 12];
+  es:word[di + 240] = ax;
+  ax = cs:word[si + 14];
+  es:word[di + 0x20F0] = ax;
+  st_cells += 1;
+  st_cellsh += carry;
+  pop(bx);
+}
+
+// pattern BP (Graphics I) as drawn on CGA 320 -> its pcache entry
+sub pc_fill(in: bp; clobbers: ax, bx, cx, dx, si, di; ds: other)
+{
+  pcvalid[bp] = 1;
+  ax = bp;
+  ax <<= 1;
+  ax <<= 1;
+  ax <<= 1;
+  si = ax;
+  si += v_pg;
+  si += VRAM;                    // DS:SI = its 8 bytes
+  ax <<= 1;
+  ax += &pcache;
+  di = ax;                       // CS:DI = its entry
+  ax = bp;
+  cl = 3;
+  ax >>= cl;
+  bx = ax;
+  bx += v_ct;
+  bl = byte[bx + VRAM];          // its colour byte
+  bh = 0;
+  bx <<= 1;
+  dx = wtab[bx + FG0];
+  cx = wtab[bx + BG0];
+  dx ^= cx;                      // DX = fg ^ bg, CX = bg
+  push(bp);
+  bp = cx;
+  cx = 8;
+  loop {
+    bl = byte[si];
+    bh = 0;
+    bx <<= 1;
+    ax = dblx[bx];
+    ax &= dx;
+    ax ^= bp;
+    cs:word[di] = ax;
+    ++si;
+    di += 2;
+  }
+  pop(bp);
+}
+
+// colour byte -> resolved fg and bg (0 = the backdrop), for the drawing
+// modules' tables: AL = byte -> AL = fg, AH = bg
+sub split_col(in: al; out: ax; ds: any)
+{
+  ah = al;
+  ah &= 15;
+  if (!ah) { ah = v_back; }
+  al >>= 4;
+  if (!al) { al = v_back; }
+}
+
+// ---- sprites ---------------------------------------------------------------------
+// AX = top (signed), DX = left (signed), s_h = size: box at CS:DI,
+// empty (row0 > row1) when off screen
+sub box_of(in: ax, dx, di; clobbers: ax, cx, dx; ds: any)
+{
+  bl = s_h;
+  bh = 0;
+  // rows
+  cx = ax;
+  cx += bx;
+  --cx;                          // bottom line
+  if (ax s< 0) { ax = 0; }
+  if (cx s> 191) { cx = 191; }
+  if (ax s> cx) { goto empty; }
+  ax >>= 3;                      // (not negative here)
+  cs:byte[di] = al;
+  ax = cx;
+  ax >>= 3;
+  cs:byte[di + 1] = al;
+  // columns
+  cx = dx;
+  cx += bx;
+  --cx;
+  if (dx s< 0) { dx = 0; }
+  if (cx s> 255) { cx = 255; }
+  if (dx s> cx) { goto empty; }
+  ax = dx;
+  ax >>= 3;
+  cs:byte[di + 2] = al;
+  ax = cx;
+  ax >>= 3;
+  cs:byte[di + 3] = al;
+  return;
+empty:
+  cs:word[di] = 0x00FF;          // row0 = FFh > row1 = 0
+}
+
+// mark the cells of the box at CS:SI dirty
+sub mark_box(in: si; clobbers: ax, bx, cx, dx, di; ds: any)
+{
+  al = cs:byte[si];              // row0
+  if (al > cs:byte[si + 1]) { return; }
+  dl = cs:byte[si + 2];          // col0
+  dh = cs:byte[si + 3];
+  dh -= dl;
+  ++dh;                          // columns
+  do {
+    bl = al;
+    bh = 0;
+    bx <<= 1;
+    bx <<= 1;
+    bx <<= 1;
+    bx <<= 1;
+    bx <<= 1;
+    bl += dl;                    // (row * 32 has its low 5 bits clear)
+    cl = dh;
+    do {
+      MARKD;
+      ++bx;
+      --cl;
+    } while (cl);
+    ++al;
+  } while (al <= cs:byte[si + 1]);
+}
+
+// read the attribute table and compare it with the sprites on screen, by
+// content: a sprite that only moved to another slot of the table (games
+// that turn the order round every frame against flicker) is left alone.
+// Cells under the sprites that changed (where they were and where they
+// are) are dirty; a sprite is painted again when it changed or when a
+// cell under it is drawn again. Sprites whose boxes overlap, and frames
+// where a line has more than 4 sprites, take the safe way: all of them.
+sub vr_spr_prepare(clobbers: ax, bx, cx, dx, si, di; ds: other; es: set)
+{
+  // CGA 320, no limit of 4 a line, sprites up to 16 pixels: the bytes under
+  // each sprite are saved before it is painted and put back before the next
+  // drawing (last painted, first put back): cells are drawn again only for
+  // what changed in VRAM, and every sprite is painted again
+  al = v_last[1];
+  ah = 8;
+  if (al & 2) { ah = 16; }
+  if (al & 1) { ah <<= 1; }      // height = width in pixels
+  al = 0;
+  if (!v_bmode) {
+    if (vr_opts & 4) {
+      if (ah <= 16) { al = 1; }
+    }
+  }
+  if (al) {
+    if (!sv_use) {               // from the other way: a clean start
+      sv_use = 1;
+      sv_on = 0;
+      call vr_all_dirty;
+    }
+    if (!v_sprchg && !v_anycell) { return; }
+    v_sprchg = 0;
+    v_sprdraw = 1;
+    call sv_parse;
+    return;
+  }
+  if (sv_use) {                  // to the other way: sprites off the screen first
+    sv_use = 0;
+    if (sv_on) {
+      push(es);
+      call sv_restore;
+      pop(es);
+      sv_on = 0;
+    }
+    o_h = 0;                     // (all sprites drawn again there)
+    v_sprchg = 1;
+  }
+  if (!v_sprchg && !v_anycell) { return; }
+  v_sprchg = 0;
+  v_sprdraw = 1;
+  al = v_last[1];
+  s_size = 8;
+  if (al & 2) { s_size = 16; }
+  s_mag = 1;
+  if (al & 1) { s_mag = 2; }
+  al = s_size;
+  mul(s_mag);
+  s_h = al;                      // height = width in pixels
+  si = v_sat;
+  si += VRAM;
+  bx = 0;                        // sprite number
+  di = &boxes;
+  do {
+    al = byte[si];               // Y
+    if (al == 0xD0) { break; }
+    ah = 0;
+    if (al >= 0xE0) {
+      ax -= 255;                 // above the top edge
+    } else {
+      ++ax;
+    }
+    bx <<= 1;
+    s_top[bx] = ax;
+    al = byte[si + 1];           // X
+    ah = 0;
+    if (byte[si + 3] & 0x80) {
+      ax -= 32;                  // early clock
+    }
+    s_x[bx] = ax;
+    al = byte[si + 2];           // pattern number
+    if (s_size == 16) { al &= 0xFC; }
+    ah = 0;
+    cl = 3;
+    ax <<= cl;
+    ax += v_spg;
+    s_pat[bx] = ax;
+    bx >>= 1;
+    al = byte[si + 3];
+    al &= 15;
+    s_col[bx] = al;
+    // box in cells: rows top/8 .. (top+h-1)/8, columns x/8 .. (x+w-1)/8, clipped
+    push(si);
+    push(bx);
+    bx <<= 1;
+    ax = s_top[bx];
+    dx = s_x[bx];
+    pop(bx);
+    call box_of;                 // writes 4 bytes at CS:DI (row0,row1,col0,col1)
+    pop(si);
+    di += 4;
+    ++bx;
+    si += 4;
+  } while (bx < 32);
+  n_spr = bl;
+  bl <<= 1;
+  bl <<= 1;
+  n_spr4 = bl;
+  n_spr4w = bx;
+  call spr_vis;                  // lines shown of each sprite; v_over
+  al = v_over;
+  al |= o_over;
+  ah = s_h;
+  if (ah != o_h) { al = 1; }
+  if (al) {
+    call spr_all;
+  } else {
+    call spr_match;
+  }
+  call spr_save;
+}
+
+// every sprite changed: old and new boxes dirty, all painted
+sub spr_all(clobbers: ax, bx, cx, dx, si, di; ds: other)
+{
+  o_ok = 0;
+  // the shadow of the sprite patterns starts again from VRAM
+  push(es);
+  ax = cs;
+  es = ax;
+  si = v_spg;
+  si += VRAM;
+  di = &sh_spg;
+  cx = 0x400;
+  rep_movsw;
+  di = &spdirty;
+  cx = 128;
+  ax = 0;
+  rep_stosw;
+  pop(es);
+  v_spd = 0;
+  cl = o_n;
+  ch = 0;
+  si = &o_box;
+  loop {
+    push(cx);
+    call mark_box;
+    pop(cx);
+    si += 4;
+  }
+  cl = n_spr;
+  ch = 0;
+  si = &boxes;
+  loop {
+    push(cx);
+    call mark_box;
+    pop(cx);
+    si += 4;
+  }
+  bx = 0;
+  do {
+    s_paint[bx] = 1;
+    ++bx;
+  } while (bx < 32);
+}
+
+// the sprites on screen against the new ones, by their 4 bytes in the
+// attribute table (o_raw: a copy of those on screen; one matched is
+// crossed out with D0h, which no sprite has)
+sub spr_match(clobbers: ax, bx, cx, dx, si, di; ds: other)
+{
+  al = o_n;
+  ah = 0;
+  ax <<= 1;
+  ax <<= 1;
+  ax += &o_raw;
+  m_end = ax;
+  m_next = &o_raw;
+  m_cnt = 0;
+  m_chg = 0;
+  m_nchg = 0;
+  si = v_sat;
+  si += VRAM;
+  bx = 0;
+  forever {
+    if (bl >= n_spr4) { break; }
+    s_kc[bx] = 0;                // not kept
+    s_kc[bx + 3] = 0;            // no overlap (yet)
+    di = bx;
+    di >>= 1;
+    di >>= 1;
+    al = s_col[di];
+    s_kc[bx + 1] = al;
+    ax = word[si];
+    dx = word[si + 2];
+    // a quick filter: no sprite on screen has its key, no need to look
+    push(bx);
+    bl = al;
+    bl ^= ah;
+    bl ^= dl;                    // key = Y ^ X ^ pattern
+    bh = 0;
+    cl = bl;
+    cl &= 7;
+    ch = 1;
+    ch <<= cl;                   // its bit
+    cl = 3;
+    bx >>= cl;                   // its byte
+    cl = m_bloom[bx];
+    pop(bx);
+    cl &= ch;
+    if (!cl) { goto nomatch; }
+    di = m_next;                 // after the last match: a table turned round
+    cl = o_n;                    // matches one compare at a time
+    ch = 0;
+    forever {
+      if (!cx) { break; }
+      if (di >= m_end) { di = &o_raw; }
+      if (ax == cs:word[di]) {
+        if (dx == cs:word[di + 2]) {
+          cs:byte[di] = 0xD0;
+          s_kc[bx] = 1;
+          ++m_cnt;
+          push(ax);
+          ax = di;
+          ax -= &o_raw;
+          s_kc[bx + 2] = al;     // where it was
+          pop(ax);
+          if (v_spd) {           // its shape changed?
+            push(bx);
+            bl = dl;             // pattern number (Y X in AX, pattern colour in DX)
+            bh = 0;
+            if (s_size == 16) {
+              bl &= 0xFC;
+              push(si);
+              si = bx;
+              si += &spdirty;
+              cx = cs:word[si];
+              cx |= cs:word[si + 2];
+              pop(si);
+            } else {
+              cl = spdirty[bx];
+              ch = 0;
+            }
+            pop(bx);
+            if (cx) {
+              s_kc[bx] = 0;
+              m_chg = 1;         // a shape changed
+            }
+          }
+          di += 4;
+          m_next = di;
+          break;
+        }
+      }
+      di += 4;
+      --cx;
+    }
+nomatch:
+    if (!s_kc[bx]) {             // changed: on the list for the pair test
+      if (s_kc[bx + 1]) {
+        al = m_nchg;
+        ah = 0;
+        di = ax;
+        m_chgl[di] = bl;
+        ++m_nchg;
+      }
+    }
+    si += 4;
+    bx += 4;
+  }
+  // two shown sprites whose boxes meet: the order may have changed, both
+  // are drawn again. A kept sprite keeps last frame's answer (when there is
+  // one: two kept sprites meet as they met); only pairs with a changed
+  // sprite are tested.
+  bx = 0;
+  forever {
+    if (bl >= n_spr4) { break; }
+    s_kc[bx + 3] = 0;
+    if (s_kc[bx]) {
+      s_kc[bx + 3] = 2;          // 2: kept (for the pair test)
+      if (o_ok) {
+        al = s_kc[bx + 2];       // where it was
+        ah = 0;
+        si = ax;
+        if (o_kc[si + 3] & 1) { s_kc[bx + 3] = 3; }
+      }
+    }
+    bx += 4;
+  }
+  if (o_ok) {
+    al = m_nchg;
+    al <<= 1;
+    if (al < n_spr) {            // few changed: each of them against all
+      call ovl_changed;
+      goto ovl_fold;
+    }
+  }
+  bx = 0;
+  forever {
+    if (bl >= n_spr4) { break; }
+    if (s_kc[bx + 1]) {
+      si = bx;
+      si += &boxes;
+      ax = cs:word[si];          // AL row0, AH row1
+      dx = cs:word[si + 2];      // DL col0, DH col1
+      si = bx;
+      forever {
+        si += 4;
+        if (si >= n_spr4w) { break; }
+        if (s_kc[si + 1]) {
+          cl = s_kc[si + 3];
+          cl &= s_kc[bx + 3];
+          if (!(cl & 2) || !o_ok) {   // not two kept ones
+            if (al <= boxes[si + 1]) {
+              if (ah >= boxes[si]) {
+                if (dl <= boxes[si + 3]) {
+                  if (dh >= boxes[si + 2]) {
+                    s_kc[bx + 3] |= 1;
+                    s_kc[si + 3] |= 1;
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    bx += 4;
+  }
+ovl_fold:
+  bx = 0;
+  forever {
+    if (bl >= n_spr4) { break; }
+    al = s_kc[bx + 3];
+    al &= 1;
+    s_kc[bx + 3] = al;           // 1: meets another one
+    if (al) { s_kc[bx] = 0; }
+    bx += 4;
+  }
+ovl_done:
+  o_ok = 1;
+  // dirty: where the old ones that went were (transparent ones were not
+  // drawn), where the changed new ones are
+  si = &o_raw;
+  di = &o_box;
+  cl = o_n;
+  ch = 0;
+  forever {
+    if (!cx) { break; }
+    al = cs:byte[si];
+    if (al != 0xD0) {
+      al = cs:byte[si + 3];
+      al &= 15;
+      if (al) {
+        push(si);
+        push(di);
+        push(cx);
+        si = di;
+        call mark_box;
+        pop(cx);
+        pop(di);
+        pop(si);
+      }
+    }
+    si += 4;
+    di += 4;
+    --cx;
+  }
+  bx = 0;
+  forever {
+    if (bl >= n_spr4) { break; }
+    if (!s_kc[bx] && s_kc[bx + 1]) {
+      push(bx);
+      si = bx;
+      si += &boxes;
+      call mark_box;
+      pop(bx);
+    }
+    bx += 4;
+  }
+  // painted: the changed ones, and the kept ones with a cell drawn again
+  bx = 0;
+  di = 0;
+  forever {
+    if (bl >= n_spr4) { break; }
+    al = 1;
+    if (s_kc[bx] && !v_allcells) {
+      si = bx;
+      si += &boxes;
+      push(di);
+      call box_dirty;
+      pop(di);
+    }
+    s_paint[di] = al;
+    bx += 4;
+    ++di;
+  }
+  if (v_spd) {
+    v_spd = 0;
+    push(es);
+    ax = cs;
+    es = ax;
+    di = &spdirty;
+    cx = 128;
+    ax = 0;
+    rep_stosw;
+    pop(es);
+  }
+}
+
+// the changed sprites (m_chgl) against every shown one: meeting boxes are
+// flagged on both
+sub ovl_changed(clobbers: ax, bx, cx, dx, si, di; ds: any)
+{
+  di = 0;
+  forever {
+    ax = di;
+    if (al >= m_nchg) { break; }
+    bl = m_chgl[di];
+    bh = 0;                      // BX = 4 * the changed sprite
+    si = bx;
+    si += &boxes;
+    ax = cs:word[si];
+    dx = cs:word[si + 2];
+    si = 0;
+    forever {
+      if (si >= n_spr4w) { break; }
+      if (si != bx && s_kc[si + 1]) {
+        if (al <= boxes[si + 1]) {
+          if (ah >= boxes[si]) {
+            if (dl <= boxes[si + 3]) {
+              if (dh >= boxes[si + 2]) {
+                s_kc[bx + 3] |= 1;
+                s_kc[si + 3] |= 1;
+              }
+            }
+          }
+        }
+      }
+      si += 4;
+    }
+    ++di;
+  }
+}
+
+// AL = 1 when a cell of the box at CS:SI is dirty
+sub box_dirty(in: si; out: al; clobbers: ah, cx, dx, di; ds: any)
+{
+  al = cs:byte[si];              // row0
+  if (al > cs:byte[si + 1]) { al = 0; return; }
+  dl = cs:byte[si + 2];          // col0
+  dh = cs:byte[si + 3];
+  dh -= dl;
+  ++dh;                          // columns
+  do {
+    ah = 0;
+    di = ax;
+    di <<= 1;
+    di <<= 1;
+    di <<= 1;
+    di <<= 1;
+    di <<= 1;
+    cl = dl;
+    ch = 0;
+    di += cx;                    // cell = row * 32 + column
+    cl = dh;
+    do {
+      if (cdirty[di]) { al = 1; return; }
+      ++di;
+      --cl;
+    } while (cl);
+    ++al;
+  } while (al <= cs:byte[si + 1]);
+  al = 0;
+}
+
+// the new sprites become the ones on screen
+sub spr_save(clobbers: ax, bx, cx, si, di; ds: other)
+{
+  push(es);
+  ax = cs;
+  es = ax;
+  al = n_spr;                    // 2 words a sprite
+  ah = 0;
+  ax <<= 1;
+  sv_n = ax;
+  si = v_sat;
+  si += VRAM;
+  di = &o_raw;
+  cx = ax;
+  rep_movsw;                     // the attribute table as it is
+  push(ds);
+  ax = cs;
+  ds = ax;
+  si = &boxes;
+  di = &o_box;
+  cx = sv_n;
+  rep_movsw;
+  si = &s_kc;
+  di = &o_kc;
+  cx = sv_n;
+  rep_movsw;
+  // the quick filter for the next frame: a bit per key (Y ^ X ^ pattern)
+  di = &m_bloom;
+  cx = 16;
+  ax = 0;
+  rep_stosw;
+  pop(ds);
+  pop(es);
+  si = &o_raw;
+  cl = n_spr;
+  ch = 0;
+  forever {
+    if (!cx) { break; }
+    al = cs:byte[si];
+    al ^= cs:byte[si + 1];
+    al ^= cs:byte[si + 2];
+    bl = al;
+    bh = 0;
+    push(cx);
+    cl = bl;
+    cl &= 7;
+    ah = 1;
+    ah <<= cl;
+    cl = 3;
+    bx >>= cl;
+    m_bloom[bx] |= ah;
+    pop(cx);
+    si += 4;
+    --cx;
+  }
+  al = n_spr;
+  o_n = al;
+  al = v_over;
+  o_over = al;
+  al = s_h;
+  o_h = al;
+}
+
+// lines shown of each sprite: at most 4 sprites on a line, the first in
+// the table first; v_over = 1 when a line had more
+sub spr_vis(clobbers: ax, bx, cx, dx, si, di; ds: any)
+{
+  if (vr_opts & 4) {             // no limit: every line shown (spr_paint clips)
+    v_over = 0;
+    return;
+  }
+  push(es);
+  ax = cs;
+  es = ax;
+  di = &s_count;
+  cx = 96;
+  ax = 0;
+  rep_stosw;
+  di = &s_vis;
+  cx = 64;
+  rep_stosw;
+  pop(es);
+  v_over = 0;
+  cl = n_spr;
+  ch = 0;
+  bx = 0;
+  loop {
+    push(cx);
+    bx <<= 1;
+    ax = s_top[bx];
+    bx >>= 1;
+    dx = 0;                      // line in the sprite
+    do {
+      si = ax;
+      si += dx;
+      if (si < 192) {            // on screen (not negative either)
+        if (s_count[si] < 4) {
+          ++s_count[si];
+          // visible bit dx of sprite bx
+          push(bx);
+          cl = 2;
+          bx <<= cl;
+          di = dx;
+          cl = 3;
+          di >>= cl;
+          bx += di;
+          cl = dl;
+          cl &= 7;
+          ch = 0x80;
+          ch >>= cl;
+          s_vis[bx] |= ch;
+          pop(bx);
+        } else {
+          v_over = 1;
+        }
+      }
+      ++dx;
+    } while (dl < s_h);
+    ++bx;
+    pop(cx);
+  }
+}
+
+// a whole sprite on CGA in one go (no limit of 4 a line): the lines on
+// screen; pattern bytes to screen bytes through smask; the columns are
+// checked only for a sprite that crosses the left or right edge
+sub cga_spr(in: bx; clobbers: ax, bx, cx, dx, si, di, bp; ds: other; es: set)
+{
+  al = s_col[bx];
+  l_col = al;
+  bx <<= 1;
+  ax = s_x[bx];
+  l_x = ax;
+  ax = s_top[bx];
+  l_top = ax;
+  ax = s_pat[bx];
+  ax += VRAM;
+  l_pat = ax;
+  call cga_lsetup;               // colours, first column, shift
+  al = s_h;
+  l_n = al;
+  l_clip = 1;
+  ax = l_x;
+  if (ax s>= 0) {
+    bl = s_h;
+    bh = 0;
+    ax += bx;
+    if (ax <= 256) { l_clip = 0; }
+  }
+  if (!l_clip) {
+    if (s_h == 8) {              // 8x8 (no magnification): one pattern byte a line
+      bp = l_bp;
+      si = l_pat;                // DS:SI = its 8 pattern bytes
+      ax = l_top;                // lines on screen: top..top+7 within 0..191
+      dx = ax;
+      dx += 8;
+      if (ax s< 0) {
+        si -= ax;
+        ax = 0;
+      }
+      if (dx s> 192) { dx = 192; }
+      if (ax s>= dx) { return; }
+      dx -= ax;
+      cl = dl;                   // lines
+      al += 4;                   // CGA line
+      ah = 0;
+      bx = ax;
+      bx <<= 1;
+      di = cgarow[bx];
+      di += l_c4;
+      dx = 0x2000;               // to the next line
+      ch = t_pe;
+      ah = t_po;
+      if (al & 1) {
+        dx = 0xE050;
+        ch = t_po;
+        ah = t_pe;
+      }
+      t_px2 = ah;                // CH = this line's colour, t_px2 the other's
+      if (ah == ch) {            // one colour for all lines (not mono)
+        do {
+          al = byte[si];
+          if (al) {                // 8 pixels -> the 3 bytes they cover
+            ah = 0;
+            ax <<= 1;
+            ax <<= 1;
+            ax += bp;
+            bx = ax;
+            al = smask[bx];
+            if (al) {
+              ah = al;
+              al &= ch;
+              ah = ~ah;
+              ah &= es:byte[di];
+              ah |= al;
+              es:byte[di] = ah;
+            }
+            al = smask[bx + 1];
+            if (al) {
+              ah = al;
+              al &= ch;
+              ah = ~ah;
+              ah &= es:byte[di + 1];
+              ah |= al;
+              es:byte[di + 1] = ah;
+            }
+            al = smask[bx + 2];
+            if (al) {
+              ah = al;
+              al &= ch;
+              ah = ~ah;
+              ah &= es:byte[di + 2];
+              ah |= al;
+              es:byte[di + 2] = ah;
+            }
+          }
+          ++si;
+          di += dx;
+          dx ^= 0xC050;
+          --cl;
+        } while (cl);
+        return;
+      }
+      do {
+        al = byte[si];
+        if (al) {                // 8 pixels -> the 3 bytes they cover
+          ah = 0;
+          ax <<= 1;
+          ax <<= 1;
+          ax += bp;
+          bx = ax;
+          al = smask[bx];
+          if (al) {
+            ah = al;
+            al &= ch;
+            ah = ~ah;
+            ah &= es:byte[di];
+            ah |= al;
+            es:byte[di] = ah;
+          }
+          al = smask[bx + 1];
+          if (al) {
+            ah = al;
+            al &= ch;
+            ah = ~ah;
+            ah &= es:byte[di + 1];
+            ah |= al;
+            es:byte[di + 1] = ah;
+          }
+          al = smask[bx + 2];
+          if (al) {
+            ah = al;
+            al &= ch;
+            ah = ~ah;
+            ah &= es:byte[di + 2];
+            ah |= al;
+            es:byte[di + 2] = ah;
+          }
+        }
+        ++si;
+        di += dx;
+        dx ^= 0xC050;
+        al = t_px2;              // (mono: the colour changes with the line)
+        t_px2 = ch;
+        ch = al;
+        --cl;
+      } while (cl);
+      return;
+    }
+  }
+  dx = 0;                        // line in the sprite
+  do {
+    ax = l_top;
+    ax += dx;
+    if (ax < 192) {              // on screen (a negative line is above, unsigned)
+      push(dx);
+      bx = ax;
+      bx += 4;
+      al = t_pe;
+      if (bl & 1) { al = t_po; }
+      t_px = al;
+      bx <<= 1;
+      di = cgarow[bx];
+      di += l_c4;                // DI = the first screen byte
+      ax = dx;
+      if (s_mag == 2) { ax >>= 1; }
+      si = ax;                   // row 0-15 of the pattern
+      si += l_pat;
+      dh = byte[si];             // left 8 pixels
+      dl = 0;
+      if (s_size == 16) { dl = byte[si + 16]; }   // right 8
+      bp = l_bp;
+      if (l_clip) {
+        call spr_bits;
+        pop(ax);
+        push(ax);
+        ax += l_top;
+        l_y = ax;
+        call cga_lfast;
+      } else {
+        if (s_mag == 2) {
+          bl = dh;
+          bh = 0;
+          bx <<= 1;
+          cx = dbl[bx];
+          al = ch;
+          call cga_grp;
+          di += 2;
+          al = cl;
+          call cga_grp;
+          di += 2;
+          if (s_size == 16) {
+            bl = dl;
+            bh = 0;
+            bx <<= 1;
+            cx = dbl[bx];
+            al = ch;
+            call cga_grp;
+            di += 2;
+            al = cl;
+            call cga_grp;
+          }
+        } else {
+          al = dh;
+          call cga_grp;
+          if (s_size == 16) {
+            di += 2;
+            al = dl;
+            call cga_grp;
+          }
+        }
+      }
+      st_lines += 1;
+      st_linesh += carry;
+      pop(dx);
+    }
+    ++dx;
+  } while (dl < s_h);
+}
+
+// DH, DL = pattern bytes of a line -> l_bits (magnified when it is)
+sub spr_bits(in: dx; clobbers: ax, bx; ds: any)
+{
+  if (s_mag == 2) {
+    bl = dh;
+    bh = 0;
+    bx <<= 1;
+    ax = dbl[bx];
+    l_bits.w[1] = ax;
+    bl = dl;
+    bh = 0;
+    bx <<= 1;
+    ax = dbl[bx];
+    l_bits.w[0] = ax;
+  } else {
+    l_bits.w[1] = dx;
+    l_bits.w[0] = 0;
+  }
+}
+
+// 8 pixels (AL) at the screen byte DI, shifted by the smask part BP: the
+// 3 bytes they cover (no edge checks)
+sub cga_grp(in: al, di, bp; clobbers: ax, bx; ds: any; es: set)
+{
+  if (!al) { return; }
+  ah = 0;
+  ax <<= 1;
+  ax <<= 1;
+  ax += bp;
+  bx = ax;
+  al = smask[bx];
+  if (al) {
+    ah = al;
+    al &= t_px;
+    ah = ~ah;
+    ah &= es:byte[di];
+    ah |= al;
+    es:byte[di] = ah;
+  }
+  al = smask[bx + 1];
+  if (al) {
+    ah = al;
+    al &= t_px;
+    ah = ~ah;
+    ah &= es:byte[di + 1];
+    ah |= al;
+    es:byte[di + 1] = ah;
+  }
+  al = smask[bx + 2];
+  if (al) {
+    ah = al;
+    al &= t_px;
+    ah = ~ah;
+    ah &= es:byte[di + 2];
+    ah |= al;
+    es:byte[di + 2] = ah;
+  }
+}
+
+sub spr_paint(in: bx; clobbers: ax, bx, cx, dx, si, di, bp; ds: other; es: set)
+{
+  if (v_bmode < 2) {
+    if (vr_opts & 4) {           // CGA, no limit: the whole sprite at once
+      call cga_spr;
+      return;
+    }
+  }
+  al = s_col[bx];
+  l_col = al;
+  bx <<= 1;
+  ax = s_x[bx];
+  l_x = ax;
+  ax = s_top[bx];
+  l_top = ax;
+  ax = s_pat[bx];
+  l_pat = ax;
+  bx <<= 1;                      // BX = 4 * sprite
+  l_vis = bx;
+  al = s_h;
+  l_n = al;
+  if (v_bmode < 2) { call cga_lsetup; }
+  dx = 0;                        // line in the sprite
+  do {
+    if (vr_opts & 4) {           // no limit: the lines on screen
+      ax = l_top;
+      ax += dx;
+      al = 0;
+      if (ax < 192) { al = 0x80; }   // (a negative line is above 192 unsigned)
+    } else {
+      bx = l_vis;
+      di = dx;
+      cl = 3;
+      di >>= cl;
+      al = s_vis[bx + di];
+      cl = dl;
+      cl &= 7;
+      al <<= cl;
+    }
+    if (al & 0x80) {
+      push(dx);
+      // pattern row of this line (line / mag)
+      ax = dx;
+      if (s_mag == 2) { ax >>= 1; }
+      si = ax;                   // row 0..15
+      si &= 7;
+      cl = 3;
+      ax >>= cl;
+      ax <<= cl;                 // 0 or 8: lower half
+      si += ax;
+      si += l_pat;
+      ah = byte[si + VRAM];      // left 8 pixels
+      al = 0;
+      if (s_size == 16) {
+        al = byte[si + 16 + VRAM];   // right 8 pixels
+      }
+      // magnify: each bit twice -> 32 bits in DX:AX (leftmost = bit 31)
+      if (s_mag == 2) {
+        si = ax;
+        al = ah;
+        ah = 0;
+        ax <<= 1;
+        di = ax;
+        dx = dbl[di];            // left byte doubled
+        ax = si;
+        ah = 0;
+        ax <<= 1;
+        di = ax;
+        ax = dbl[di];            // right byte doubled
+      } else {
+        dx = ax;
+        ax = 0;
+      }
+      l_bits.w[0] = ax;
+      l_bits.w[1] = dx;
+      pop(dx);
+      push(dx);
+      ax = l_top;
+      ax += dx;
+      l_y = ax;
+      if (v_bmode < 2) {
+        call cga_lfast;
+      } else {
+        call be_line like cga_line;
+      }
+      st_lines += 1;
+      st_linesh += carry;
+      pop(dx);
+    }
+    ++dx;
+  } while (dl < s_h);
+}
+
+// which lines of each sprite are shown (four per line), then paint them
+// from the last to the first so that lower numbers end up in front
+// the attribute table -> s_top, s_x, s_pat, s_col, n_spr, s_h (no boxes)
+sub sv_parse(clobbers: ax, bx, cx, dx, si, di; ds: other)
+{
+  al = v_last[1];
+  s_size = 8;
+  if (al & 2) { s_size = 16; }
+  s_mag = 1;
+  if (al & 1) { s_mag = 2; }
+  al = s_size;
+  mul(s_mag);
+  s_h = al;
+  si = v_sat;
+  si += VRAM;
+  bx = 0;                        // 2 * sprite
+  di = 0;                        // sprite
+  do {
+    al = byte[si];               // Y
+    if (al == 0xD0) { break; }
+    ah = 0;
+    if (al >= 0xE0) {
+      ax -= 255;                 // above the top edge
+    } else {
+      ++ax;
+    }
+    s_top[bx] = ax;
+    al = byte[si + 1];           // X
+    ah = 0;
+    dl = byte[si + 3];
+    if (dl & 0x80) { ax -= 32; } // early clock
+    s_x[bx] = ax;
+    dl &= 15;
+    s_col[di] = dl;
+    al = byte[si + 2];           // pattern number
+    if (s_size == 16) { al &= 0xFC; }
+    ah = 0;
+    cl = 3;
+    ax <<= cl;
+    ax += v_spg;
+    s_pat[bx] = ax;
+    bx += 2;
+    ++di;
+    si += 4;
+  } while (di < 32);
+  ax = di;
+  n_spr = al;
+}
+
+// put back the bytes under the sprites, the last painted first
+sub sv_restore(clobbers: ax, bx, cx, dx, si, di; ds: other; es: set)
+{
+  push(ds);
+  ax = cs;
+  ds = ax;                       // DS:SI = the saved bytes, ES:DI = the screen
+  bx = svl_n;
+  bx += &sv_list;                // just past the last entry
+  forever {
+    if (bx == &sv_list) { break; }
+    bx -= 8;                     // entry: line, lines, column, bytes, -, -, buffer
+    si = cs:word[bx + 6];
+    push(bx);
+    al = cs:byte[bx];            // first line
+    al += 4;
+    ah = 0;
+    di = ax;
+    di <<= 1;
+    di = cgarow[di];
+    dl = cs:byte[bx + 2];
+    dh = 0;
+    di += dx;                    // first byte
+    dl = cs:byte[bx + 3];        // bytes a line
+    ah = cs:byte[bx + 1];        // lines
+    bx = 0x2000;
+    if (al & 1) { bx = 0xE050; }
+    do {
+      cx = dx;
+      rep_movsb;
+      di -= dx;
+      di += bx;
+      bx ^= 0xC050;
+      --ah;
+    } while (ah);
+    pop(bx);
+  }
+  pop(ds);
+  sv_on = 0;
+}
+
+// save the bytes under each sprite, then paint it, the last sprite first
+sub sv_draw(clobbers: ax, bx, cx, dx, si, di, bp; ds: other; es: set)
+{
+  svl_n = 0;
+  ax = &sv_buf;
+  sv_p = ax;
+  bl = n_spr;
+  bh = 0;
+  forever {
+    --bx;
+    if (sign) { break; }
+    if (s_col[bx]) {
+      push(bx);
+      call sv_put8;              // 8x8, whole width on screen: in one pass
+      pop(bx);
+      if (!al) {
+        push(bx);
+        call sv_save1;
+        pop(bx);
+        if (al) {
+          push(bx);
+          call spr_paint;
+          pop(bx);
+        }
+      }
+    }
+  }
+  sv_on = 1;
+  push(ds);                      // the places painted, for vr_free_cells
+  ax = cs;
+  ds = ax;
+  es = ax;
+  si = &s_top;
+  di = &ob_top;
+  cx = 32;
+  rep_movsw;
+  si = &s_x;
+  di = &ob_x;
+  cx = 32;
+  rep_movsw;
+  si = &s_col;
+  di = &ob_col;
+  cx = 16;
+  rep_movsw;
+  pop(ds);
+  al = n_spr;
+  ob_n = al;
+  al = s_h;
+  ob_h = al;
+}
+
+// sprite BX, 8x8 and all 8 pixels within the 256 columns: the 3 screen
+// bytes of each line on screen saved and painted in one pass; AL = 1 when
+// done here (0: the general way)
+sub sv_put8(in: bx; out: al; clobbers: ah, bx, cx, dx, si, di, bp; ds: other; es: set)
+{
+  if (s_h != 8) { al = 0; return; }
+  di = bx;
+  bx <<= 1;
+  ax = s_x[bx];
+  if (ax > 248) { al = 0; return; }   // (a negative X is above 248 unsigned)
+  al = s_col[di];
+  l_col = al;
+  ax = s_x[bx];
+  l_x = ax;
+  ax = s_pat[bx];
+  ax += VRAM;
+  si = ax;                       // DS:SI = the pattern bytes
+  ax = s_top[bx];
+  dx = ax;
+  dx += 8;
+  if (ax s< 0) {
+    si -= ax;
+    ax = 0;
+  }
+  if (dx s> 192) { dx = 192; }
+  if (ax s>= dx) { al = 1; return; }   // (nothing on screen: nothing to do)
+  dx -= ax;
+  sv_y = al;
+  sv_nl = dl;
+  push(si);
+  call cga_lsetup;               // colour (t_pe), first byte (l_c4), shift (l_bp)
+  pop(si);
+  bx = svl_n;                    // the entry
+  bx += &sv_list;
+  al = sv_y;
+  cs:byte[bx] = al;
+  al = sv_nl;
+  cs:byte[bx + 1] = al;
+  ax = l_c4;
+  cs:byte[bx + 2] = al;
+  cs:byte[bx + 3] = 3;
+  bp = sv_p;
+  cs:word[bx + 6] = bp;
+  svl_n += 8;
+  al = sv_y;
+  al += 4;                       // CGA line
+  ah = 0;
+  bx = ax;
+  bx <<= 1;
+  di = cgarow[bx];
+  di += l_c4;
+  dx = 0x2000;
+  if (al & 1) { dx = 0xE050; }
+  ch = t_pe;
+  cl = sv_nl;
+  do {
+    al = byte[si];               // 8 pixels -> masks of the 3 bytes
+    if (!al) {                   // (an empty line: only saved)
+      ax = es:word[di];
+      cs:word[bp] = ax;
+      al = es:byte[di + 2];
+      cs:byte[bp + 2] = al;
+    } else {
+    ah = 0;
+    ax <<= 1;
+    ax <<= 1;
+    ax += l_bp;
+    bx = ax;
+    al = es:byte[di];
+    cs:byte[bp] = al;            // saved
+    ah = smask[bx];
+    if (ah) {                    // (no pixel of the sprite in it: left as it is)
+      ah &= ch;
+      al &= smaskn[bx];
+      al |= ah;
+      es:byte[di] = al;          // painted
+    }
+    al = es:byte[di + 1];
+    cs:byte[bp + 1] = al;
+    ah = smask[bx + 1];
+    if (ah) {
+      ah &= ch;
+      al &= smaskn[bx + 1];
+      al |= ah;
+      es:byte[di + 1] = al;
+    }
+    al = es:byte[di + 2];
+    cs:byte[bp + 2] = al;
+    ah = smask[bx + 2];
+    if (ah) {
+      ah &= ch;
+      al &= smaskn[bx + 2];
+      al |= ah;
+      es:byte[di + 2] = al;
+    }
+    }
+    bp += 3;
+    ++si;
+    di += dx;
+    dx ^= 0xC050;
+    --cl;
+  } while (cl);
+  sv_p = bp;
+  al = 1;
+}
+
+// sprite BX: its rectangle on screen (lines, bytes) on the list, the bytes
+// saved; AL = 0 when nothing of it is on screen
+sub sv_save1(in: bx; out: al; clobbers: ah, bx, cx, dx, si, di; ds: other; es: set)
+{
+  bx <<= 1;
+  ax = s_top[bx];                // lines: top .. top + h - 1, within 0..191
+  dx = ax;
+  cl = s_h;
+  ch = 0;
+  dx += cx;                      // end
+  if (ax s< 0) { ax = 0; }
+  if (dx s> 192) { dx = 192; }
+  if (ax s>= dx) { al = 0; return; }
+  sv_y = al;
+  dx -= ax;
+  sv_nl = dl;
+  ax = s_x[bx];                  // bytes: (x + 32) / 4 .. (x + 32 + w - 1) / 4, within 8..71
+  ax += 32;
+  dx = ax;
+  dx += cx;
+  --dx;
+  ax >>= 1;
+  ax >>= 1;
+  dx >>= 1;
+  dx >>= 1;
+  if (ax < 8) { ax = 8; }
+  if (dx > 71) { dx = 71; }
+  if (ax > dx) { al = 0; return; }
+  sv_c = al;
+  dx -= ax;
+  ++dx;
+  sv_nb = dl;
+  bx = svl_n;                     // the entry
+  bx += &sv_list;
+  al = sv_y;
+  cs:byte[bx] = al;
+  al = sv_nl;
+  cs:byte[bx + 1] = al;
+  al = sv_c;
+  cs:byte[bx + 2] = al;
+  al = sv_nb;
+  cs:byte[bx + 3] = al;
+  ax = sv_p;
+  cs:word[bx + 6] = ax;
+  svl_n += 8;
+  // the bytes: DS:SI = screen, ES:DI = buffer
+  push(ds);
+  push(es);
+  ax = es;
+  ds = ax;
+  ax = cs;
+  es = ax;
+  di = sv_p;
+  al = sv_y;
+  al += 4;                       // CGA line
+  ah = 0;
+  bx = ax;
+  bx <<= 1;
+  si = cgarow[bx];
+  bl = sv_c;
+  bh = 0;
+  si += bx;                      // first byte
+  bx = 0x2000;                   // to the next line: odd bank, or back +80
+  if (al & 1) { bx = 0xE050; }
+  dl = sv_nb;
+  dh = 0;
+  ah = sv_nl;
+  do {
+    cx = dx;
+    rep_movsb;
+    si -= dx;
+    si += bx;
+    bx ^= 0xC050;
+    --ah;
+  } while (ah);
+  pop(es);
+  pop(ds);
+  sv_p = di;
+  al = 1;
+}
+
+sub vr_spr_draw(clobbers: ax, bx, cx, dx, si, di, bp; ds: other; es: set)
+{
+  if (!v_sprdraw) { return; }
+  v_sprdraw = 0;
+  if (sv_use) {
+    call sv_draw;
+    return;
+  }
+  // paint, last sprite first
+  bl = n_spr;
+  bh = 0;
+  forever {
+    --bx;
+    if (sign) { break; }
+    if (s_col[bx] && s_paint[bx]) {
+      push(bx);
+      call spr_paint;
+      pop(bx);
+    }
+  }
+}
+
+// ---- drawing modules ---------------------------------------------------------------
+sub be_select(in: al; out: es; clobbers: ax, bx; ds: any)
+{
+  bl = al;
+  bh = 0;
+  if (bl > 4) { bl = 0; }
+  bx <<= 1;
+  ax = vsegs[bx];
+  es = ax;
+  bx <<= 2;                      // 4 vectors of 2 bytes: x8
+  ax = vecs[bx];
+  be_clear = ax;
+  ax = vecs[bx + 2];
+  be_cell = ax;
+  ax = vecs[bx + 4];
+  be_line = ax;
+  ax = vecs[bx + 6];
+  be_tables = ax;
+}
+
+// ---- CGA 640x200 two colours or 320x200 four: both 80 bytes a line,
+// even lines at B800:0000, odd at B800:2000, two bits for each TMS pixel.
+// 320x200: the two bits are the colour (0-3, vr_map: TMS -> CGA colour).
+// 640x200: they are two dots, a dither pattern by brightness (vr_map:
+// TMS -> level 0-4), alternating with the line so that the middle levels
+// mix. Picture at TMS (0,0) = byte 8 of line 4.
+
+sub cga_rowaddr(in: al; out: di; ds: any)    // AL = screen line -> DI = its first byte, v_par
+{
+  v_par = al;
+  v_par &= 1;
+  ah = 0;
+  di = ax;
+  di <<= 1;
+  di = cgarow[di];
+}
+
+sub cga_cw(in: al; out: ax; ds: any)          // AL = TMS colour -> AX = its 2 bits, x8, on this line
+{
+  bl = al;
+  bh = 0;
+  bl = vr_map[bx];
+  if (v_bmode == 1) {
+    bl <<= 1;
+    bl += v_par;
+    bl = mono_pat[bx];
+  }
+  bx <<= 1;
+  ax = cga4w[bx];
+}
+
+sub cga_clear(in: al; clobbers: ax, bx, cx, di; ds: any; es: set)   // AL = backdrop
+{
+  bl = al;
+  v_par = 0;
+  call cga_cw;
+  di = 0;
+  cx = 4000;
+  rep_stosw;
+  v_par = 1;
+  al = bl;
+  call cga_cw;
+  di = 0x2000;
+  cx = 4000;
+  rep_stosw;
+}
+
+sub cga_tables(clobbers: ax, bx; ds: any)    // colour byte -> words for fg and bg, even and odd lines
+{
+  bx = 0;
+  do {
+    al = bl;
+    call split_col;
+    t_px = ah;                   // bg
+    push(bx);
+    bx <<= 1;
+    v_par = 0;
+    push(ax);
+    call cga_cw;
+    wtab[bx + FG0] = ax;
+    v_par = 1;
+    pop(ax);
+    push(ax);
+    call cga_cw;
+    wtab[bx + FG1] = ax;
+    al = t_px;
+    v_par = 0;
+    call cga_cw;
+    wtab[bx + BG0] = ax;
+    al = t_px;
+    v_par = 1;
+    call cga_cw;
+    wtab[bx + BG1] = ax;
+    pop(ax);
+    pop(bx);
+    ++bx;
+  } while (bx < 256);
+}
+
+sub cga_cell(clobbers: ax, bx, cx, dx, si, di, bp; ds: other; es: set)   // c_col, c_row, c_patp, c_colp, c_colstep
+{
+  bl = c_row;
+  bh = 0;
+  bx <<= 1;
+  di = crow[bx];                 // first byte of the cell row (bank 0)
+  al = c_col;
+  ah = 0;
+  ax <<= 1;
+  di += ax;
+  si = c_patp;
+  bp = c_colp;
+  cx = 4;
+  if (!c_colstep && !v_bmode) {
+    // Graphics I, 320x200: the pattern as drawn is kept in pcache; a cell
+    // that shows it is a copy of 8 words
+    bl = c_pidx;
+    bh = 0;
+    ax = bx;
+    ax <<= 1;
+    ax <<= 1;
+    ax <<= 1;
+    ax <<= 1;
+    ax += &pcache;
+    if (!pcvalid[bx]) {
+      pcvalid[bx] = 1;
+      push(di);
+      di = ax;                   // CS:DI = its cache entry
+      push(ax);
+      bl = ds:byte[bp];          // one colour byte for the whole pattern
+      bh = 0;
+      bx <<= 1;
+      dx = wtab[bx + FG0];
+      bp = wtab[bx + BG0];
+      dx ^= bp;                  // DX = fg ^ bg, BP = bg
+      loop {
+        bl = byte[si];
+        bh = 0;
+        bx <<= 1;
+        ax = dblx[bx];
+        ax &= dx;
+        ax ^= bp;
+        cs:word[di] = ax;
+        bl = byte[si + 1];
+        bh = 0;
+        bx <<= 1;
+        ax = dblx[bx];
+        ax &= dx;
+        ax ^= bp;
+        cs:word[di + 2] = ax;
+        si += 2;
+        di += 4;
+      }
+      pop(ax);
+      pop(di);
+    }
+    si = ax;
+    ax = cs:word[si];
+    es:word[di] = ax;
+    ax = cs:word[si + 2];
+    es:word[di + 0x2000] = ax;
+    ax = cs:word[si + 4];
+    es:word[di + 80] = ax;
+    ax = cs:word[si + 6];
+    es:word[di + 0x2050] = ax;
+    ax = cs:word[si + 8];
+    es:word[di + 160] = ax;
+    ax = cs:word[si + 10];
+    es:word[di + 0x20A0] = ax;
+    ax = cs:word[si + 12];
+    es:word[di + 240] = ax;
+    ax = cs:word[si + 14];
+    es:word[di + 0x20F0] = ax;
+    return;
+  }
+  loop {
+    bl = ds:byte[bp];            // even line
+    bh = 0;
+    bx <<= 1;
+    dx = wtab[bx + FG0];
+    ax = wtab[bx + BG0];
+    dx ^= ax;
+    bl = byte[si];
+    bh = 0;
+    bx <<= 1;
+    dx &= dblx[bx];
+    ax ^= dx;                    // bg ^ ((fg ^ bg) & pattern)
+    es:word[di] = ax;
+    ++si;
+    bp += c_colstep;
+    bl = ds:byte[bp];            // odd line, other bank
+    bh = 0;
+    bx <<= 1;
+    dx = wtab[bx + FG1];
+    ax = wtab[bx + BG1];
+    dx ^= ax;
+    bl = byte[si];
+    bh = 0;
+    bx <<= 1;
+    dx &= dblx[bx];
+    ax ^= dx;
+    es:word[di + 0x2000] = ax;
+    ++si;
+    bp += c_colstep;
+    di += 80;
+  }
+}
+
+// a sprite on CGA: what stays the same on its lines (colour for even and
+// odd lines, shift past the byte boundary, first column)
+sub cga_lsetup(clobbers: ax, bx; ds: any)
+{
+  v_par = 0;
+  al = l_col;
+  call cga_cw;
+  t_pe = al;
+  v_par = 1;
+  al = l_col;
+  call cga_cw;
+  t_po = al;
+  ax = l_x;                      // -32 .. 255
+  ax += 32;
+  bx = ax;
+  bx &= 3;                       // pixels past a byte boundary
+  ax >>= 1;
+  ax >>= 1;                      // screen byte + 8 (the 256 pixels start at byte 8)
+  l_c4 = ax;
+  ah = bl;
+  al = 0;
+  ax <<= 1;
+  ax <<= 1;
+  l_bp = ax;                     // shift * 1024: its part of smask
+}
+
+sub cga_line(clobbers: ax, bx, cx, dx, si, di, bp; ds: any; es: set)
+{
+  call cga_lsetup;
+  call cga_lfast;
+}
+
+// one line of the sprite set up by cga_lsetup: l_y, l_bits, l_n
+sub cga_lfast(clobbers: ax, bx, cx, dx, si, di, bp; ds: any; es: set)
+{
+  al = byte l_y[0];
+  al += 4;
+  ah = 0;
+  di = ax;
+  di <<= 1;
+  di = cgarow[di];               // DI = the line
+  bl = t_pe;
+  if (al & 1) { bl = t_po; }
+  t_px = bl;
+  // the pattern bytes, leftmost first
+  ax = l_bits.w[1];
+  g_bytes[0] = ah;
+  g_bytes[1] = al;
+  ax = l_bits.w[0];
+  g_bytes[2] = ah;
+  g_bytes[3] = al;
+  ax = l_c4;
+  si = ax;
+  si += di;                      // SI = the first byte's address
+  di = ax;                       // DI = its column, for the edges
+  bp = l_bp;
+  cl = l_n;
+  cl >>= 1;
+  cl >>= 1;
+  cl >>= 1;
+  ch = 0;                        // pattern bytes in the line
+  dx = 0;
+  do {
+    bx = dx;
+    al = g_bytes[bx];
+    if (al) {
+      ah = 0;
+      ax <<= 1;
+      ax <<= 1;
+      ax += bp;
+      bx = ax;
+      al = smask[bx];
+      if (al) {
+        if (di >= 8 && di < 72) {
+          ah = al;
+          al &= t_px;
+          ah = ~ah;
+          ah &= es:byte[si];    // one read, one write of video memory
+          ah |= al;
+          es:byte[si] = ah;
+        }
+      }
+      al = smask[bx + 1];
+      if (al) {
+        if (di >= 7 && di < 71) {
+          ah = al;
+          al &= t_px;
+          ah = ~ah;
+          ah &= es:byte[si + 1];    // one read, one write of video memory
+          ah |= al;
+          es:byte[si + 1] = ah;
+        }
+      }
+      al = smask[bx + 2];
+      if (al) {
+        if (di >= 6 && di < 70) {
+          ah = al;
+          al &= t_px;
+          ah = ~ah;
+          ah &= es:byte[si + 2];    // one read, one write of video memory
+          ah |= al;
+          es:byte[si + 2] = ah;
+        }
+      }
+    }
+    si += 2;
+    di += 2;
+    ++dx;
+  } while (dx < cx);
+}
+
+// ---- CGA 160x100, 16 colours: 80x25 text mode with two-line characters
+// (the loader sets the CRTC for 100 rows and turns blinking off), every
+// character the right half block DEh: the attribute's background colour is
+// the left dot, the foreground the right one. The TMS picture is halved
+// both ways (one dot per 2x2 pixels, the top-left one): 128x96 dots at
+// character column 8, row 2. vr_map: TMS colour -> CGA colour.
+
+sub txt_attr(in: ax; out: al; clobbers: ah; ds: any)        // AL = left TMS colour, AH = right -> AL = attribute
+{
+  bl = al;
+  bh = 0;
+  al = vr_map[bx];
+  bl = ah;
+  ah = vr_map[bx];
+  al <<= 4;
+  al |= ah;
+}
+
+sub txt_clear(in: al; clobbers: ax, cx, di; ds: any; es: set)   // AL = backdrop
+{
+  ah = al;
+  call txt_attr;
+  ah = al;
+  al = 0xDE;
+  di = 0;
+  cx = 8000;
+  rep_stosw;
+}
+
+// DI = attribute byte of character (column AL, screen row AH)
+sub txt_addr(in: ax; out: di; clobbers: ax; ds: any)
+{
+  dl = al;
+  al = ah;
+  ah = 0;
+  dh = 80;
+  mul(dh);
+  al += dl;
+  ah += 0 + carry;
+  ax <<= 1;
+  ++ax;
+  di = ax;
+}
+
+sub txt_tables(clobbers: ax, bx, dx; ds: any)   // colour byte -> CGA colours of fg and bg (low bytes)
+{
+  bx = 0;
+  do {
+    al = bl;
+    call split_col;
+    push(bx);
+    bx <<= 1;
+    push(bx);
+    bl = al;
+    bh = 0;
+    dl = vr_map[bx];
+    bl = ah;
+    dh = vr_map[bx];
+    pop(bx);
+    byte wtab[bx + FG0] = dl;
+    byte wtab[bx + BG0] = dh;
+    pop(bx);
+    ++bx;
+  } while (bx < 256);
+}
+
+sub txt_cell(clobbers: ax, bx, cx, dx, si, di, bp; ds: other; es: set)
+{
+  al = c_col;
+  al <<= 1;
+  al += 8;
+  ah = c_row;
+  ah <<= 2;
+  ah += 2;
+  call txt_addr;
+  si = c_patp;
+  bp = c_colp;
+  cx = 4;                        // TMS rows 0, 2, 4, 6 of the cell
+  loop {
+    bl = ds:byte[bp];
+    bh = 0;
+    bx <<= 1;
+    dl = byte wtab[bx + FG0];
+    dh = byte wtab[bx + BG0];
+    al = byte[si];
+    // fg (DL) or bg (DH) by the pixel's bit
+    ah = dh;
+    if (al & 0x80) { ah = dl; }
+    bl = dh;
+    if (al & 0x20) { bl = dl; }
+    ah <<= 4;
+    ah |= bl;
+    es:byte[di] = ah;
+    ah = dh;
+    if (al & 0x08) { ah = dl; }
+    bl = dh;
+    if (al & 0x02) { bl = dl; }
+    ah <<= 4;
+    ah |= bl;
+    es:byte[di + 2] = ah;
+    si += 2;
+    bp += c_colstep;
+    bp += c_colstep;
+    di += 160;
+  }
+}
+
+sub txt_line(clobbers: ax, bx, cx, dx, si, di; ds: any; es: set)
+{
+  ax = l_y;
+  if (al & 1) { return; }        // only even lines are shown
+  al >>= 1;
+  al += 2;
+  t_bits = al;                   // screen row
+  si = l_x;
+  cl = l_n;
+  ch = 0;
+  ax = l_bits.w[0];
+  dx = l_bits.w[1];
+  loop {
+    ax <<= 1;
+    rcl(dx, 1);
+    if (carry && si < 256 && !(si & 1)) {   // only even pixels are shown
+      push(ax);
+      push(cx);
+      push(dx);
+      ax = si;
+      al >>= 1;                  // dot 0..127
+      cl = al;
+      al >>= 1;
+      al += 8;
+      ah = t_bits;
+      call txt_addr;
+      bl = l_col;
+      bh = 0;
+      al = vr_map[bx];
+      if (cl & 1) {
+        es:byte[di] &= 0xF0;
+        es:byte[di] |= al;
+      } else {
+        al <<= 4;
+        es:byte[di] &= 0x0F;
+        es:byte[di] |= al;
+      }
+      pop(dx);
+      pop(cx);
+      pop(ax);
+    }
+    ++si;
+  }
+}
+
+// ---- EGA 320x200, 16 colours (mode 0Dh): four bit planes, 40 bytes a
+// line each, at A000h. vr_map: TMS colour -> EGA colour (the default
+// palette is the CGA one). Picture at byte 4 of line 4.
+// Cells: write mode 0, one plane at a time through the map mask, 8 rows a
+// plane. Sprite pixels: write mode 2 with the bit mask on the pixel (a read
+// first loads the latches with the other pixels of the byte).
+// Tables: wtab as bytes, 4 a colour byte: FFh/00h per plane, fg at FG0, bg at FG1.
+
+sub ega_tables(clobbers: ax, bx, cx, dx, si; ds: any)   // per colour byte and plane: FFh/00h for fg and bg
+{
+  bx = 0;
+  do {
+    al = bl;
+    call split_col;
+    push(bx);
+    cl = ah;
+    ah = 0;
+    si = ax;
+    dl = vr_map[si];             // fg EGA colour
+    al = cl;
+    si = ax;
+    dh = vr_map[si];             // bg EGA colour
+    bx <<= 2;                    // 4 bytes per colour byte
+    cx = 4;
+    loop {
+      al = 0;
+      dl >>= 1;
+      al -= 0 + carry;           // FFh if this plane's bit of fg is set
+      byte wtab[bx + FG0] = al;
+      al = 0;
+      dh >>= 1;
+      al -= 0 + carry;
+      byte wtab[bx + FG1] = al;
+      ++bx;
+    }
+    pop(bx);
+    ++bx;
+  } while (bx < 256);
+}
+
+sub ega_clear(in: al; clobbers: ax, bx, cx, dx, di; ds: any; es: set)   // AL = backdrop
+{
+  bl = al;
+  bh = 0;
+  bl = vr_map[bx];
+  dx = 0x3CE;
+  ax = 0x0001;                   // no set/reset
+  out(dx, ax);
+  ax = 0x0005;                   // write mode 0
+  out(dx, ax);
+  ax = 0xFF08;                   // all bits
+  out(dx, ax);
+  cx = 0;
+  do {
+    ah = 1;
+    ah <<= cl;
+    al = 2;
+    dx = 0x3C4;
+    out(dx, ax);                 // map mask: plane cl
+    al = bl;
+    al >>= cl;
+    al &= 1;
+    al = -al;                    // 00h or FFh
+    ah = al;
+    di = 0;
+    push(cx);
+    cx = 4000;
+    rep_stosw;
+    pop(cx);
+    ++cl;
+  } while (cl < 4);
+  dx = 0x3C4;
+  ax = 0x0F02;
+  out(dx, ax);
+}
+
+sub ega_cell(clobbers: ax, bx, cx, dx, si, di, bp; ds: other; es: set)
+{
+  dx = 0x3CE;
+  ax = 0x0005;
+  out(dx, ax);
+  ax = 0xFF08;
+  out(dx, ax);
+  al = c_row;
+  ah = 0;
+  cl = 3;
+  ax <<= cl;
+  ax += 4;
+  dx = 40;
+  mul(dx);
+  al += c_col;
+  ah += 0 + carry;
+  ax += 4;
+  di = ax;
+  cx = 0;                        // plane
+  do {
+    ah = 1;
+    ah <<= cl;
+    al = 2;
+    dx = 0x3C4;
+    out(dx, ax);
+    si = c_patp;
+    bp = c_colp;
+    push(di);
+    dx = 8;
+    do {
+      bl = ds:byte[bp];
+      bh = 0;
+      bx <<= 2;
+      bx += cx;
+      al = byte wtab[bx + FG0];
+      ah = byte wtab[bx + FG1];
+      al ^= ah;                  // byte = bg ^ ((fg ^ bg) & pattern)
+      al &= byte[si];
+      al ^= ah;
+      es:byte[di] = al;
+      ++si;
+      bp += c_colstep;
+      di += 40;
+    } while (--dx);
+    pop(di);
+    ++cx;
+  } while (cx < 4);
+  dx = 0x3C4;
+  ax = 0x0F02;
+  out(dx, ax);
+}
+
+sub ega_line(clobbers: ax, bx, cx, dx, si, di; ds: any; es: set)
+{
+  dx = 0x3CE;
+  ax = 0x0205;                   // write mode 2
+  out(dx, ax);
+  ax = l_y;
+  ax += 4;
+  dx = 40;
+  mul(dx);
+  ax += 4;
+  di = ax;
+  bl = l_col;
+  bh = 0;
+  bl = vr_map[bx];
+  t_px = bl;
+  si = l_x;
+  cl = l_n;
+  ch = 0;
+  loop {
+    l_bits.w[0] <<= 1;
+    rcl(l_bits.w[1], 1);
+    if (carry && si < 256) {
+      push(cx);
+      cx = si;
+      cl &= 7;
+      ah = 0x80;
+      ah >>= cl;
+      al = 8;
+      dx = 0x3CE;
+      out(dx, ax);               // bit mask: this pixel
+      bx = si;
+      cl = 3;
+      bx >>= cl;
+      al = es:byte[bx + di];     // latches
+      al = t_px;
+      es:byte[bx + di] = al;
+      pop(cx);
+    }
+    ++si;
+  }
+  dx = 0x3CE;
+  ax = 0xFF08;
+  out(dx, ax);
+  ax = 0x0005;
+  out(dx, ax);
+}
+
+// ---- VGA 320x200, 256 colours: one byte per pixel, the TMS colours as
+// they are (the loader sets DAC entries 0-15 to the TMS9918 palette);
+// picture at (32,4); backdrop all around
+
+sub vga_clear(in: al; clobbers: ax, cx, di; ds: any; es: set)   // AL = backdrop
+{
+  ah = al;
+  di = 0;
+  cx = 32000;
+  rep_stosw;
+}
+
+sub vga_tables(clobbers: ax, bx, cx, dx; ds: any)   // colour byte -> fg, bg bytes doubled into words
+{
+  bx = 0;
+  do {
+    al = bl;
+    call split_col;
+    dl = al;
+    dh = al;
+    cl = ah;
+    ch = ah;
+    push(bx);
+    bx <<= 1;
+    wtab[bx + FG0] = dx;
+    wtab[bx + BG0] = cx;
+    pop(bx);
+    ++bx;
+  } while (bx < 256);
+}
+
+sub vga_cell(clobbers: ax, bx, cx, dx, si, di, bp; ds: other; es: set)   // c_col, c_row, c_patp, c_colp, c_colstep
+{
+  al = c_row;
+  ah = 0;
+  cl = 3;
+  ax <<= cl;
+  ax += 4;
+  dx = 320;
+  mul(dx);
+  di = ax;
+  al = c_col;
+  ah = 0;
+  cl = 3;
+  ax <<= cl;
+  di += ax;
+  di += 32;
+  si = c_patp;
+  bp = c_colp;
+  cx = 8;
+  loop {
+    push(cx);
+    bl = ds:byte[bp];
+    bh = 0;
+    bx <<= 1;
+    dx = wtab[bx + FG0];
+    cx = wtab[bx + BG0];
+    dx ^= cx;                    // fg ^ bg
+    bl = byte[si];
+    bh = 0;
+    bx <<= 3;
+    ax = word expb[bx];          // pixel = bg ^ ((fg ^ bg) & bit)
+    ax &= dx;
+    ax ^= cx;
+    stosw;
+    ax = word expb[bx + 2];
+    ax &= dx;
+    ax ^= cx;
+    stosw;
+    ax = word expb[bx + 4];
+    ax &= dx;
+    ax ^= cx;
+    stosw;
+    ax = word expb[bx + 6];
+    ax &= dx;
+    ax ^= cx;
+    stosw;
+    di += 312;
+    ++si;
+    bp += c_colstep;
+    pop(cx);
+  }
+}
+
+sub vga_line(clobbers: ax, bx, cx, dx, si, di, bp; ds: any; es: set)   // l_y, l_x, l_bits (leftmost = bit 31), l_n, l_col
+{
+  ax = l_y;
+  ax += 4;
+  dx = 320;
+  mul(dx);
+  di = ax;
+  di += 32;
+  si = l_x;
+  ax = l_bits.w[0];
+  dx = l_bits.w[1];
+  cl = l_n;
+  ch = 0;
+  bl = l_col;
+  loop {
+    ax <<= 1;
+    rcl(dx, 1);
+    if (carry && si < 256) {     // off the picture (negative too)
+      bp = si;
+      es:byte[bp + di] = bl;
+    }
+    ++si;
+  }
+}

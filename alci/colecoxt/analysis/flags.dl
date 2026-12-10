@@ -1,0 +1,132 @@
+// ColecoXT: Z80 flag liveness for static translation to 8086.
+//
+// A flag value written by an instruction is "dead" when no path from
+// that instruction reads it before another instruction overwrites it.
+// The translator can then skip computing or saving it.
+//
+// Interrupts (the Coleco NMI) are delivered only at points where the
+// translated code has every flag materialised, so they add no edges
+// here; the test bench checks that the NMI handler preserves F.
+
+.type Addr <: number
+.type Flag <: symbol
+
+.decl flag(f: Flag)
+flag("S"). flag("Z"). flag("H"). flag("P"). flag("N"). flag("C").
+
+.decl insn(a: Addr)                 .input insn
+.decl use(a: Addr, f: Flag)         .input use
+.decl def(a: Addr, f: Flag)         .input def
+.decl flow(a: Addr, b: Addr)        .input flow        // liveness edges except returns
+.decl intra(a: Addr, b: Addr)       .input intra       // same-function edges (call steps over)
+.decl call(c: Addr, t: Addr)        .input call
+.decl fallthrough(c: Addr, n: Addr) .input fallthrough
+.decl is_ret(a: Addr)               .input is_ret
+.decl unknown_out(a: Addr)          .input unknown_out // successors not known statically
+.decl saved(push: Addr, pop: Addr)  .input saved       // PUSH AF restored by this POP AF
+.decl is_retn(a: Addr)              .input is_retn     // RETN/RETI
+
+// --- functions and where their returns go -------------------------
+.decl func(f: Addr)
+func(f) :- call(_, f).
+
+.decl in_func(f: Addr, a: Addr)
+in_func(f, f) :- func(f).
+in_func(f, b) :- in_func(f, a), intra(a, b).
+
+.decl retsite(r: Addr, n: Addr)     .output retsite
+retsite(r, n) :- is_ret(r), in_func(f, r), call(c, f), fallthrough(c, n).
+
+.decl has_func(a: Addr)
+has_func(a) :- in_func(_, a).
+
+.decl orphan_ret(a: Addr)           .output orphan_ret
+orphan_ret(r) :- is_ret(r), !has_func(r), !is_retn(r).
+// An NMI handler's RETN outside any called function returns to the
+// interrupted code. NMIs are delivered only at safe points where no flag
+// is live (see safe_point), so nothing is live after such a RETN.
+
+// --- liveness ------------------------------------------------------
+.decl edge(a: Addr, b: Addr)
+edge(a, b) :- flow(a, b).
+edge(r, n) :- retsite(r, n).
+// the NMI also wakes a HALT, where flags may still be live: the handler's
+// RETN can go back to any HALT continuation
+.decl halt_next(a: Addr)            .input halt_next
+edge(r, n) :- is_retn(r), !has_func(r), halt_next(n).
+
+.decl live_in(a: Addr, f: Flag)
+.decl live_out(a: Addr, f: Flag)      .output live_out
+live_in(a, f)  :- use(a, f).
+// a PUSH AF paired with its POP AF: the saved copy matters only if the
+// restored flags are read after the pop
+live_in(p, f)  :- saved(p, q), live_out(q, f).
+live_in(a, f)  :- live_out(a, f), !def(a, f).
+live_out(a, f) :- edge(a, b), live_in(b, f).
+live_out(a, f) :- unknown_out(a), flag(f).
+live_out(a, f) :- orphan_ret(a), flag(f).
+
+.decl live_any(a: Addr)
+live_any(a) :- live_in(a, _).
+.decl safe_point(a: Addr)           .output safe_point
+safe_point(a) :- insn(a), !live_any(a).
+
+.decl dead(a: Addr, f: Flag)        .output dead
+dead(a, f) :- def(a, f), !live_out(a, f).
+
+.decl needed(a: Addr, f: Flag)      .output needed
+needed(a, f) :- def(a, f), live_out(a, f).
+
+// --- exact liveness, used by the translator -------------------------
+// Same as above, but the approximate part of an F image saved by an
+// unpaired PUSH AF (H, P, N; see img_use) does not count as a read.
+.decl img_use(a: Addr, f: Flag)     .input img_use
+.decl live_in_x(a: Addr, f: Flag)   .output live_in_x
+.decl live_out_x(a: Addr, f: Flag)  .output live_out_x
+live_in_x(a, f)  :- use(a, f), !img_use(a, f).
+live_in_x(p, f)  :- saved(p, q), live_out_x(q, f).
+live_in_x(a, f)  :- live_out_x(a, f), !def(a, f).
+live_out_x(a, f) :- edge(a, b), live_in_x(b, f).
+// where control goes somewhere unknown, S Z C must be exact; H P N are
+// carried in an F image at best
+live_out_x(a, f) :- unknown_out(a), exact_flag(f).
+live_out_x(a, f) :- orphan_ret(a), exact_flag(f).
+.decl exact_flag(f: Flag)
+exact_flag("S"). exact_flag("Z"). exact_flag("C").
+
+// --- where the F byte comes from ------------------------------------------
+// After POP AF, F holds whatever was on the stack, possibly data such as
+// half of a return address. If a PUSH AF can only see such a raw F, the
+// translator must push the exact byte instead of rebuilding it from the
+// 8086 flags. EX AF,AF' counts as a computed source (its F goes through
+// LAHF/SAHF).
+.decl popaf(a: Addr)                .input popaf
+.decl pushaf(a: Addr)               .input pushaf
+.decl exaf(a: Addr)                 .input exaf
+.decl fdef(a: Addr)
+fdef(a) :- def(a, _).
+fdef(a) :- exaf(a).
+.decl f_raw(a: Addr)
+.decl f_cmp(a: Addr)
+f_raw(b) :- edge(a, b), popaf(a).
+f_raw(b) :- edge(a, b), f_raw(a), !fdef(a).
+f_cmp(b) :- edge(a, b), fdef(a), !popaf(a).
+f_cmp(b) :- edge(a, b), f_cmp(a), !fdef(a).
+.decl push_raw(a: Addr)             .output push_raw
+.decl push_mixed(a: Addr)           .output push_mixed
+push_raw(p)   :- pushaf(p), f_raw(p), !f_cmp(p).
+push_mixed(p) :- pushaf(p), f_raw(p), f_cmp(p).
+
+// --- what P/V and N mean where they are read ---------------------------
+// P/V is parity after logic ops and overflow after arithmetic; the 8086
+// keeps them in two different flags (PF, OF). N decides DAA vs DAS.
+.decl pdef(a: Addr, k: symbol)      .input pdef
+.decl ndef(a: Addr, k: symbol)      .input ndef
+.decl p_reach(a: Addr, k: symbol)   .output p_reach
+.decl n_reach(a: Addr, k: symbol)   .output n_reach
+p_reach(b, k) :- edge(a, b), pdef(a, k).
+p_reach(b, k) :- edge(a, b), p_reach(a, k), !def(a, "P").
+p_reach(b, "oth") :- edge(a, b), exaf(a).
+n_reach(b, k) :- edge(a, b), ndef(a, k).
+n_reach(b, k) :- edge(a, b), n_reach(a, k), !def(a, "N").
+n_reach(b, "oth") :- edge(a, b), exaf(a).
