@@ -1782,7 +1782,8 @@ put8(short x, unsigned short y, unsigned char b)
    byte at a time and ORed into the canvas row at the bit it starts on;
    the row's address worked out once (no multiply per byte, which on the
    8088 costs more than the drawing) */
-static unsigned short g_sseg, g_dseg;    /* glyph1's segments, for its assembly */
+static unsigned short g_sseg, g_dseg;    /* glyph1's segments, for its assembly, */
+static unsigned short g_rows, g_stride, g_wc;   /* and the rows, their steps */
 /* the 8 bits of a strip row from bit b on */
 static unsigned char
 src8(const unsigned char __far *row, unsigned short b)
@@ -1861,43 +1862,37 @@ glyph1(struct fset *f, unsigned char sty, short x, short y, unsigned char c,
       soff += r * stride;
       doff += (unsigned short)(y + r) * wc;
     }
-    for(; r < n; ++r, soff += stride, doff += wc) {
-      unsigned short yy = y + r, di, si, cnt, hit;
-      di = doff;
-      si = soff;
-      cnt = ((unsigned short)lm << 8) | nb;
-      hit = 0;
-      if((o & 7) == 0) {                /* (the letter from a byte's start: one shift) */
-        __asm__ volatile ("push %%ds\n\tpush %%es\n\tmov %[ds_],%%es\n\tmov %[ss],%%ds\n\tcld\n"
-                          "1:\tlodsb\n\t"
-                          "cmp $1,%%bl\n\tjne 2f\n\tand %%bh,%%al\n"
-                          "2:\ttest %%al,%%al\n\tjz 3f\n\tmov %%al,%%ah\n\tmov $0,%%al\n\t"
-                          "shr %%cl,%%ax\n\t"
-                          "or %%ah,%%es:(%%di)\n\tor %%al,%%es:1(%%di)\n\t"
-                          "mov %%di,%%dx\n\tinc %%dx\n"
-                          "3:\tinc %%di\n\tdec %%bl\n\tjnz 1b\n\tpop %%es\n\tpop %%ds"
-                          : "+S" (si), "+D" (di), "+b" (cnt), "+d" (hit)
-                          : "c" ((unsigned short)(x & 7)), [ss] "m" (g_sseg), [ds_] "m" (g_dseg)
-                          : "ax", "memory", "cc");
-      } else
-      __asm__ volatile ("push %%ds\n\tpush %%es\n\tmov %[ds_],%%es\n\tmov %[ss],%%ds\n\tcld\n"
+    {                                   /* all its rows in one go: the source */
+      unsigned short di = doff, si = soff, cnt = ((unsigned short)lm << 8) | nb;
+      unsigned short hit = g_dseg, sg = g_sseg;    /* row and the canvas row moved */
+      g_rows = n - r;                   /* on by stride and wc (kept on the */
+      g_stride = stride;                /* stack, as DS is the strip's) */
+      g_wc = wc;
+      __asm__ volatile ("push %%bp\n\tpush %%ds\n\tpush %%es\n\t"
+                        "pushw %[rows]\n\tpushw %[wcv]\n\tpushw %[str]\n\tmov %%sp,%%bp\n\t"
+                        "mov %%dx,%%es\n\tmov %%ax,%%ds\n\txor %%dx,%%dx\n\tcld\n"
+                        "0:\tpush %%si\n\tpush %%di\n\tpush %%bx\n"
                         "1:\tlodsw\n\tdec %%si\n\txchg %%al,%%ah\n\tshl %%cl,%%ax\n\t"
                         "cmp $1,%%bl\n\tjne 2f\n\tand %%bh,%%ah\n"
                         "2:\ttest %%ah,%%ah\n\tjz 3f\n\tmov $0,%%al\n\t"
                         "xchg %%cl,%%ch\n\tshr %%cl,%%ax\n\txchg %%cl,%%ch\n\t"
-                        "or %%ah,%%es:(%%di)\n\tor %%al,%%es:1(%%di)\n\t"
-                        "mov %%di,%%dx\n\tinc %%dx\n"
-                        "3:\tinc %%di\n\tdec %%bl\n\tjnz 1b\n\tpop %%es\n\tpop %%ds"
-                        : "+S" (si), "+D" (di), "+b" (cnt), "+d" (hit)
-                        : "c" (sh), [ss] "m" (g_sseg), [ds_] "m" (g_dseg)
-                        : "ax", "memory", "cc");
-      if(hit) {
-        last = (unsigned char)(hit - 1 - doff + xb + 2);
+                        "or %%ah,%%es:(%%di)\n\tor %%al,%%es:1(%%di)\n\tmov $1,%%dl\n"
+                        "3:\tinc %%di\n\tdec %%bl\n\tjnz 1b\n\t"
+                        "pop %%bx\n\tpop %%di\n\tpop %%si\n\t"
+                        "add 0(%%bp),%%si\n\tadd 2(%%bp),%%di\n\tdecw 4(%%bp)\n\tjnz 0b\n\t"
+                        "add $6,%%sp\n\tpop %%es\n\tpop %%ds\n\tpop %%bp"
+                        : "+S" (si), "+D" (di), "+b" (cnt), "+d" (hit), "+a" (sg)
+                        : "c" (sh), [rows] "m" (g_rows), [wcv] "m" (g_wc), [str] "m" (g_stride)
+                        : "memory", "cc");
+      if(hit) {                         /* inked: as far as the letter goes, */
+        last = xb + nb + 1;             /* in each of its rows (a bound) */
         if(last > wc) {
           last = wc;
         }
-        if(ink[yy] < last) {
-          ink[yy] = last;
+        for(; r < n; ++r) {
+          if(ink[y + r] < last) {
+            ink[y + r] = last;
+          }
         }
       }
     }
@@ -3822,11 +3817,22 @@ tword(unsigned short x, const char *t)
   for(; *t; ++t, x += 7) {
     unsigned char c = (unsigned char)*t;
     const unsigned char *g = font_bar[(c < 32 || c >= 128 ? '?' : c) - 32];
-    for(r = 1; r < 8; ++r) {
-      for(b = 0; b < 8; ++b) {
-        if(g[r] & (0x80 >> b)) {
-          tpix(x + b, TB_Y + r);
+    unsigned short o = (x >> 3) * ch + TB_Y;
+    unsigned char s = x & 7;
+    if(x + 8 > pw) {                    /* (at the right edge: a pixel at a time) */
+      for(r = 1; r < 8; ++r) {
+        for(b = 0; b < 8; ++b) {
+          if(g[r] & (0x80 >> b)) {
+            tpix(x + b, TB_Y + r);
+          }
         }
+      }
+      continue;
+    }
+    for(r = 1; r < 8 && TB_Y + r < ch; ++r) {   /* a row a byte at a time */
+      tb[o + r] |= g[r] >> s;
+      if(s) {
+        tb[o + ch + r] |= (unsigned char)(g[r] << (8 - s));
       }
     }
   }
@@ -3893,9 +3899,7 @@ tb_draw(void)
   }
   tb_sty = st;
   tb_al = al;
-  for(i = 0; i < (unsigned short)wc * ch; ++i) {
-    tb[i] = 0;
-  }
+  fzero(tb, (unsigned short)wc * ch);
   for(i = 0; i < 3; ++i) {
     tbx[T_FILE + i] = x;
     x = tdots(tword(x, words[i]) + 3);

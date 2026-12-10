@@ -679,3 +679,6 @@
 - Alci Write: letters drawn with less work per pixel row (the row's
   address moved on instead of multiplied; doubled letters from a byte's
   start): Enter 304 -> 224 ms, Backspace 924 -> 844 ms on the XT.
+- Alci Write: a letter's rows drawn in one assembly block; the button
+  bar's words a byte at a time (page down with keys close 2.0 -> 1.5 s,
+  first letter typed 364 -> 204 ms on the XT).

@@ -1178,6 +1178,14 @@ far.
   has no .wp2 start each at a byte, so their rows need one shift instead
   of two. Page down with keys 2 s apart 2.2 -> 2.0 s, Enter 304 -> 224 ms,
   Backspace 924 -> 844 ms; the screens the same as before, byte for byte.
+- Then all of a letter's rows in one assembly block (the strip and canvas
+  rows moved on by their strides kept on the stack, DS being the
+  strip's); the rows it inked marked as far as the letter goes, a bound
+  as `ink` asks. The button bar's words drawn a row byte at a time
+  instead of a pixel at a time (the bar is drawn again when the text is
+  first changed, or the page or style changes). On the XT: page down
+  with keys 2 s apart 2.0 -> 1.5 s, page up 3.0 -> 2.8 s, Backspace 844
+  -> 744 ms, the first letter typed 364 -> 204 ms; the screens the same.
 
 ## 4. Licences
 
