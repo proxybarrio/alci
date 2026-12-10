@@ -1,7 +1,8 @@
 Alci 720K set, disk @DISK@. This disk does not boot.
-Disk 2: the desktops for the other screens (VGA, EGA, MCGA, Hercules,
-Tandy, AT&T, Toshiba T1200, CGA in 4 colours) and the smaller programs of
-the 1.44M image that are not on disk 1. Disk 3: the other programs.
+Disk 2 Desktop: the desktops for the other screens (VGA, EGA, MCGA,
+Hercules, Tandy, AT&T, Toshiba T1200, CGA in 4 colours), Alci Write and
+its fonts. Disk 3 Tools: the programs of the 1.44M image that are not on
+disk 1.
 With two drives: mount -o ro /dev/fd1 /mnt   then   . /mnt/setup
                  (then desk, or a program, by its name)
 With a hard disk: mount -o ro /dev/fd0 /mnt   then   sh /mnt/install-hd

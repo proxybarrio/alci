@@ -3,7 +3,8 @@
 Status: approved by the maintainer 2026-12-01 (section 10). No code yet.
 
 For machines without a hard disk, Alci comes on several floppies: disk 1
-(boots, the core system), disk 2 and disk 3 (more programs), and the
+(boots, the core system), disk 2 Desktop (the desktops for the other
+screens, Alci Write and its fonts), disk 3 Tools (the other programs), and the
 user's own document disks. Today the system cannot tell one floppy from
 another. It cannot ask for the disk a program lives on. If a disk is
 swapped at the wrong moment it can write blocks of one disk onto
@@ -75,13 +76,13 @@ disk by name with a dialog, and copies between disks on one drive with
 swaps guided by the system. Ideas only (see the `RELATED.md` rules).
 
 **ept** (package tool for ELKS, MIT). With a network, a program that is
-not on disk 1 can be downloaded instead of asking for disk 2. It may
+not on disk 1 can be downloaded instead of asking for disk 3. It may
 arrive through the upstream merge, so the catalogue below should use the
 same program names and not duplicate it.
 
 What Alci takes from these:
 - disks identified by name and a unique number;
-- a request by name ("insert disk 2 Tools") instead of an error;
+- a request by name ("insert disk 3 Tools") instead of an error;
 - paths that name the disk;
 - the same names working on a hard disk;
 - the DOS rule that a disk idle for 2 seconds may have been changed.
@@ -94,10 +95,10 @@ Every Alci floppy carries a label:
 |---|---|---|
 | magic | 4 | `ALCI` |
 | version | 1 | 1 |
-| kind | 1 | system (disk 1), programs (disks 2, 3...), documents (Personal Storage) |
+| kind | 1 | system (disk 1), programs (disks 2, 3...: desktop and tools), documents (Personal Storage) |
 | set | 1 | number in its set: 1, 2, 3 for the release, n for Personal Storage n |
 | serial | 4 | unique number, chosen when the label is written (time plus a counter) |
-| name | 24 | readable name: `Alci 0.3 disk 2 Tools`, `Personal Storage 3` |
+| name | 24 | readable name: `Alci 0.3 disk 3 Tools`, `Personal Storage 3` |
 
 Where the label goes depends on the format:
 
@@ -167,11 +168,11 @@ When the shell cannot find a command, before printing "not found" it
 looks the name up in the catalogue:
 
 - with **two drives**, and the right disk in drive B: the program runs
-  from there (disk 2 is on `PATH` via `/disks/2`, see below);
-- with **one drive**: "tar is on disk 2 Tools: insert it and press
+  from there (disk 3 is on `PATH` via `/disks/3`, see below);
+- with **one drive**: "tar is on disk 3 Tools: insert it and press
   Enter". The program is loaded into memory, then disk 1 is asked for
   again before it runs (section 7);
-- **with a network and ept**: "tar is on disk 2, or can be downloaded:
+- **with a network and ept**: "tar is on disk 3, or can be downloaded:
   ept install tar".
 
 This lives in `ash` (a few hundred bytes) and works for any program that
@@ -215,7 +216,7 @@ requesters.
   disk is in use.
 
 **On a hard disk.** The same paths are folders (`/disks/2` holds the
-programs of disk 2, `/disks/ps1` a folder of documents). Programs and
+programs of disk 3, `/disks/ps1` a folder of documents). Programs and
 scripts work unchanged.
 
 ## 7. One drive and two drives
@@ -239,7 +240,7 @@ Design:
    1 "away".
 2. While disk 1 is away, any access to it puts the process to sleep with
    a request "insert disk 1". It is not an error, and there is no panic.
-3. Programs started from disk 2 are read completely into memory before
+3. Programs started from disk 2 or 3 are read completely into memory before
    disk 1 is asked for again (the text cache of F4b already keeps them).
 4. The agent and the shell must be in memory and must not need disk 1 to
    ask. The agent keeps its messages in memory and opens the console at
@@ -316,7 +317,15 @@ kernel change.
 ## 10. Decisions (2026-12-01)
 
 1. Disk names of the release set: "Alci 0.3 disk 1 System", "disk 2
-   Tools", "disk 3 Network".
+   Desktop", "disk 3 Tools". Changed 2026-12-10 from "disk 2 Tools",
+   "disk 3 Network": Alci Write grew and the build put every program on
+   disk 3, so disk 2 holds the desktops for the other screens, Alci Write
+   and its fonts. The disk the desktop needs stays in drive B, and its free
+   room is kept for Alci Write. The network programs beyond disk 1 (the SSH
+   client, E8) go on disk 3 while it has room, on a disk 4 Network after.
+   The build (`mkextra.sh`) puts every program not on disk 1 on disk 3 and
+   stops when they do not fit: moving programs to another disk is a change
+   written here first.
 2. Background writes: option A (on the way back to a program, with the
    track grouping of B2).
 3. Low-level formatting: a `format` command with one type per filesystem

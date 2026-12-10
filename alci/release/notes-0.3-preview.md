@@ -15,8 +15,8 @@
 | --- | --- | --- |
 | `alci-0.3-preview-fd360.img` | 5.25" 360K drives (PC, XT) | none (no room) |
 | `alci-0.3-preview-fd720-disk1.img` | 3.5" 720K drives (XT, Toshiba T1200, laptops) | `desk`, CGA; Alci Write comes with disk 2 |
-| `alci-0.3-preview-fd720-disk2.img` | Second 720K disk, not bootable, see below | every other screen type (T1200, CGA four colours, EGA, VGA, MCGA, Hercules, Tandy, AT&T, monochrome EGA and VGA) and Alci Write; the smaller programs of the 1.44M image that are not on disk 1 |
-| `alci-0.3-preview-fd720-disk3.img` | Third 720K disk, not bootable | the other programs of the 1.44M image |
+| `alci-0.3-preview-fd720-disk2.img` | Second 720K disk, Desktop, not bootable, see below | every other screen type (T1200, CGA four colours, EGA, VGA, MCGA, Hercules, Tandy, AT&T, monochrome EGA and VGA), Alci Write with Alci Sans and Alci Serif |
+| `alci-0.3-preview-fd720-disk3.img` | Third 720K disk, Tools, not bootable | none: the programs of the 1.44M image that are not on disk 1 |
 | `alci-0.3-preview-fd720-256k.img` | 720K for machines with 256-320 KB of memory: a kernel without networking and FAT; the editor is `kilo` (runs in place of the shell: after Ctrl-Q, log in again); `dos` for DOS disks | none |
 | `alci-0.3-preview-fd360-256k.img` | The same for 360K drives (the first PCs and XTs), with `tetris` but without `matrix` | none |
 | `alci-0.3-preview-fd1200.img` | 5.25" 1.2M drives (AT) | `desk`, CGA |
@@ -25,7 +25,7 @@
 
 When the program for the screen is not found, `desk` starts one the card can also show (EGA on VGA, CGA on the other colour screens). Every bootable floppy keeps free room for `/tmp` and your files (at least 20 KB and 16 files on 720K disk 1, 16 KB on the 1.2M, 12 KB on the 1.44M so that the VGA desktop fits). The desktop programs are packed like the other programs on the disks (LZSA1, decoded as they load): the desktop starts in 5.0 s from the 720K floppy on the XT. The icons are read at start from `/lib/ctk/any.lib` too, as Contiki on the C64 read its programs' descriptions from disk. All images boot the same system on 8088, 8086, V20, 286 and 386 machines. Log in as `root` (no password).
 
-**720K disks 2 and 3.** With two drives: boot disk 1 in A, put disk 2 (or 3) in B, then `mount -o ro /dev/fd1 /mnt` and `. /mnt/setup`; after that `desk` finds the desktop for the screen on disk 2, and every desktop takes its programs and icons from `/mnt/lib/ctk`, Alci Write included. A 1.44M drive reads these disks too. On a system installed on a hard disk: `sh /mnt/install-hd` copies a disk's programs there. With a single drive, do not swap disks while the system runs: safe disk swapping comes in a later release.
+**720K disks 2 and 3.** With two drives: boot disk 1 in A, put disk 2 (or 3) in B, then `mount -o ro /dev/fd1 /mnt` and `. /mnt/setup`; after that `desk` finds the desktop for the screen on disk 2, and every desktop takes its programs and icons from `/mnt/lib/ctk`, Alci Write included. A 1.44M drive reads these disks too. On a system installed on a hard disk: `sh /mnt/install-hd` copies a disk's programs there (disk 2 also brings Alci Write and the other desktops). With a single drive, do not swap disks while the system runs: safe disk swapping comes in a later release.
 
 **ELKSWeb** (graphical web browser by l00nix and contributors, GPL), hard disk image only, built from its source at a fixed revision (attached as `elksweb-source-*.tar.gz`). With the network up it needs about 190 KB of free memory in large pieces: start it from a login shell with nothing else running.
 
@@ -46,7 +46,7 @@ Measured on the same configuration (details in [`alci/RESULTS.md`](https://githu
 - `nofat` in `/bootopts` gives back the FAT code at boot (7 KB more memory); DOS disks then cannot be mounted ("No such device"), but the small `dos` program (4 KB, on 720K disk 1) still reads and writes them: `dos ls a:`, `dos get a:FILE.TXT`, `dos put file a:`, `dos rm a:FILE.TXT` (`b:` for the second drive).
 - No safe floppy swapping yet (see disks 2 and 3 above).
 - On the 720K set Alci Write comes with disk 2 (set up in drive B as above), with Alci Sans and Alci Serif; all its fonts are on the hard disk image. On the 1.2M and 1.44M floppies it writes with the desktop's own font.
-- To make room for the desktop and Alci Write, the 1.2M and 1.44M images leave out four games (`ttyclock`, `invaders`, `sl`, `ttypong`); they are on the 720K disks and the hard disk image.
+- To make room for the desktop and Alci Write, the 1.2M and 1.44M images leave out four games (`ttyclock`, `invaders`, `sl`, `ttypong`); they are on 720K disk 3 and the hard disk image.
 
 ## Source and licence
 

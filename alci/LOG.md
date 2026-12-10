@@ -685,3 +685,10 @@
 - Alci Write: lines that only moved are moved in video memory and each run
   of lines drawn is shown at once (desktop: `ctk_gfx_bitmap_now`); first
   change on the screen after a Backspace 744 -> 344 ms on the XT.
+- 720K set: disk 2 Desktop (the desktops for the other screens, Alci
+  Write and its fonts), disk 3 Tools (every program of the 1.44M image
+  not on disk 1). The build had moved the last two small programs off
+  disk 2 as Alci Write grew; the layout is now fixed by the build, which
+  stops when the programs do not fit on disk 3 instead of moving them by
+  size. Disk names and every reference updated (`docs/disks.md` section
+  10, README of the extra disks, release notes, tasks). Disk 1 unchanged.

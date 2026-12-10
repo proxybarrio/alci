@@ -4,7 +4,9 @@
 #   floppies (360K, 720K disks 1 to 3, 1.2M, 1.44M) with alci/elks.config;
 #   the Contiki desktop (desk and one program per screen type, packed
 #   with LZSA1) on every image but the 360K: the CGA one on 720K disk 1,
-#   the others on disk 2, as many as fit on the larger floppies;
+#   the others on 720K disk 2 Desktop with Alci Write and its fonts (the
+#   programs not on disk 1 on disk 3 Tools, alci/docs/disks.md), as many
+#   as fit on the larger floppies;
 #   720K for 256 KB machines (alci/elks.config without sockets, network
 #   drivers, FAT and XMS, with CONFIG_EXEC_LOWMEM; kilo started with exec);
 #   32 MB hard disk (MBR) with the same kernel and ELKSWeb (Bobcat and
@@ -132,7 +134,7 @@ desktop() {   # desktop <image> <must|fit> <own|all> <KB kept free> <program>...
     # asks for them with the binaries; the About window points here)
     has $img /lib/ctk/CREDITS || $MFS $img cp alci/contiki/CREDITS /lib/ctk/CREDITS > /dev/null
   fi
-  [ -z "$put" ] || has $img /bin || $MFS $img mkdir /bin > /dev/null   # (disk 2 may hold no program)
+  [ -z "$put" ] || has $img /bin || $MFS $img mkdir /bin > /dev/null   # (disk 2 has no /bin before its desktops)
   for f in $put; do
     $MFS $img cp $CTK/$f /bin/$f > /dev/null; echo "  $(basename $img): $f"
   done
@@ -141,10 +143,14 @@ fonts() {     # fonts <image> <KB kept free> <font>...: the word processor's
   # fonts (alci/contiki/fonts: from FreeGEOS, and drawn from the Liberation
   # fonts) next to any.lib while they fit with that room kept; without
   # them it draws with its built-in font
-  local img=$1 keep=$2 f free lic to need
+  local img=$1 keep=$2 f free lic to need seen=" "
   shift 2
   has $img /lib/ctk || return 0
   for f in "$@"; do
+    # each font once (a list may name the ones wanted first again)
+    case "$seen" in *" $f "*) continue ;; esac
+    seen="$seen$f "
+    has $img /lib/ctk/$f && continue
     # each font brings the licence it comes under, once
     case $f in
     alci*) lic=alci/contiki/fonts/LICENSE-OFL-1.1.txt; to=/lib/ctk/ofl.txt ;;
@@ -169,12 +175,11 @@ FONTS="universi.wpf berkeley.wpf esquire.wpf bison.wpf alcisans.wpf alciserf.wpf
 WIDE="alcisans.wp2 alciserf.wp2 alcimono.wp2 universi.wp2 berkeley.wp2 esquire.wp2 bison.wp2
   alcisans.wp5 alciserf.wp5 alcimono.wp5"
 DISK2="ctk-t1200 ctk-cga4 ctk-ega ctk-vga ctk-herc ctk-mcga ctk-tandy ctk-tandy4 ctk-att ctk-ega2 ctk-vga2"
-# disk 2 keeps room for Alci Write's Alci Sans and Alci Serif too (the
-# programs that do not fit go to disk 3)
-DISK2_FONTS=$(( $(kbytes alci/contiki/fonts/alcisans.wpf alci/contiki/fonts/alciserf.wpf alci/contiki/fonts/LICENSE-OFL-1.1.txt) + 3 ))
+# the 720K set (alci/docs/disks.md): disk 2 Desktop, these desktops with
+# Alci Write and its fonts; disk 3 Tools, the programs of the 1.44M image
+# that are not on disk 1
 alci/scripts/mkextra.sh $OUT/$N-fd720-disk1.img $OUT/$N-fd1440.img \
-  $OUT/$N-fd720-disk2.img $OUT/$N-fd720-disk3.img \
-  $(( $(cd $CTK && kbytes $DISK2) + $(kbytes $CTK/full.lib) + 2 + DISK2_FONTS ))
+  $OUT/$N-fd720-disk2.img $OUT/$N-fd720-disk3.img
 $MFS $OUT/$N-fd720-disk1.img cp $CTK/dos /bin/dos > /dev/null
 LITE=1 desktop $OUT/$N-fd720-disk1.img must own 20 desk ctk
 desktop $OUT/$N-fd720-disk2.img must all 8 $DISK2
@@ -193,8 +198,8 @@ done
 # the 1.44M keeps 12 KB free instead of 16, so that VGA fits too
 desktop $OUT/$N-fd1440.img must own 12 desk ctk
 desktop $OUT/$N-fd1440.img must own 12 ctk-vga
-# (no fonts on disk 1: Alci Write is on disk 2)
-# on the 720K set Alci Write is on disk 2, and its fonts with it
+# (no fonts on disk 1: Alci Write is on disk 2 Desktop, and its fonts with
+# it, Alci Sans and Alci Serif first)
 fonts $OUT/$N-fd720-disk2.img 4 alcisans.wpf alciserf.wpf alcimono.wpf $FONTS
 fonts $OUT/$N-fd1200.img 16 $FONTS
 fonts $OUT/$N-fd1440.img 12 $FONTS

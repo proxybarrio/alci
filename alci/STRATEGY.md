@@ -118,7 +118,7 @@ with further programs and the user's files on other disks reached through
 the disk manager (task F5) and Personal Storage disks. Whether the kernel,
 Nano-X and a desktop fit on one 720K disk with room left is not known yet:
 D2 measures Nano-X, and disk 1 may then be rebuilt around the interface,
-with the text tools moving to disk 2. Until then disk 1 stays the text
+with the text tools moving to disk 3 Tools. Until then disk 1 stays the text
 system it is today.
 
 ## Reaching the network and Claude

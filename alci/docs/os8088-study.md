@@ -73,7 +73,7 @@ build fails if a memory budget is exceeded.
 | System disk boots to a usable desktop, core apps copied on it | Disk 1 stays a complete working system; later it boots to the Nano-X desktop with a few core programs. Copies, never moves. |
 | Network driver and its programs on the system disk, plus The Wire | Matches the decision to keep `telnet telnetd ftp ftpd miniterm` on disk 1; `alci-get` (F2) goes on disk 1 too. |
 | Apps disk in B: on two drives | Already decided: disk 1 in A:, disk 2 in B:. |
-| Disks by subject, documents in a folder | Disks 2 and 3 by subject (tools, connections); Personal Storage disks for documents. |
+| Disks by subject, documents in a folder | Disks 2 and 3 by subject (desktop, tools; connections on a disk 4 when they need it); Personal Storage disks for documents. |
 | Plain FAT12 disks | Personal Storage disks in FAT (ELKS already has `CONFIG_FS_FAT=y` and `mkfat`), so documents can be read on any modern PC. The system disks stay MINIX. To check: how much memory and code FAT costs, and long names. |
 | LZ4 everywhere | Task F4b: replace the slow exomizer decoder in `exec` with LZ4 (an 8086 decoder exists in os8088 under MIT) and measure again. If it is faster than reading the plain file, compression frees space on disk 1 at no cost in speed. |
 | On-demand kernel modules, with a swap prompt | Same idea as tasks D3 and A5 (code released when unused); F5 must ask for the system disk the same way. |

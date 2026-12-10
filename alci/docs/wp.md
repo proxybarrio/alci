@@ -1220,5 +1220,7 @@ far.
   modules and a document of more than 100 KB in memory. Below 512 KB the
   desktop and a document do not fit together. On floppies the word
   processor and its fonts go on a disk of the 720K set with room (disk 3
-  has about 220 KB free).
+  had about 220 KB free). Since then: on disk 2 Desktop with the desktops
+  for the other screens, Alci Sans and Alci Serif (`alci/docs/disks.md`
+  section 10, 2026-12-10).
 - Fonts: FreeGEOS (section 2, Screen and fonts).

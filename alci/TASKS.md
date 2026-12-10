@@ -1112,7 +1112,11 @@ Rules for the floppy set (decided 2026-11-19):
   that are not on disk 1: disk 2 everything else that exists today
   (archives, `wc head cmp sleep xargs yes`, `diff find`, script helpers,
   system and disk maintenance, printing, games, `basic`, `paint`, sound:
-  about 500 KB), disk 3 the SSH client (E8) and later additions. Disks
+  about 500 KB), disk 3 the SSH client (E8) and later additions.
+  Changed 2026-12-10 (`alci/docs/disks.md` section 10): disk 2 Desktop,
+  the desktops for the other screens, Alci Write and its fonts; disk 3
+  Tools, every program of the 1.44M image not on disk 1; the build stops
+  when they do not fit instead of moving programs by size. Disks
   2 and 3 carry a small kit (`ls cat cp more mount umount`, about 27 KB)
   and a label. Uses: installing everything on a hard disk from 720K
   floppies (T1200), reaching the extra programs without a hard disk.
@@ -1170,7 +1174,7 @@ Rules for the floppy set (decided 2026-11-19):
      disk-change signal. Test on 86Box and on a real T1200 before use.
   Rule: every program fits on one disk (RAM is the stricter limit anyway).
   Placement decided 2026-11-22: `kilo` (compressed, about 20 KB) goes on
-  disk 2 of the 720K set and stays on disk 1 of the 1.44M image; it is not
+  disk 3 Tools of the 720K set (disk 2 until 2026-12-10) and stays on disk 1 of the 1.44M image; it is not
   added to the 720K disk 1.
 - [x] F4 `DONE 2026-11-19` The functional suite on the 720K floppy, with the
   strict checker. Done:
@@ -1195,7 +1199,7 @@ Rules for the floppy set (decided 2026-11-19):
      checks the label, never trusting the signal).
   2. A catalogue on disk 1 (and a copy on each program disk) says which
      disk holds each program. A command that is not on the disk in use
-     gets an answer like "tar is on disk 2 Tools: insert it and press
+     gets an answer like "tar is on disk 3 Tools: insert it and press
      Enter"; the program is loaded, then disk 1 is asked for again.
   3. Document disks, called "Personal Storage" with a sequential number,
      in FAT format so that any PC can read them (decided 2026-11-19):
@@ -1220,7 +1224,7 @@ Rules for the floppy set (decided 2026-11-19):
   Study first: AmigaOS volume names and "Please insert volume" requests,
   GEOS disk handling (ideas only, see `RELATED.md` rules), and ept (MIT,
   see `RELATED.md`): with a network, a program missing from disk 1 could
-  be downloaded instead of asking for disk 2. Then the steps
+  be downloaded instead of asking for disk 3. Then the steps
   in order: labels and the `disk` command, the catalogue and the
   missing-command message, document disks on two drives, then single
   drive swaps (kernel work, F3 step 3). Test on 86Box XT, T1200, AT.
