@@ -131,6 +131,11 @@ check(int step)
   { static unsigned short slx[MAXL + 1], slq[MAXL + 1]; static unsigned char slrm[MAXL + 1]; static tpos sljl[MAXL + 1];
     memcpy(slx, lx, sizeof(lx)); memcpy(slq, lq, sizeof(lq)); memcpy(slrm, lrm, sizeof(lrm)); memcpy(sljl, ljl, sizeof(ljl));
     sx_lx = slx; sx_lq = slq; sx_lrm = slrm; sx_ljl = sljl; }
+  if (tb != NULL && curl < nv) {        /* the button bar as drawn whole */
+    static unsigned char tsave[90 * 16]; unsigned short tn = wc * ch;
+    memcpy(tsave, tb, tn); tb_sty = 255; tb_draw();
+    if (memcmp(tsave, tb, tn)) { printf("step %d: the button bar differs from one drawn whole\n", step); return 1; }
+  }
   memcpy(mine, bm, n);
   for (y = 0; y < ph; ++y) { unsigned short x; for (x = ink[y]; x < wc; ++x) if (bm[y * wc + x]) {   /* each row's ink a bound */
     printf("step %d: row %u inked at byte %u, past its ink %u\n", step, y, x, ink[y]); return 1; } }

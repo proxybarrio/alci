@@ -705,3 +705,6 @@
   widened spaces end was not moved with the text after a letter or an
   Enter above it, so a line taken from before put its last letters a
   few pixels off.
+- Alci Write: the button bar draws only the name and page when its
+  buttons stay as they were (first letter in the middle 204 -> 144 ms on
+  the XT); the widths walk of a moved line in assembly.

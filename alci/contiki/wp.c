@@ -3529,6 +3529,31 @@ span_wl(tpos p, tpos e, const struct st *t, unsigned short x, unsigned short lim
     if(n > e - p) {
       n = e - p;
     }
+#if defined(__ia16__)
+    {                                   /* the run in assembly: a letter's */
+      unsigned short si = (unsigned short)(unsigned long)(blk[b] + o), s0 = si;   /* width */
+      unsigned short ax = (unsigned short)((unsigned long)blk[b] >> 16);   /* by xlat */
+      __asm__ volatile ("push %%es\n\tmov %%ax,%%es\n\txor %%ax,%%ax\n"
+                        "0:\tmov %%es:(%%si),%%al\n\tinc %%si\n\tcmp $32,%%al\n\tjb 2f\n\t"
+                        "xlat\n\tadd %%ax,%%dx\n\tcmp %%di,%%dx\n\tja 3f\n\tloop 0b\n\tjmp 9f\n"
+                        "2:\tcmp $10,%%al\n\tjne 4f\n\tloop 0b\n\tjmp 9f\n"
+                        "3:\tsub %%ax,%%dx\n\tdec %%si\n\tmov $1,%%ah\n\tjmp 9f\n"
+                        "4:\tdec %%si\n\tmov $2,%%ah\n"
+                        "9:\tpop %%es"
+                        : "+S" (si), "+c" (n), "+d" (x), "+a" (ax)
+                        : "b" (w), "D" (lim)
+                        : "memory", "cc");
+      p += si - s0;
+      o += si - s0;
+      if(ax >> 8) {
+        if((ax >> 8) == 2) {
+          return 0xffff;                /* (a code, a tab or a field) */
+        }
+        sw_stop = p;                    /* (the letter past lim) */
+        return x;
+      }
+    }
+#else
     for(q = blk[b] + o, o += n; n; --n, ++p) {
       c = *q++;
       if(c < 32) {
@@ -3543,6 +3568,7 @@ span_wl(tpos p, tpos e, const struct st *t, unsigned short x, unsigned short lim
       }
       x += w[c];
     }
+#endif
   }
   sw_stop = p;
   return x;
@@ -3726,13 +3752,12 @@ shift_line(unsigned char r, unsigned char j)
     for(i = m; i < (unsigned char)(((sa + n) >> 3) + 2) && i < 102; ++i) {
       row[i] = 0;                       /* (bits read past the ink: none) */
     }
-    fzero(q, m);
-    i = pE >> 3;
-    if(i) {
-      fcopy(q, row, i);
-    }
-    if(pE & 7) {
-      q[i] = row[i] & (unsigned char)(0xff << (8 - (pE & 7)));
+    i = pE >> 3;                        /* the row wiped past the letters kept */
+    if(i < m) {
+      q[i] &= (unsigned char)(0xff << (8 - (pE & 7)));
+      if(i + 1 < m) {
+        fzero(q + i + 1, m - i - 1);
+      }
     }
     if(n && (sa >> 3) < m) {
       bits_or(q, row, sa, da, n);
@@ -4382,6 +4407,21 @@ tb_draw(void)
   if(curl < nv) {
     tb_state(&st, &al);
   }
+  if(st == tb_sty && al == tb_al) {     /* the buttons as they were: only the */
+    unsigned short c = tbx[T_NAME] >> 3;    /* name and the page drawn again */
+    unsigned char y, m = (unsigned char)(0xff << (8 - (tbx[T_NAME] & 7)));
+    if(tbx[T_NAME] & 7) {
+      for(y = 0; y < ch; ++y) {
+        tb[c * ch + y] &= m;
+      }
+      ++c;
+    }
+    if(c < wc) {
+      fzero(tb + c * ch, (wc - c) * ch);
+    }
+    x = tbx[T_NAME];
+    goto name;
+  }
   tb_sty = st;
   tb_al = al;
   fzero(tb, (unsigned short)wc * ch);
@@ -4414,6 +4454,7 @@ tb_draw(void)
   }
   x = tdots(x);
   tbx[T_NAME] = x;
+name:
   tword(x, statustext);
   if(statuspage[0]) {
     tword(pw - 4 - 7 * strlen(statuspage), statuspage);
@@ -8898,6 +8939,7 @@ LOADER_INIT_FUNC(wp_init, arg)
     ink = fmemalloc(ph);
     rb = fmemalloc((unsigned short)wc * ch);
     tb = fmemalloc((unsigned short)wc * ch);
+    tb_sty = 255;                       /* (the bar drawn whole first) */
     vbm = fmemalloc(ph);
     hbm = fmemalloc((unsigned short)wc * ch);
     pgt = fmemalloc(MAXPG * sizeof(struct pgent));

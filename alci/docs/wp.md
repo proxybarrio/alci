@@ -1229,10 +1229,16 @@ far.
   looking at the keyboard, and the desktop asks the keyboard only at one
   call in eight: a letter typed then waited up to 400 ms. The walks now
   give up for a key (begun again later), asking the keyboard at once.
+- The button bar, drawn again when the text is first changed (the name
+  gets its `*`), now draws only the name and the page when the buttons
+  show what they showed (`tools/wptest` checks it against the bar drawn
+  whole): the first letter in the middle 204 -> 144 ms. The widths walk
+  of a moved line in assembly (`xlat` on the set's table), and the
+  letters kept before the edit left in place instead of copied back.
 - On the 86Box XT, the 25 KB text (`tests/wpcmp`): letters at the
-  start of the text 364/464/704 -> 224/264/404 ms, Enter there 1,000 ->
-  832 ms to the last row, Backspace there 1,252 -> 1,068 ms, Backspace
-  in the middle 964 -> 800 ms, page down with keys 2 s apart 1,484 ->
+  start of the text 364/464/704 -> 224/284/364 ms, Enter there 1,000 ->
+  864 ms to the last row, Backspace there 1,252 -> 1,052 ms, Backspace
+  in the middle 964 -> 796 ms, page down with keys 2 s apart 1,484 ->
   1,004 ms, page up 2,764 -> 1,944 ms; the screens the same as before.
 - Not yet for the narrow 1.25 view (the CGA view when it is chosen):
   there drawing the letters again is all that is faster.
