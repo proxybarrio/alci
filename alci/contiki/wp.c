@@ -1853,6 +1853,45 @@ half4(unsigned char b)
 {
   return ((b & 0xc0) ? 8 : 0) | ((b & 0x30) ? 4 : 0) | ((b & 0x0c) ? 2 : 0) | ((b & 0x03) ? 1 : 0);
 }
+#if defined(__ia16__)
+/* rows of up to 8 columns of a letter: from the strip (segment g_sseg,
+   offset soff, the columns from bit ss of each row's word) or-ed into the
+   canvas (g_dseg, doff, from bit sd), rows strides g_stride and g_wc: the
+   row's word masked to the columns, moved once right or left */
+static void
+glyph_cols(unsigned short soff, unsigned short doff, unsigned char ss, unsigned char sd,
+           unsigned char w, unsigned char rows)
+{
+  unsigned short m16 = (0xffffu >> ss) & ~(0xffffu >> (ss + w));
+  unsigned short di = doff, si = soff, sg = g_sseg, dg = g_dseg;
+  unsigned short cx2 = ((unsigned short)rows << 8) | (sd >= ss ? sd - ss : ss - sd);
+  if(sd >= ss) {
+    __asm__ volatile ("push %%bp\n\tpush %%ds\n\tpush %%es\n\t"
+                      "pushw %[wcv]\n\tpushw %[str]\n\tmov %%sp,%%bp\n\t"
+                      "mov %%dx,%%es\n\tmov %%ax,%%ds\n\t"
+                      "mov 2(%%bp),%%dx\n\tmov 0(%%bp),%%bp\n"
+                      "0:\tmov (%%si),%%ax\n\txchg %%al,%%ah\n\tand %%bx,%%ax\n\tjz 1f\n\t"
+                      "shr %%cl,%%ax\n\tor %%ah,%%es:(%%di)\n\tor %%al,%%es:1(%%di)\n"
+                      "1:\tadd %%bp,%%si\n\tadd %%dx,%%di\n\tdec %%ch\n\tjnz 0b\n\t"
+                      "add $4,%%sp\n\tpop %%es\n\tpop %%ds\n\tpop %%bp"
+                      : "+S" (si), "+D" (di), "+c" (cx2), "+d" (dg), "+a" (sg)
+                      : "b" (m16), [wcv] "m" (g_wc), [str] "m" (g_stride)
+                      : "memory", "cc");
+  } else {
+    __asm__ volatile ("push %%bp\n\tpush %%ds\n\tpush %%es\n\t"
+                      "pushw %[wcv]\n\tpushw %[str]\n\tmov %%sp,%%bp\n\t"
+                      "mov %%dx,%%es\n\tmov %%ax,%%ds\n\t"
+                      "mov 2(%%bp),%%dx\n\tmov 0(%%bp),%%bp\n"
+                      "0:\tmov (%%si),%%ax\n\txchg %%al,%%ah\n\tand %%bx,%%ax\n\tjz 1f\n\t"
+                      "shl %%cl,%%ax\n\tor %%ah,%%es:(%%di)\n\tor %%al,%%es:1(%%di)\n"
+                      "1:\tadd %%bp,%%si\n\tadd %%dx,%%di\n\tdec %%ch\n\tjnz 0b\n\t"
+                      "add $4,%%sp\n\tpop %%es\n\tpop %%ds\n\tpop %%bp"
+                      : "+S" (si), "+D" (di), "+c" (cx2), "+d" (dg), "+a" (sg)
+                      : "b" (m16), [wcv] "m" (g_wc), [str] "m" (g_stride)
+                      : "memory", "cc");
+  }
+}
+#endif
 static void
 glyph1(struct fset *f, unsigned char sty, short x, short y, unsigned char c,
        unsigned char clear, unsigned short ylo, unsigned short yhi)
@@ -1948,39 +1987,15 @@ glyph1(struct fset *f, unsigned char sty, short x, short y, unsigned char c,
       soff += r * stride;
       doff += (unsigned short)(y + r) * wc;
     }
-    if(w <= 8) {                        /* a letter of one byte or less: a */
-      unsigned char ss = o & 7, sd = x & 7;   /* word of the strip's row masked to */
-      unsigned short m16 = (0xffffu >> ss) & ~(0xffffu >> (ss + w));   /* the */
-      unsigned short di = doff, si = soff, sg = g_sseg, dg = g_dseg;   /* letter, */
-      unsigned short cx2 = ((unsigned short)(n - r) << 8) | (sd >= ss ? sd - ss : ss - sd);
-      g_stride = stride;                /* moved once to its place (right or */
-      g_wc = wc;                        /* left), or-ed into two bytes */
-      if(sd >= ss) {
-        __asm__ volatile ("push %%bp\n\tpush %%ds\n\tpush %%es\n\t"
-                          "pushw %[wcv]\n\tpushw %[str]\n\tmov %%sp,%%bp\n\t"
-                          "mov %%dx,%%es\n\tmov %%ax,%%ds\n\t"
-                          "mov 2(%%bp),%%dx\n\tmov 0(%%bp),%%bp\n"
-                          "0:\tmov (%%si),%%ax\n\txchg %%al,%%ah\n\tand %%bx,%%ax\n\tjz 1f\n\t"
-                          "shr %%cl,%%ax\n\tor %%ah,%%es:(%%di)\n\tor %%al,%%es:1(%%di)\n"
-                          "1:\tadd %%bp,%%si\n\tadd %%dx,%%di\n\tdec %%ch\n\tjnz 0b\n\t"
-                          "add $4,%%sp\n\tpop %%es\n\tpop %%ds\n\tpop %%bp"
-                          : "+S" (si), "+D" (di), "+c" (cx2), "+d" (dg), "+a" (sg)
-                          : "b" (m16), [wcv] "m" (g_wc), [str] "m" (g_stride)
-                          : "memory", "cc");
-      } else {
-        __asm__ volatile ("push %%bp\n\tpush %%ds\n\tpush %%es\n\t"
-                          "pushw %[wcv]\n\tpushw %[str]\n\tmov %%sp,%%bp\n\t"
-                          "mov %%dx,%%es\n\tmov %%ax,%%ds\n\t"
-                          "mov 2(%%bp),%%dx\n\tmov 0(%%bp),%%bp\n"
-                          "0:\tmov (%%si),%%ax\n\txchg %%al,%%ah\n\tand %%bx,%%ax\n\tjz 1f\n\t"
-                          "shl %%cl,%%ax\n\tor %%ah,%%es:(%%di)\n\tor %%al,%%es:1(%%di)\n"
-                          "1:\tadd %%bp,%%si\n\tadd %%dx,%%di\n\tdec %%ch\n\tjnz 0b\n\t"
-                          "add $4,%%sp\n\tpop %%es\n\tpop %%ds\n\tpop %%bp"
-                          : "+S" (si), "+D" (di), "+c" (cx2), "+d" (dg), "+a" (sg)
-                          : "b" (m16), [wcv] "m" (g_wc), [str] "m" (g_stride)
-                          : "memory", "cc");
+    if(w <= 16) {                       /* a letter two bytes wide or less: */
+      unsigned char k = w > 8 ? 8 : (unsigned char)w;   /* a byte's columns at */
+      g_stride = stride;                /* a time (two passes for a wide one) */
+      g_wc = wc;
+      glyph_cols(soff, doff, o & 7, x & 7, k, n - r);
+      if(w > 8) {
+        glyph_cols(soff + 1, doff + 1, o & 7, x & 7, (unsigned char)(w - 8), n - r);
       }
-      last = xb + 2;                    /* (its rows hold ink: a bound) */
+      last = xb + nb + 1;               /* (its rows hold ink: a bound) */
       if(last > wc) {
         last = wc;
       }
@@ -3384,6 +3399,7 @@ back_from(unsigned char r)
    "last" changed in any case; stops at a line past "last" that ends and
    is placed as before */
 static unsigned char same_row = 255;   /* a line known not to change */
+static unsigned char lay_now;           /* (draw_all: each line shown when drawn) */
 /* the rows from top down wiped: no text there */
 static void
 clear_below(unsigned short top)
@@ -4014,7 +4030,10 @@ draw:
       if(!shift_line(r, j)) {
         draw_line(j);
       }
-      if(j + 1 < MAXL && !need[j + 1]) {
+      if(lay_now) {                     /* (the whole row: the screen had another page) */
+        dirty_px(ly[j], ly[j] + lh[j] > ph ? ph : ly[j] + lh[j], 0, wc);
+        update_now();
+      } else if(j + 1 < MAXL && !need[j + 1]) {
         update_now();                   /* (a run of lines drawn: shown alone) */
       }
     }
@@ -4026,12 +4045,25 @@ draw:
 static void
 draw_all(void)
 {
+  unsigned short y;
   fzero(ink, ph);
   fzero(bm, ph * wc);
   cur_on = 0;
   nv = 0;
   ly[0] = 0;
+  /* on the screen line by line as they are drawn (a page up or down, a
+     jump: the first lines show while the others are drawn), then the
+     rows below the text */
+  lay_now = ctk_window_isfront(&window);
   layout_from(0, 0, MAXL);
+  if(lay_now) {
+    lay_now = 0;
+    y = nv > 0 ? ly[nv - 1] + lh[nv - 1] : 0;
+    if(y < ph) {
+      dirty_px(y, ph, 0, wc);
+    }
+    return;
+  }
   dx1 = dy1 = 0;
   dx2 = wc;
   dy2 = crows;
@@ -7394,16 +7426,16 @@ page_key(unsigned char down)
     dx1 = dy1 = 0;
     dx2 = wc;
     dy2 = crows;
-    if(part) {                          /* its lines made so far shown, */
-      update();                         /* the others drawn here one by one */
-      for(j = q->j; j < MAXL && ls[j] != NONE && ly[j] < ph; ++j) {
-        struct st t = lst[j];
+    if(part) {                          /* its lines made so far on the screen */
+      update_now();                     /* at once, the others drawn here and */
+      for(j = q->j; j < MAXL && ls[j] != NONE && ly[j] < ph; ++j) {   /* shown */
+        struct st t = lst[j];           /* one by one */
         ls[j + 1] = next_start(ls[j], &t);
         lst[j + 1] = t;
         measure(j);
         ly[j + 1] = ly[j] + lh[j];
         draw_line(j);
-        update();
+        update_now();
       }
       for(nv = 0; nv < MAXL && ls[nv] != NONE && ly[nv] < ph; ++nv) ;
     }

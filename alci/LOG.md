@@ -708,3 +708,7 @@
 - Alci Write: the button bar draws only the name and page when its
   buttons stay as they were (first letter in the middle 204 -> 144 ms on
   the XT); the widths walk of a moved line in assembly.
+- Alci Write: pages show line by line as they are drawn (a page half
+  made, or drawn whole): page down with keys close, first change on the
+  XT 1,004 -> 84 ms; page up 1,944 -> 1,004 ms. Letters up to two bytes
+  wide by the short assembly loop.

@@ -1240,6 +1240,15 @@ far.
   864 ms to the last row, Backspace there 1,252 -> 1,052 ms, Backspace
   in the middle 964 -> 796 ms, page down with keys 2 s apart 1,484 ->
   1,004 ms, page up 2,764 -> 1,944 ms; the screens the same as before.
+- Letters up to two bytes wide (most of them in the wide view) drawn by
+  the short loop too, a byte's columns at a time (`glyph_cols`, two
+  passes for a wide one).
+- A page key that takes a page half made (3za) puts what is made on the
+  screen at once and each line after it as it is drawn (`update_now`):
+  page down with keys close, first change 1,004 -> 84 ms (the page done
+  at 1,284 ms instead of 1,168: the screen is sent in pieces). A page
+  drawn whole (`draw_all`: page up with nothing made, a jump) shows each
+  line as it is drawn: page up 1,944 -> 1,004 ms to the first change.
 - Not yet for the narrow 1.25 view (the CGA view when it is chosen):
   there drawing the letters again is all that is faster.
 
