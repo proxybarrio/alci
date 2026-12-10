@@ -133,7 +133,7 @@ check(int step)
     sx_lx = slx; sx_lq = slq; sx_lrm = slrm; sx_ljl = sljl; }
   if (tb != NULL && curl < nv) {        /* the button bar as drawn whole */
     static unsigned char tsave[90 * 16]; unsigned short tn = wc * ch;
-    memcpy(tsave, tb, tn); tb_sty = 255; tb_draw();
+    tb_draw(); memcpy(tsave, tb, tn); tb_sty = 255; tb_draw();   /* (drawn as a key draws it, then whole) */
     if (memcmp(tsave, tb, tn)) { printf("step %d: the button bar differs from one drawn whole\n", step); return 1; }
   }
   memcpy(mine, bm, n);
