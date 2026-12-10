@@ -1171,6 +1171,13 @@ far.
   the two at the bottom of the view (the last one was cut before), about
   120 ms each in the wide view, and the copy to the screen of the rows
   between them (one rectangle of changed cells).
+- Drawing a letter (`glyph1`'s assembly path): the canvas row's address
+  worked out once and moved on a row at a time, the rows outside the
+  part asked for skipped before the loop (a multiply and two compares a
+  pixel row less). The letters doubled for the wide view when the family
+  has no .wp2 start each at a byte, so their rows need one shift instead
+  of two. Page down with keys 2 s apart 2.2 -> 2.0 s, Enter 304 -> 224 ms,
+  Backspace 924 -> 844 ms; the screens the same as before, byte for byte.
 
 ## 4. Licences
 

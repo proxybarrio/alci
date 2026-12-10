@@ -676,3 +676,6 @@
   measuring found before instead of measured again (Enter 544 -> 304 ms,
   Backspace 1.4 -> 0.9 s in the middle of the 25 KB text on the XT).
   (`docs/wp.md` 3za.)
+- Alci Write: letters drawn with less work per pixel row (the row's
+  address moved on instead of multiplied; doubled letters from a byte's
+  start): Enter 304 -> 224 ms, Backspace 924 -> 844 ms on the XT.

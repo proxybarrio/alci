@@ -1528,6 +1528,7 @@ s5_file(struct fset *f)
 }
 /* the set's letters at 1.25 made from its strip (in memory); 0 if no room */
 static const unsigned char dbl4[16];   /* (below) */
+static unsigned char src8(const unsigned char __far *row, unsigned short b);
 static unsigned char
 get_s5(struct fset *f)
 {
@@ -1545,7 +1546,10 @@ get_s5(struct fset *f)
     return 0;
   }
   if(zn == 8) {                         /* doubled: twice as wide, each */
-    tot = f->stride << 4;               /* letter at twice its place */
+    for(k = tot = 0; k < 224; ++k) {    /* letter from a byte's start */
+      ws = f->offs[k + 1] - f->offs[k];
+      tot += ((ws << 1) + 7) & ~7;
+    }
   } else {
     for(k = tot = 0; k < 224; ++k) {
       ws = f->offs[k + 1] - f->offs[k];
@@ -1565,17 +1569,29 @@ get_s5(struct fset *f)
   }
   stripmem += f->s5size;
   f->s5z = zn;
-  if(zn == 8) {                         /* each byte of the strip two, */
-    const unsigned char __far *sp = f->strip;   /* from a table */
-    unsigned char __far *dp = f->s5;
-    for(k = f->stride * f->h; k > 0; --k, ++sp) {
-      *dp++ = dbl4[*sp >> 4];
-      *dp++ = dbl4[*sp & 15];
+  if(zn == 8) {                         /* each 4 bits of a letter 8, from a */
+    fzero(f->s5, f->s5size - 225 * 2);  /* table, the letter from a byte's */
+    for(k = x = 0; k < 224; ++k) {      /* start (glyph1 then shifts once) */
+      unsigned char nb, rem, m;
+      f->o5[k] = x;
+      src = f->offs[k];
+      ws = f->offs[k + 1] - src;
+      nb = (unsigned char)((ws + 3) >> 2);
+      for(r = 0; r < f->h; ++r) {
+        const unsigned char __far *row = f->strip + r * f->stride;
+        unsigned char __far *dp = f->s5 + r * f->stride5 + (x >> 3);
+        for(j = 0; j < nb; ++j) {
+          m = src8(row, src + 4 * j) >> 4;
+          rem = (unsigned char)(ws - 4 * j);
+          if(rem < 4) {
+            m &= (0xf0 >> rem) & 0x0f;  /* (not the next letter's) */
+          }
+          dp[j] = dbl4[m];
+        }
+      }
+      x += ((ws << 1) + 7) & ~7;
     }
-    dp[0] = dp[1] = 0;
-    for(k = 0; k < 225; ++k) {
-      f->o5[k] = f->offs[k] << 1;
-    }
+    f->o5[224] = x;
     return 1;
   }
   fzero(f->s5, f->s5size - 225 * 2);
@@ -1829,15 +1845,41 @@ glyph1(struct fset *f, unsigned char sty, short x, short y, unsigned char c,
     unsigned short soff = (unsigned short)(unsigned long)strip + (o >> 3);
     unsigned short doff = (unsigned short)(unsigned long)bm + (x >> 3);
     xb = x >> 3;
-    for(r = 0; r < f->h; ++r, soff += stride) {
-      unsigned short yy = y + r, di, si, cnt, hit;
-      if(y + r < (short)ylo || y + r >= (short)yhi) {
-        continue;
+    {                                   /* the rows inside ylo .. yhi only, */
+      short r0 = (short)ylo - y, r1 = (short)yhi - y;    /* the canvas row's */
+      if(r0 < 0) {                      /* address worked out once and moved */
+        r0 = 0;                         /* on a row at a time */
       }
-      di = doff + yy * wc;
+      if(r1 > f->h) {
+        r1 = f->h;
+      }
+      if(r0 >= r1) {
+        return;
+      }
+      r = (unsigned char)r0;
+      n = (unsigned char)r1;
+      soff += r * stride;
+      doff += (unsigned short)(y + r) * wc;
+    }
+    for(; r < n; ++r, soff += stride, doff += wc) {
+      unsigned short yy = y + r, di, si, cnt, hit;
+      di = doff;
       si = soff;
       cnt = ((unsigned short)lm << 8) | nb;
       hit = 0;
+      if((o & 7) == 0) {                /* (the letter from a byte's start: one shift) */
+        __asm__ volatile ("push %%ds\n\tpush %%es\n\tmov %[ds_],%%es\n\tmov %[ss],%%ds\n\tcld\n"
+                          "1:\tlodsb\n\t"
+                          "cmp $1,%%bl\n\tjne 2f\n\tand %%bh,%%al\n"
+                          "2:\ttest %%al,%%al\n\tjz 3f\n\tmov %%al,%%ah\n\tmov $0,%%al\n\t"
+                          "shr %%cl,%%ax\n\t"
+                          "or %%ah,%%es:(%%di)\n\tor %%al,%%es:1(%%di)\n\t"
+                          "mov %%di,%%dx\n\tinc %%dx\n"
+                          "3:\tinc %%di\n\tdec %%bl\n\tjnz 1b\n\tpop %%es\n\tpop %%ds"
+                          : "+S" (si), "+D" (di), "+b" (cnt), "+d" (hit)
+                          : "c" ((unsigned short)(x & 7)), [ss] "m" (g_sseg), [ds_] "m" (g_dseg)
+                          : "ax", "memory", "cc");
+      } else
       __asm__ volatile ("push %%ds\n\tpush %%es\n\tmov %[ds_],%%es\n\tmov %[ss],%%ds\n\tcld\n"
                         "1:\tlodsw\n\tdec %%si\n\txchg %%al,%%ah\n\tshl %%cl,%%ax\n\t"
                         "cmp $1,%%bl\n\tjne 2f\n\tand %%bh,%%ah\n"
@@ -1850,7 +1892,7 @@ glyph1(struct fset *f, unsigned char sty, short x, short y, unsigned char c,
                         : "c" (sh), [ss] "m" (g_sseg), [ds_] "m" (g_dseg)
                         : "ax", "memory", "cc");
       if(hit) {
-        last = (unsigned char)(hit - 1 - (doff + yy * wc) + xb + 2);
+        last = (unsigned char)(hit - 1 - doff + xb + 2);
         if(last > wc) {
           last = wc;
         }
