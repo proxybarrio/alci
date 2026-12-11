@@ -11,7 +11,11 @@
 	.text
 
 #define MBRKEY		// Option to choose the boot record based on keystroke (107)
-#define wait_ticks	50	// ticks to wait for key before booting
+#define wait_ticks	50	// ticks to wait for a key once the menu is shown
+// Alci: no wait at boot. The partition menu opens only when a key is
+// already waiting or Shift, Ctrl or Alt is held as the MBR starts;
+// otherwise the active partition boots at once (the old 50-tick wait
+// was most of the boot time on fast machines).
 
 #define OURSEG		0x60	// (=0x600) we copy ourselves here, then set DS to it
 #define BOOTADDR	0x7c00	// BIOS loads us here
@@ -171,13 +175,13 @@ no_bootpart:
 
 #ifdef MBRKEY
 key_wait:
-	mov	$Prompt,%si
-	call	puts
-	call	wait_key
+	mov	$1,%ah		// key already in the buffer?
+	int	$0x16
 	jnz	key_pause
-
-	mov	$Unprompt,%si	// Nothing has happened, return.
-	call	puts
+	mov	$2,%ah		// Shift, Ctrl or Alt held?
+	int	$0x16
+	test	$0x0f,%al
+	jnz	key_pause
 	ret
 
 key_pause:
@@ -243,10 +247,6 @@ is_floppy:
 	mov	$floppy_part,%si // replace table with floppy partition
 	jmp	found_active
 
-Prompt:
-	.asciz	"\rMBR: "
-Unprompt:
-	.asciz	"\r    \r"
 Pause:
 	.asciz	"\rMBR F1234> "
 Showkey:
