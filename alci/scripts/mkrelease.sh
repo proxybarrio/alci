@@ -245,7 +245,8 @@ sed -e 's/^CONFIG_SOCKET=y/# CONFIG_SOCKET is not set/' \
     -e 's/^CONFIG_UNIX=y/# CONFIG_UNIX is not set/' \
     -e 's/^CONFIG_FS_FAT=y/# CONFIG_FS_FAT is not set/' \
     -e 's/^CONFIG_ETH=y/# CONFIG_ETH is not set/' \
-    -e 's/^CONFIG_FS_XMS=y/# CONFIG_FS_XMS is not set/' alci/elks.config > /tmp/alci-256k.config
+    -e 's/^CONFIG_FS_XMS=y/# CONFIG_FS_XMS is not set/' \
+    -e 's/^CONFIG_BLK_DEV_AHCI=y/# CONFIG_BLK_DEV_AHCI is not set/' alci/elks.config > /tmp/alci-256k.config
 # exec gives back the old program's code first when the new one does not fit
 echo 'CONFIG_EXEC_LOWMEM=y' >> /tmp/alci-256k.config
 ! grep -q '^CONFIG_INET=y\|^CONFIG_FS_FAT=y\|^CONFIG_ETH=y\|^CONFIG_FS_XMS=y' /tmp/alci-256k.config

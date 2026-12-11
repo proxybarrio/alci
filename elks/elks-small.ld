@@ -55,6 +55,8 @@ SECTIONS {
 		"__end_fartext_wd!" = .;
 		"__start_fartext_el3!" = .;
 		"__end_fartext_el3!" = .;
+		"__start_fartext_ahci!" = .;
+		"__end_fartext_ahci!" = .;
 		"__start_fartext_xms!" = .;
 		"__end_fartext_xms!" = .;
 		"__start_fartext_edd!" = .;
@@ -89,6 +91,11 @@ SECTIONS {
 		*(.fartext.drv.el3)
 		. = ALIGN(0x10);
 		__end_fartext_el3 = .;
+		/* ALCI: the AHCI driver, released when no disk is taken over */
+		__start_fartext_ahci = .;
+		*(.fartext.drv.ahci)
+		. = ALIGN(0x10);
+		__end_fartext_ahci = .;
 		/* ALCI: the XMS and EMS copy code, released when there is neither */
 		__start_fartext_xms = .;
 		*(.fartext.drv.xms)

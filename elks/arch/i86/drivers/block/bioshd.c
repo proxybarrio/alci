@@ -53,6 +53,7 @@
 #include <arch/irq.h>
 #include <arch/ports.h>
 #include "bioshd.h"
+#include "ahci.h"
 
 #define PER_DRIVE_INFO  1       /* =1 for per-line display of drive info at init */
 #define DEBUG_PROBE     0       /* =1 to display more floppy probing information */
@@ -410,6 +411,9 @@ struct gendisk * INITPROC bioshd_init(void)
         printk("hda: disabled\n");
     else
         hd_count = bioshd_gendisk.nr_hd = bios_gethdinfo(&drive_info[DRIVE_HD0]);
+#ifdef CONFIG_BLK_DEV_AHCI
+    ahci_init(&drive_info[DRIVE_HD0], hd_count);
+#endif
 #endif
 
     if (!(fd_count + hd_count))
@@ -535,6 +539,15 @@ static int BFPROC do_readwrite(struct drive_infot *drivep, sector_t start, char 
     if (cmd == READ) debug_bios("bioshd(%x): read lba %ld count %d\n",
                         drive, start, this_pass);
 
+#ifdef CONFIG_BLK_DEV_AHCI
+    /* (ALCI) disk taken over by the AHCI driver: DMA straight to the buffer,
+     * also one in extended memory; if it cannot, go on through the BIOS */
+    if ((drive & 0x80) && drive == ahci_drive
+     && !ahci_readwrite(drivep, cmd == WRITE, this_pass, cylinder, head, sector, buf, seg)) {
+        error = usedmaseg = emsio = 0;
+        goto done;
+    }
+#endif
 #pragma GCC diagnostic ignored "-Wshift-count-overflow"
     usedmaseg = seg >> 16; /* will be nonzero only if XMS configured and XMS buffer */
 #if defined(CONFIG_FS_XMS) && !defined(CONFIG_286_PMODE)
@@ -590,6 +603,9 @@ static int BFPROC do_readwrite(struct drive_infot *drivep, sector_t start, char 
             if (error == -1) errs = MAX_ERRS;   /* no retries on cylinder > 1023 error */
         }
     } while (error && ++errs < MAX_ERRS);       /* On error, retry up to MAX_ERRS times */
+#ifdef CONFIG_BLK_DEV_AHCI
+done:
+#endif
     last_drive = drivep;
 #if defined(CONFIG_FS_XMS) && !defined(CONFIG_286_PMODE)
     if (emsio)

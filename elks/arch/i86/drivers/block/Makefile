@@ -38,6 +38,7 @@ OBJS += bioshd.o bios.o             # CONFIG_BLK_DEV_BFD / CONFIG_BLK_DEV_BHD
 OBJS += ata.o ata-cf.o              # CONFIG_BLK_DEV_ATA_CF
 OBJS += rd.o                        # CONFIG_BLK_DEV_RAM
 OBJS += idequery.o                  # CONFIG_IDE_PROBE
+OBJS += ahci.o ahci-asm.o           # CONFIG_BLK_DEV_AHCI (ALCI)
 OBJS += romflash.o                  # CONFIG_ROMFS_FS
 
 ifdef CONFIG_ASYNCIO

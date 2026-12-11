@@ -17,6 +17,7 @@
 #include <arch/system.h>
 #include <arch/param.h>
 #include "bioshd.h"
+#include "ahci.h"
 
 #define RESET_DISK_CHG  1       /* =1 to reset BIOS on drive change fixes QEMU retry */
 #define IODELAY         0       /* emulate delay for floppy on QEMU */
@@ -199,6 +200,13 @@ notMFM1024:
     BD_ES = seg;
     BD_BP = offset;
 #else
+
+#ifdef CONFIG_BLK_DEV_AHCI
+    /* (ALCI) a hard disk taken over by the AHCI driver */
+    if ((drive & 0x80) && drive == ahci_drive)
+        return ahci_chs_rw(cmd == BIOSHD_WRITE, num_sectors, cylinder, head, sector,
+            seg, offset, drivep);
+#endif
 
     /* beyond the 1024 cylinder CHS limit: use INT 13h extensions if available */
     if (cylinder > 1023 && drivep->cylinders > 1024) {

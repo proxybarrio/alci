@@ -28,6 +28,11 @@
 #include <arch/irq.h>
 #include <arch/io.h>
 
+#if defined(CONFIG_FARTEXT_KERNEL) && defined(CONFIG_BLK_DEV_AHCI)
+#include "../arch/i86/drivers/block/ahci.h"
+extern void AHCIPROC __start_fartext_ahci(void);
+extern void AHCIPROC __end_fartext_ahci(void);
+#endif
 #ifdef XMS_FREEABLE
 extern void XMSPROC __start_fartext_xms(void);
 extern void XMSPROC __end_fartext_xms(void);
@@ -342,7 +347,7 @@ static void INITPROC kernel_init(void)
         s = init_seg + (((word_t)(void *)__start_fartext_edd + 15) >> 4);
 #endif
     seg_t e = init_seg + (((word_t)(void *)  __end_fartext_init + 15) >> 4);
-#if defined(CONFIG_ETH) || defined(CONFIG_FS_FAT) || defined(XMS_FREEABLE)
+#if defined(CONFIG_ETH) || defined(CONFIG_FS_FAT) || defined(XMS_FREEABLE) || defined(CONFIG_BLK_DEV_AHCI)
     /* release the code of the network drivers whose card was not found, and
      * of FAT with "nofat", from the highest area down, joining areas that
      * touch (ALCI) */
@@ -369,6 +374,10 @@ static void INITPROC kernel_init(void)
     if (nofat)
         fat_given_back();               /* mount knows it no longer */
     AREA_FREE(nofat, __start_fartext_fatfs, __end_fartext_fatfs)
+#endif
+#ifdef CONFIG_BLK_DEV_AHCI
+    /* (ALCI) no disk taken over by the AHCI driver: its code */
+    AREA_FREE(!ahci_drive, __start_fartext_ahci, __end_fartext_ahci)
 #endif
 #ifdef XMS_FREEABLE
     /* (ALCI, B3) no extended or expanded memory: the XMS/EMS copy code */
