@@ -13,6 +13,7 @@
 #include <linuxmt/kdev_t.h>
 #include <linuxmt/debug.h>
 #include <linuxmt/sched.h>
+#include <arch/io.h>
 #include <arch/system.h>
 #include <arch/param.h>
 #include "bioshd.h"
@@ -514,8 +515,17 @@ int INITPROC bios_getfdinfo(struct drive_infot *drivep)
             }
             return ndrives;
         } else ndrives = drives;
-    } else
+    } else {
+        /* (ALCI) an AT class machine whose BIOS has no floppy support and
+         * whose CMOS lists no floppy drive has none (q35 and other modern
+         * chipsets without a floppy controller) */
+        if (sys_caps & CAP_PC_AT) {
+            outb_p(0x10, 0x70);
+            if (!inb_p(0x71))
+                ndrives = 0;
+        }
         printk("fd: no get drive fn, ndrives %d\n", ndrives);
+    }
 
     /* set drive type for floppies*/
     for (drive = 0; drive < ndrives; drive++) {

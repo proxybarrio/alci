@@ -71,6 +71,10 @@ int INITPROC get_ide_data(int drive, struct drive_infot *drivep) {
 	while (1) {
 	    jiff_t timeout = jiffies + WAIT_READY;
 	    out_hd(drive, IDE_DRIVE_ID);
+	    if (STATUS(port) == 0xFF) {			/* floating bus: no controller */
+		ide_debug("hd%c: no IDE controller at 0x%x\n", 'a'+drive, port);
+		break;					/* (AHCI, USB or SCSI disk) */
+	    }
 	    while ((STATUS(port) & 0x80) == 0x80) {     /* wait 300ms until not busy */
 		if (time_after(jiffies, timeout))
 		    goto out;				/* timeout */
