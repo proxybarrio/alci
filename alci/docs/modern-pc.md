@@ -1,4 +1,4 @@
-# Alci 8088 on today's PCs (first trial)
+# Alci 8088 on today's PCs
 
 Measured 2026-12-10 on QEMU 8.2 without KVM (software emulation), with the
 32 MB hard disk image built by `alci/scripts/mkrelease.sh` from commit
@@ -59,6 +59,47 @@ switches to 32-bit mode directly.
   hole in the memory map (OVMF reserves memory near 8 MB). Reading the
   E820 map would find the rest.
 - **No floppy controller.** On q35 the BIOS reports no drive parameters,
-  and the kernel still lists `fd0` as a 1.44M drive; reading it fails
-  with an I/O error in about two seconds, nothing hangs. It should not be
-  listed when the BIOS and the CMOS both report no drive.
+  and the kernel listed `fd0` as a 1.44M drive anyway; reading it failed
+  with an I/O error in about two seconds. Fixed 2026-12-11 (section 4).
+
+## 4. Faster boot and native AHCI (2026-12-11)
+
+Measured on q35 with the newest CPU model QEMU offers (`GraniteRapids`,
+also `-cpu max`): power on to `login:` went from 3.3 s to 0.35 s. Figures
+in `alci/RESULTS.md`.
+
+- **MBR (`bootblocks/mbr.S`).** The boot manager waited 50 ticks (2.75 s)
+  for a key on every boot. It now boots the active partition at once;
+  the partition menu (`F1234>`) opens when Shift, Ctrl or Alt is held, or
+  a key is already waiting, as the MBR starts. Also 2.6 s less on the
+  86Box XT and AT.
+- **IDE probe (`idequery.c`).** On a machine whose SATA controller runs in
+  AHCI mode the legacy IDE ports float and the status register reads
+  0xFF; the probe took that as "busy" and waited its full 300 ms. It now
+  stops at once on 0xFF, the ATA rule for "no controller".
+- **Floppy count (`bios.c`).** When INT 13h AH=08h fails on an AT class
+  machine and CMOS register 10h lists no drive, no floppy is listed.
+- **AHCI driver (`ahci.c`, `ahci-asm.S`, `CONFIG_BLK_DEV_AHCI`).** For 386
+  and later. The BIOS still finds and boots the disk; at boot the driver
+  looks for an AHCI controller on PCI buses 0 to 7, and takes over a
+  BIOS hard disk only when its first sector, read through the BIOS and
+  through exactly one running AHCI port, is the same. It then builds the
+  READ/WRITE DMA EXT command itself in slot 0 of the command list the
+  firmware gave the port (so the BIOS can still use the port) and the
+  controller moves the data by DMA straight into the buffer, also a
+  buffer in extended memory, without the copy through `DMASEG`. Registers
+  are reached in unreal mode. Any error gives the disk back to the BIOS
+  for good. The code (608 bytes) sits in `.fartext.drv.ahci`, given back
+  at boot when no disk is taken over. With the driver the disk no longer
+  goes through SeaBIOS, so the desktop also works on QEMU with SMM on.
+  It is on in `alci/elks-modern.config` only: `alci/elks.config` (the
+  8088 builds) leaves it out, so resident memory there is unchanged.
+  Checked: boot and desktop on i440FX IDE (not taken over), q35 AHCI,
+  q35 with two disks, q35 from USB (not taken over), UEFI + CSMWrap;
+  164 programs copied and a 6 MB file written through the driver, read
+  back byte for byte from the image, `fsck.minix` clean.
+
+To build a hard disk image with the driver, use `alci/elks-modern.config`
+in place of `alci/elks.config` for the kernel (copy it to `.config`,
+`yes '' | make config`, `make all`, then the hd32 steps of
+`mkrelease.sh`).

@@ -7,6 +7,8 @@ Steps come from env STEPS, separated by '|':
   type:TEXT   type it (\\n is Enter)        key:NAME  one QEMU key name
   sleep:S     wait S seconds                 shot:FILE screendump (PPM)
   mon:CMD     a human monitor command, its output printed
+  hold:KEY    press and keep a key down (QEMU qcode, e.g. shift)
+  release:KEY let it go
 Prints the time of each wait matched (seconds since QEMU started) and the
 text screen at the end. Exit status 1 if a wait timed out.
 Used by alci/tests/modern-pc.sh (see alci/docs/modern-pc.md)."""
@@ -57,7 +59,7 @@ for st in [x for x in os.environ.get('STEPS', '').split('|') if x]:
         while time.time() - t0 < tmo:
             if arg in screen(): print(f'[{time.time()-t0:6.2f}s] saw {arg!r}'); break
             if p.poll() is not None: break
-            time.sleep(0.1)
+            time.sleep(0.01)
         else:
             print(f'[{time.time()-t0:6.2f}s] TIMEOUT waiting for {arg!r}'); ok = False; break
     elif op == 'key': cmd('sendkey ' + arg)
@@ -65,6 +67,8 @@ for st in [x for x in os.environ.get('STEPS', '').split('|') if x]:
     elif op == 'sleep': time.sleep(float(arg))
     elif op == 'shot': cmd(f'screendump {arg}')
     elif op == 'mon': print(cmd(arg))
+    elif op in ('hold', 'release'):
+        f.write(json.dumps({"execute": "input-send-event", "arguments": {"events": [{"type": "key", "data": {"down": op == 'hold', "key": {"type": "qcode", "data": arg}}}]}}).encode() + b'\n'); f.flush(); _rd()
 print('----- screen -----'); print(screen())
 cmd('quit')
 try: p.wait(3)

@@ -2064,6 +2064,36 @@ holds the opening back; the floppy driver and the size of `wp.prg` are.
 `wp.prg` has 53 KB of code, more than the 24 KB of closed programs the
 desktop keeps in memory, so a closed Alci Write is always read again.
 
+## Boot and disk on today's PCs (QEMU, 2026-12-11)
+
+Alci `e75ce5e` (before) against this change, both from
+`alci/scripts/mkrelease.sh` (hard disk image, release `/bootopts`, login
+prompt). QEMU 8.2 without KVM, q35 chipset with SMM off, CPU model
+`GraniteRapids`, 512 MB, SATA (AHCI) disk; five runs each, wall seconds
+from QEMU's start, firmware included.
+
+| | `e75ce5e` | this change |
+| --- | --- | --- |
+| power on to `login:` | 3.31 to 3.36 | 0.33 to 0.39 |
+| `cat /bin/* > /dev/null` (166 programs) | 0.83 to 1.19 | 0.42 to 0.54 |
+| 16 MB raw read of `/dev/hda` | 6.0 | 2.5 to 2.9 |
+| UEFI (OVMF) + CSMWrap, power on to `login:` | 10.8 | 6.5 to 7.3 |
+
+Where the boot time went: 2.75 s in the MBR waiting 50 ticks for a key,
+0.2 to 0.3 s in the IDE CHS probe waiting for a controller that a SATA
+machine in AHCI mode does not have (status reads 0xFF). The disk rows
+come from the AHCI driver (`CONFIG_BLK_DEV_AHCI`, `alci/elks-modern.config`
+only). The 8088 configuration (`alci/elks.config`) keeps 111599 bytes for
+good against 111600 before (text, data and bss unchanged; the probe fixes
+add 33 bytes of init code); 256k kernel 76540, ceiling 76541.
+
+86Box, real BIOS, serial console, `alci/tests/functional.txt` with the
+strict tools: 34/34 and output identical to `e75ce5e` on xt, t1200,
+pc1512, at (hd32), t1200 (hd20t), xt (fd720 with `functional-fd.txt`)
+and QEMU. With the MBR in front of the hd32 image (`-P63,16,63 -Sm`,
+`HDGEOM=63,16,64`): boot to prompt XT 43.26 s before, 40.63 s after; AT
+23.76 s, 21.10 s (emulated, POST included); same output.
+
 ## Emulator updates
 
 Merges of upstream MartyPC (`dbalsom/martypc` into `elks-bench`) and 86Box
