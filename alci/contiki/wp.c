@@ -3353,10 +3353,8 @@ static unsigned short gsoff, gdoff, growS[64], growD[64];
    its width (255: not looked at yet), its rows with ink */
 static unsigned char __far *gis;        /* (the strip the places are in) */
 static unsigned short __far *gio;       /* (and its table of places) */
-static struct {
-  unsigned short o;
-  unsigned char w, t0, t1;
-} gi[224];
+static unsigned short gio_o[224];       /* (separate arrays: indexed without */
+static unsigned char giw[224], git0[224], git1[224];   /* a multiply) */
 static void
 gctx_off(void)
 {
@@ -3407,10 +3405,10 @@ fast_glyph(struct fset *f, unsigned char sty, unsigned short x, short top, unsig
           unsigned char __far *t = (unsigned char __far *)(ot + 225);
           unsigned char k;
           for(k = 0; k < 224; ++k, t += 2) {
-            gi[k].o = ot[k];
-            gi[k].w = t[0] == 255 ? 255 : ot[k + 1] - ot[k] > 16 ? 254 : (unsigned char)(ot[k + 1] - ot[k]);
-            gi[k].t0 = t[0];
-            gi[k].t1 = t[1];
+            gio_o[k] = ot[k];
+            giw[k] = t[0] == 255 ? 255 : ot[k + 1] - ot[k] > 16 ? 254 : (unsigned char)(ot[k + 1] - ot[k]);
+            git0[k] = t[0];
+            git1[k] = t[1];
           }
           gif = f;
           gis = strip;
@@ -3434,21 +3432,21 @@ fast_glyph(struct fset *f, unsigned char sty, unsigned short x, short top, unsig
     return 0;
   }
   c -= 32;
-  w = gi[c].w;
+  w = giw[c];
   if(w == 255) {                        /* its trims found since (by glyph1)? */
     unsigned char __far *t = (unsigned char __far *)(gio + 225) + 2 * c;
     if(t[0] == 255) {
       return 0;
     }
     w = gio[c + 1] - gio[c] > 16 ? 254 : (unsigned char)(gio[c + 1] - gio[c]);
-    gi[c].w = w;
-    gi[c].t0 = t[0];
-    gi[c].t1 = t[1];
+    giw[c] = w;
+    git0[c] = t[0];
+    git1[c] = t[1];
   }
   if(w == 254) {
     return 0;                           /* (wider than two bytes) */
   }
-  if(gi[c].t0 >= gi[c].t1) {
+  if(git0[c] >= git1[c]) {
     return 1;                           /* (no ink) */
   }
   px = (short)x - (short)hx;
@@ -3457,21 +3455,21 @@ fast_glyph(struct fset *f, unsigned char sty, unsigned short x, short top, unsig
   if(px < 0 || w == 0 || (px >> 3) + ((w + 7) >> 3) + 1 > wc) {
     return 0;
   }
-  o = gi[c].o;
-  soff = gsoff + (o >> 3) + growS[gi[c].t0];
-  doff = gdoff + growD[gi[c].t0] + (px >> 3);
-  glyph_cols(soff, doff, o & 7, px & 7, w > 8 ? 8 : w, gi[c].t1 - gi[c].t0);
+  o = gio_o[c];
+  soff = gsoff + (o >> 3) + growS[git0[c]];
+  doff = gdoff + growD[git0[c]] + (px >> 3);
+  glyph_cols(soff, doff, o & 7, px & 7, w > 8 ? 8 : w, git1[c] - git0[c]);
   if(w > 8) {
-    glyph_cols(soff + 1, doff + 1, o & 7, px & 7, w - 8, gi[c].t1 - gi[c].t0);
+    glyph_cols(soff + 1, doff + 1, o & 7, px & 7, w - 8, git1[c] - git0[c]);
   }
   if(e > glast) {
     glast = e;
   }
-  if(gi[c].t0 < gr0) {
-    gr0 = gi[c].t0;
+  if(git0[c] < gr0) {
+    gr0 = git0[c];
   }
-  if(gi[c].t1 > gr1) {
-    gr1 = gi[c].t1;
+  if(git1[c] > gr1) {
+    gr1 = git1[c];
   }
   return 1;
 }
