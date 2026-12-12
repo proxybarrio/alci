@@ -1255,6 +1255,32 @@ far.
   view 5.2 -> 3.1 s to the first change; the screens the same as before,
   with and without the .wp2 files.
 
+## 3zc. Measuring and drawing a page faster (2026-12-12)
+
+- `line_end` walks runs of plain letters in assembly (widths by `xlat`
+  from the set's table, the last space noted, stopping at a code, a tab,
+  a field, a new line or the right edge); `line_h` skips them with a
+  compare loop. A paragraph's start is found backwards a block at a
+  time (`para_back`, the string instruction of `last_end`).
+- A page drawn whole draws and shows each line as soon as it is measured
+  (`lay_line`), so the first lines are on the screen before the last are
+  measured.
+- Plain letters are drawn straight from `draw_span` (`fast_glyph`): the
+  strip, the rows' places and the letters' places, widths and trims
+  worked out once for the font in use (near arrays), each letter then
+  two calls of the assembly loop; the canvas rows' ink raised once per
+  run. Anything else goes through `glyph` as before. The row of the
+  letters worked out again only when the font or style changes.
+- The CGA copy of the canvas to the screen moves two bytes at a time.
+- A new line typed or taken out is an edit `shift_line` follows too; a
+  new paragraph typed before one (or an empty one taken out) lets the
+  lines after it move with their pixels.
+- On the XT, 25 KB text, against WORD (`wp-os8088.md`): page up again
+  800 ms (WORD 792), page down again 1,048 (812), page up with nothing
+  made 444 / 1,584 (32 / 580), letters at the start 204 to 344 (164),
+  Enter at the start 716 (384), Backspace there 900 (732), in the middle
+  Enter 404 (1,660) and Backspace 664 (1,160).
+
 ## 4. Licences
 
 - PC/GEOS code (Apache 2.0): logic rewritten in C, the file keeps the
