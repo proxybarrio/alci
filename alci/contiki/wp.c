@@ -959,9 +959,10 @@ out_of_code(tpos p)
   }
   return p;
 }
-/* where the last END in q[0 .. n) is: its index + 1; 0 if none */
+/* where the last byte ch (END, a new line) in q[0 .. n) is: its index + 1;
+   0 if none */
 static unsigned short
-last_end(const char __far *q, unsigned short n)
+last_of(const char __far *q, unsigned short n, unsigned char ch)
 {
 #if defined(__ia16__)
   unsigned short seg = (unsigned short)((unsigned long)q >> 16);
@@ -971,14 +972,31 @@ last_end(const char __far *q, unsigned short n)
   }
   __asm__ volatile ("push %%es\n\tmov %%dx,%%es\n\tstd\n\trepne scasb\n\tcld\n\t"
                     "jne 1f\n\tinc %%cx\n\tjmp 2f\n1:\txor %%cx,%%cx\n2:\tpop %%es"
-                    : "+D" (di), "+c" (n) : "d" (seg), "a" ((unsigned short)END) : "memory", "cc");
+                    : "+D" (di), "+c" (n) : "d" (seg), "a" ((unsigned short)ch) : "memory", "cc");
   return n;
 #else
-  while(n > 0 && q[n - 1] != END) {
+  while(n > 0 && (unsigned char)q[n - 1] != ch) {
     --n;
   }
   return n;
 #endif
+}
+#define last_end(q, n) last_of(q, n, END)
+/* the start of the paragraph q is in: just past the last new line before
+   it (0: none), found a block at a time with the string instruction */
+static tpos
+para_back(tpos q)
+{
+  unsigned short b, o, k;
+  while(q > 0) {
+    b = find(q - 1, &o);
+    k = last_of(blk[b], o + 1, '\n');
+    if(k) {
+      return q - 1 - o + k;
+    }
+    q -= o + 1;
+  }
+  return 0;
 }
 /* the formatting in force at p: the last font code and the last ruler
    code before it */
@@ -3146,9 +3164,7 @@ line_start(tpos p, struct st *s0)
 {
   tpos q = p, e;
   struct st s, t;
-  while(q > 0 && char_at(q - 1) != '\n') {
-    --q;                                /* the paragraph's start */
-  }
+  q = para_back(q);                     /* the paragraph's start */
   s = state_at(q);
   for(;; q = e) {
     t = s;
@@ -5261,9 +5277,7 @@ set_ruler(const struct ruler *r)
 {
   tpos q = cur, top = ls[0];
   struct st t;
-  while(q > 0 && char_at(q - 1) != '\n') {
-    --q;
-  }
+  q = para_back(q);
   if(!PSTART(q)) {
     message = "A paragraph too long for this";   /* (its start out of the window) */
     return;
@@ -5371,7 +5385,7 @@ cut_part(tpos a, tpos b)
   tpos q, k;
   unsigned char c[CODE];
   fb = state_at(b);                     /* the font after the part */
-  for(q = b; q > 0 && char_at(q - 1) != '\n'; --q) ;
+  q = para_back(b);
   t = state_at(q);
   para_start(q, &t);                    /* the ruler of b's paragraph */
   pin_next(b, &t.r);                    /* the paragraphs after keep it */
@@ -5507,7 +5521,7 @@ paste(void) __far
   }
   cur = past_ruler(cur);                /* the paragraph's ruler stays first */
   x_of(curl, cur, &fc);                 /* the font at the cursor */
-  for(p = cur; p > 0 && char_at(p - 1) != '\n'; --p) ;
+  p = para_back(cur);
   pr = state_at(p);
   para_start(p, &pr);                   /* its paragraph's ruler */
   p = cur;
@@ -7311,7 +7325,7 @@ lines_back(tpos s, unsigned char n, struct st *s0)
   struct st t;
   unsigned char k, h;
   while(n > 0 && end > 0) {
-    for(q0 = end - 1; q0 > 0 && char_at(q0 - 1) != '\n'; --q0) ;
+    q0 = para_back(end - 1);
     t = state_at(q0);
     for(q = q0, k = h = 0; q < end; q = e) {
       if(pp_cut == 3 && key_now()) {
