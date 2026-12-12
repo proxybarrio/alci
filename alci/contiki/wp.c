@@ -3492,6 +3492,8 @@ draw_span(unsigned char j, tpos p, tpos e, unsigned short x, const struct st *sp
       if(ISCODE(c)) {
         p += read_code(&b, &o, &s);
         f = get_set(&s);
+        tf = NULL;                      /* (a set's place may hold another font now) */
+        GCTX_OFF();
         ++o;
         if(c == PIC && PIC_W) {
           pic_draw(x, y0 + lb[j] - PIC_H, y0);
