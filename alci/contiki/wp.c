@@ -3349,6 +3349,9 @@ static struct fset *gf;
 static unsigned char gsty, gok, gr0 = 255, gr1, glast;
 static short gtop;
 static unsigned short gsoff, gdoff, growS[64], growD[64];
+static struct fset *grf;
+static unsigned short grst;
+static unsigned char grwc, grh;
 /* each letter of the font in use, near at hand: its place in the strip,
    its width (255: not looked at yet), its rows with ink */
 static unsigned char __far *gis;        /* (the strip the places are in) */
@@ -3420,9 +3423,15 @@ fast_glyph(struct fset *f, unsigned char sty, unsigned short x, short top, unsig
         gdoff = (unsigned short)(unsigned long)bm + (unsigned short)top * wc;
         g_stride = stride;
         g_wc = wc;
-        for(r = 0, o = soff = 0; r < f->h; ++r, o += stride, soff += wc) {
-          growS[r] = o;
-          growD[r] = soff;
+        if(f != grf || stride != grst || wc != grwc || f->h != grh) {
+          grf = f;                      /* (the rows' places: the same for */
+          grst = stride;                /* every line of the font) */
+          grwc = wc;
+          grh = f->h;
+          for(r = 0, o = soff = 0; r < f->h; ++r, o += stride, soff += wc) {
+            growS[r] = o;
+            growD[r] = soff;
+          }
         }
         gok = 1;
       }
@@ -3473,6 +3482,142 @@ fast_glyph(struct fset *f, unsigned char sty, unsigned short x, short top, unsig
   }
   return 1;
 }
+/* A run of plain letters drawn in one loop of assembly, as the text
+   routines of GEOS and Windows do it: from the text at g_tseg:g_tp up to
+   g_te, x at g_x, the font's tables of fast_glyph (its context already
+   set by a letter before). It stops at anything else (a code, a field, a
+   letter not looked at yet or wider than two bytes, one cut by the view),
+   left to draw_span; g_tp and g_x say how far it went. In C the same
+   letters cost a call each and their tests (the profile of a page drawn:
+   fast_glyph and draw_span above the rows' own loop) */
+static unsigned short g_tp __attribute__((used)), g_te __attribute__((used)),
+                      g_tseg __attribute__((used)), g_x __attribute__((used)),
+                      g_k __attribute__((used));
+static unsigned char *g_cw __attribute__((used));
+static unsigned char g_n __attribute__((used)), g_w __attribute__((used)),
+                     g_ss __attribute__((used)), g_sd __attribute__((used));
+extern void wp_glyph_run(void);
+__asm__ (
+  "\t.pushsection .text\n"
+  "\t.global wp_glyph_run\n"
+  "wp_glyph_run:\n"
+  "\tpush %bp\n\tpush %si\n\tpush %di\n\tpush %es\n"
+  "gr_next:\n"
+  "\tmov g_tp,%si\n"
+  "\tcmp g_te,%si\n"
+  "\tjb 1f\n"
+  "\tjmp gr_end\n"
+  "1:\tmov g_tseg,%es\n"
+  "\tmov %es:(%si),%al\n"
+  "\tcmp $32,%al\n"
+  "\tjae 1f\n"
+  "\tjmp gr_end\n"                      /* (a code, a field: to draw_span) */
+  "1:\txor %ah,%ah\n"
+  "\tsub $32,%al\n"
+  "\tmov %ax,%bx\n"
+  "\tmov g_cw,%di\n"
+  "\tmov (%bx,%di),%cl\n"
+  "\txor %ch,%ch\n"                     /* (cx: its width, points) */
+  "\tor %bx,%bx\n"
+  "\tjz gr_skip\n"                      /* (a space: moved past) */
+  "\tmov giw(%bx),%dl\n"
+  "\tcmp $254,%dl\n"
+  "\tjb 1f\n"
+  "\tjmp gr_end\n"
+  "1:\tmov git0(%bx),%dh\n"
+  "\tcmp git1(%bx),%dh\n"
+  "\tjb gr_ink\n"
+  "gr_skip:\n"                          /* (no ink: moved past) */
+  "\tinc %si\n\tmov %si,g_tp\n"
+  "\tadd %cx,g_x\n"
+  "\tjmp gr_next\n"
+  "gr_ink:\n"
+  "\tmov g_x,%ax\n"
+  "\tsub hx,%ax\n"
+  "\tjae 1f\n"
+  "\tjmp gr_end\n"                      /* (left of the view) */
+  "1:\tcmpb $4,zn\n"
+  "\tje 3f\n"
+  "\tcmpb $8,zn\n"
+  "\tjne 2f\n"
+  "\tshl %ax\n"
+  "\tjmp 3f\n"
+  "2:\tmov %ax,%di\n\tshr %di\n\tshr %di\n\tadd %di,%ax\n"
+  "3:\tor %dl,%dl\n"
+  "\tjnz 1f\n"
+  "\tjmp gr_end\n"
+  "1:\tmov %cx,g_k\n"
+  "\tmov %ax,%di\n\tshr %di\n\tshr %di\n\tshr %di\n"   /* (di: its byte) */
+  "\tmov %dl,%cl\n\txor %ch,%ch\n\tadd $7,%cx\n"
+  "\tshr %cx\n\tshr %cx\n\tshr %cx\n\tadd %di,%cx\n\tinc %cx\n"
+  "\tor %ch,%ch\n"
+  "\tjnz 1f\n"
+  "\tcmp wc,%cl\n"
+  "\tjbe 2f\n"
+  "1:\tjmp gr_end\n"                    /* (past the right edge) */
+  "2:\tinc %si\n\tmov %si,g_tp\n"       /* (taken: drawn) */
+  "\tmov g_k,%si\n\tadd %si,g_x\n"
+  "\tcmp %cl,glast\n\tjae 1f\n\tmov %cl,glast\n"
+  "1:\tcmp %dh,gr0\n\tjbe 1f\n\tmov %dh,gr0\n"
+  "1:\tmov git1(%bx),%cl\n"
+  "\tcmp %cl,gr1\n\tjae 1f\n\tmov %cl,gr1\n"
+  "1:\tsub %dh,%cl\n\tmov %cl,g_n\n"
+  "\tmov %dl,g_w\n"
+  "\tand $7,%al\n\tmov %al,g_sd\n"
+  "\tshl %bx\n"
+  "\tmov gio_o(%bx),%si\n"
+  "\tmov %si,%ax\n\tand $7,%al\n\tmov %al,g_ss\n"
+  "\tshr %si\n\tshr %si\n\tshr %si\n"
+  "\tadd gsoff,%si\n"
+  "\tmov %dh,%bl\n\txor %bh,%bh\n\tshl %bx\n"
+  "\tadd growS(%bx),%si\n"
+  "\tadd gdoff,%di\n"
+  "\tadd growD(%bx),%di\n"
+  "\tmov g_w,%dl\n"
+  "\tcmp $8,%dl\n\tjbe 1f\n\tmov $8,%dl\n"
+  "1:\tcall gr_cols\n"
+  "\tmov g_w,%dl\n"
+  "\tsub $8,%dl\n"
+  "\tja 1f\n"
+  "\tjmp gr_next\n"
+  "1:\tinc %si\n\tinc %di\n"
+  "\tcall gr_cols\n"
+  "\tjmp gr_next\n"
+  "gr_end:\n"
+  "\tpop %es\n\tpop %di\n\tpop %si\n\tpop %bp\n"
+  "\tret\n"
+  /* up to 8 columns (dl) of the rows g_n: the strip's word at si masked
+     from bit g_ss, moved to bit g_sd, or-ed at di; si, di kept */
+  "gr_cols:\n"
+  "\tpush %si\n\tpush %di\n"
+  "\tmov g_ss,%cl\n"
+  "\tmov $0xffff,%bx\n\tshr %cl,%bx\n"
+  "\tadd %dl,%cl\n"
+  "\tmov $0xffff,%ax\n\tshr %cl,%ax\n\tnot %ax\n\tand %ax,%bx\n"
+  "\tmov g_sd,%cl\n"
+  "\tsub g_ss,%cl\n"
+  "\tmov g_n,%ch\n"
+  "\tmov g_wc,%dx\n"
+  "\tmov g_stride,%bp\n"
+  "\tmov g_dseg,%es\n"
+  "\tmov g_sseg,%ax\n"
+  "\tjb gr_left\n"
+  "\tmov %ax,%ds\n"
+  "0:\tmov (%si),%ax\n\txchg %al,%ah\n\tand %bx,%ax\n\tjz 1f\n"
+  "\tshr %cl,%ax\n\tor %ah,%es:(%di)\n\tor %al,%es:1(%di)\n"
+  "1:\tadd %bp,%si\n\tadd %dx,%di\n\tdec %ch\n\tjnz 0b\n"
+  "\tjmp 2f\n"
+  "gr_left:\n"
+  "\tneg %cl\n"
+  "\tmov %ax,%ds\n"
+  "0:\tmov (%si),%ax\n\txchg %al,%ah\n\tand %bx,%ax\n\tjz 1f\n"
+  "\tshl %cl,%ax\n\tor %ah,%es:(%di)\n\tor %al,%es:1(%di)\n"
+  "1:\tadd %bp,%si\n\tadd %dx,%di\n\tdec %ch\n\tjnz 0b\n"
+  "2:\tpush %ss\n\tpop %ds\n"
+  "\tpop %di\n\tpop %si\n"
+  "\tret\n"
+  "\t.popsection\n"
+);
 #define GCTX_OFF() gctx_off()
 #define FAST_GLYPH(f, sty, x, top, c) fast_glyph(f, sty, x, top, c)
 #else
@@ -3515,6 +3660,30 @@ draw_span(unsigned char j, tpos p, tpos e, unsigned short x, const struct st *sp
         }
         continue;
       }
+#if defined(__ia16__)
+      if(c >= ' ' && gok == 1 && f == gf && f == tf && s.sty == gsty && s.sty == tsty
+         && (short)tt == gtop && !(s.sty & S_UNDER) && p >= ljl[j]) {
+        unsigned short n = blen[b] - o, t0;   /* (the letters after the first, */
+        if(n > e - p) {                 /* in one go; a page made ahead asks */
+          n = e - p;                    /* for keys every few) */
+        }
+        if(pp_cut == 1 && n > 8) {
+          n = 8;
+        }
+        g_tseg = (unsigned short)((unsigned long)blk[b] >> 16);
+        t0 = g_tp = (unsigned short)(unsigned long)blk[b] + o;
+        g_te = t0 + n;
+        g_x = x;
+        g_cw = f->cw;
+        wp_glyph_run();
+        if((n = g_tp - t0) != 0) {
+          x = g_x;
+          p += n;
+          o += n;
+          continue;
+        }
+      }
+#endif
       k = WID(f, c, x, &s, p);
       if(c == ' ' && p < ljl[j]) {      /* justified */
         k += lq[j] + (nsp++ < lrm[j]);

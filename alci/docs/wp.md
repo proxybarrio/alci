@@ -1318,6 +1318,21 @@ far.
   cursor's line first helped one case (third letter at the start, first
   change 324 -> 244 ms). Worth trying again only with a way to see a
   key without a system call.
+- GEOS and Windows draw a string in one loop over its letters (the
+  driver's text routine), not a call a letter. Done (2026-12-12): after
+  the first letter of a line, the plain letters that follow are drawn by
+  one loop of assembly (`wp_glyph_run`), which stops at anything else
+  (codes, fields, letters not looked at yet, wider than two bytes or cut
+  by the view) and leaves it to `draw_span`; the rows' places of a font
+  are worked out once, no longer once a line. The profile of a page
+  drawn had the calls and tests of each letter (`fast_glyph`,
+  `draw_span`) costing more than the rows' own loop. XT, 25 KB text:
+  page down again 1,060 -> 776 ms, page up with nothing made 1,584 ->
+  1,332 ms, page up again 780 -> 560 ms, Backspace at the start 852 ->
+  820 ms, Enter at the start 716 -> 696 ms; screens the same, in the
+  normal and the narrow view, with and without the `.wp2` fonts. While
+  a page is made ahead, the loop takes 8 letters at a time, so keys are
+  still looked at.
 
 ## 4. Licences
 

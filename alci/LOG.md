@@ -731,3 +731,8 @@
   the XT and not kept: no gain typing fast, single keys 20 to 70 ms
   slower (asking the keyboard is a system call; lines left for later
   lose the shift by pixels). `alci/docs/wp.md` 3zd.
+- Alci Write: the plain letters of a line drawn by one loop of assembly
+  after the first (as the text routines of GEOS and Windows do), the
+  rows' places of a font worked out once. XT, 25 KB text: page down
+  1,060 -> 776 ms, page up 1,584 -> 1,332 ms (again: 780 -> 560 ms).
+  `alci/docs/wp.md` 3zd.
