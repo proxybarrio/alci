@@ -5369,9 +5369,13 @@ draw_widget(struct ctk_widget *w, unsigned char x, unsigned char y,
                                 "mov %%dx,%%ds\n\tcld\n\trep movsb\n\tpop %%es\n\tpop %%ds"
                                 : "+S" (si), "+D" (di), "+c" (k) : "d" (sseg) : "ax", "memory", "cc");
 #else
+              /* (two bytes at a time: the loop's own cost halved) */
               __asm__ volatile ("push %%ds\n\tpush %%es\n\tmov $0xb800,%%ax\n\tmov %%ax,%%es\n\t"
-                                "mov %%dx,%%ds\n\tcld\n"
-                                "1:\tlodsb\n\tnot %%al\n\tstosb\n\tloop 1b\n\tpop %%es\n\tpop %%ds"
+                                "mov %%dx,%%ds\n\tcld\n\tshr $1,%%cx\n\tjnc 2f\n\t"
+                                "lodsb\n\tnot %%al\n\tstosb\n"
+                                "2:\tjcxz 3f\n"
+                                "1:\tlodsw\n\tnot %%ax\n\tstosw\n\tloop 1b\n"
+                                "3:\tpop %%es\n\tpop %%ds"
                                 : "+S" (si), "+D" (di), "+c" (k) : "d" (sseg) : "ax", "memory", "cc");
 #endif
             }

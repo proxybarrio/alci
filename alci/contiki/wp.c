@@ -1092,10 +1092,12 @@ struct fset {
 };
 static struct fset fs[NSET];
 static unsigned char nfs;
+static struct fset *gif;                /* (draw_span's letters table: its set) */
 /* the letters' widths from the places in the strip */
 static void
 cw_fill(struct fset *f)
 {
+  gif = NULL;
   unsigned char k;
   unsigned short a = f->offs[0], e;
   for(k = 0; k < 224; ++k, a = e) {
@@ -1218,6 +1220,7 @@ drop_s5(struct fset *f)
 {
   if(f->s5 != NULL) {
     fmemfree(f->s5);
+    gif = NULL;
     fmemfree(f->o5);
     f->s5 = NULL;
     f->o5 = NULL;
@@ -1241,6 +1244,7 @@ drop_strip(struct fset *keep)
   }
   if(old->strip != NULL) {
     fmemfree(old->strip);
+    gif = NULL;
     old->strip = NULL;
     stripmem -= old->stripsize;
   }
@@ -1448,6 +1452,7 @@ get_set(const struct st *s)
     }
     if(f->strip != NULL) {
       fmemfree(f->strip);
+      gif = NULL;
       stripmem -= f->stripsize;
     }
     drop_s5(f);
@@ -1516,6 +1521,7 @@ get_strip(struct fset *f)
       close(fd);
     }
     fmemfree(f->strip);
+    gif = NULL;
     f->strip = NULL;
     stripmem -= f->stripsize;
     return 0;
@@ -1556,6 +1562,7 @@ s5_file(struct fset *f)
      || !read_at(fd, base + pos + 225 * 2, f->s5, sz - 2)) {
     if(f->s5 != NULL) {
       fmemfree(f->s5);
+      gif = NULL;
     }
     fmemfree(f->o5);
     f->s5 = NULL;
@@ -3314,16 +3321,162 @@ pic_draw(unsigned short x, unsigned short y, unsigned short y0)
     }
   }
 }
+#if defined(__ia16__)
+/* The plain letters of a run drawn straight from draw_span: what glyph
+   and glyph1 work out for every letter (the strip, the rows' places)
+   worked out once for a font, a style and a row, the rows each letter
+   holds ink in taken from its trims, the canvas rows' ink raised once at
+   the end (as far as the run's letters go: a bound). Anything else (a
+   letter not met yet, one cut by the view, wider than two bytes, italic,
+   bold made, outlined, rows outside the canvas) goes through glyph. */
+static struct fset *gf;
+static unsigned char gsty, gok, gr0 = 255, gr1, glast;
+static short gtop;
+static unsigned short gsoff, gdoff, growS[64], growD[64];
+/* each letter of the font in use, near at hand: its place in the strip,
+   its width (255: not looked at yet), its rows with ink */
+static unsigned char __far *gis;        /* (the strip the places are in) */
+static unsigned short __far *gio;       /* (and its table of places) */
+static struct {
+  unsigned short o;
+  unsigned char w, t0, t1;
+} gi[224];
+static void
+gctx_off(void)
+{
+  unsigned char r;
+  if(gok == 1) {
+    for(r = gr0; r < gr1; ++r) {
+      if(ink[gtop + r] < glast) {
+        ink[gtop + r] = glast;
+      }
+    }
+  }
+  gr0 = 255;
+  gr1 = glast = 0;
+  gf = NULL;
+  gok = 0;
+}
+static unsigned char
+fast_glyph(struct fset *f, unsigned char sty, unsigned short x, short top, unsigned char c)
+{
+  unsigned short o, soff, doff;
+  unsigned char e, w;
+  short px;
+  if(f != gf || sty != gsty || top != gtop) {
+    unsigned char __far *strip = NULL;
+    unsigned short __far *ot = NULL;
+    unsigned short stride = 0;
+    unsigned char sz = 0, r;
+    gctx_off();
+    gf = f;
+    gsty = sty;
+    gtop = top;
+    gok = 2;
+    if(!(sty & S_ITALIC) && !f->synth && !f->outl && top >= 0 && top + f->h <= (short)ph
+       && f->h <= 64 && (zn == 4 || zn == 5 || zn == 8)) {
+      if((zn == 5 || (zn == 8 && !f->fx)) && get_s5(f)) {
+        ot = f->o5;
+        strip = f->s5;
+        stride = f->stride5;
+        sz = zn;
+      } else if(get_strip(f)) {
+        ot = f->offs;
+        strip = f->strip;
+        stride = f->stride;
+        sz = f->fx ? 8 : 4;
+      }
+      if(sz == zn) {
+        if(f != gif || strip != gis) {  /* another font: its letters looked at anew */
+          unsigned char __far *t = (unsigned char __far *)(ot + 225);
+          unsigned char k;
+          for(k = 0; k < 224; ++k, t += 2) {
+            gi[k].o = ot[k];
+            gi[k].w = t[0] == 255 ? 255 : ot[k + 1] - ot[k] > 16 ? 254 : (unsigned char)(ot[k + 1] - ot[k]);
+            gi[k].t0 = t[0];
+            gi[k].t1 = t[1];
+          }
+          gif = f;
+          gis = strip;
+          gio = ot;
+        }
+        g_sseg = (unsigned short)((unsigned long)strip >> 16);
+        g_dseg = (unsigned short)((unsigned long)bm >> 16);
+        gsoff = (unsigned short)(unsigned long)strip;
+        gdoff = (unsigned short)(unsigned long)bm + (unsigned short)top * wc;
+        g_stride = stride;
+        g_wc = wc;
+        for(r = 0, o = soff = 0; r < f->h; ++r, o += stride, soff += wc) {
+          growS[r] = o;
+          growD[r] = soff;
+        }
+        gok = 1;
+      }
+    }
+  }
+  if(gok != 1) {
+    return 0;
+  }
+  c -= 32;
+  w = gi[c].w;
+  if(w == 255) {                        /* its trims found since (by glyph1)? */
+    unsigned char __far *t = (unsigned char __far *)(gio + 225) + 2 * c;
+    if(t[0] == 255) {
+      return 0;
+    }
+    w = gio[c + 1] - gio[c] > 16 ? 254 : (unsigned char)(gio[c + 1] - gio[c]);
+    gi[c].w = w;
+    gi[c].t0 = t[0];
+    gi[c].t1 = t[1];
+  }
+  if(w == 254) {
+    return 0;                           /* (wider than two bytes) */
+  }
+  if(gi[c].t0 >= gi[c].t1) {
+    return 1;                           /* (no ink) */
+  }
+  px = (short)x - (short)hx;
+  px = zn == 4 ? px : zn == 8 ? px << 1 : px + (px >> 2);
+  e = (unsigned char)((px >> 3) + ((w + 7) >> 3) + 1);
+  if(px < 0 || w == 0 || (px >> 3) + ((w + 7) >> 3) + 1 > wc) {
+    return 0;
+  }
+  o = gi[c].o;
+  soff = gsoff + (o >> 3) + growS[gi[c].t0];
+  doff = gdoff + growD[gi[c].t0] + (px >> 3);
+  glyph_cols(soff, doff, o & 7, px & 7, w > 8 ? 8 : w, gi[c].t1 - gi[c].t0);
+  if(w > 8) {
+    glyph_cols(soff + 1, doff + 1, o & 7, px & 7, w - 8, gi[c].t1 - gi[c].t0);
+  }
+  if(e > glast) {
+    glast = e;
+  }
+  if(gi[c].t0 < gr0) {
+    gr0 = gi[c].t0;
+  }
+  if(gi[c].t1 > gr1) {
+    gr1 = gi[c].t1;
+  }
+  return 1;
+}
+#define GCTX_OFF() gctx_off()
+#define FAST_GLYPH(f, sty, x, top, c) fast_glyph(f, sty, x, top, c)
+#else
+#define GCTX_OFF()
+#define FAST_GLYPH(f, sty, x, top, c) 0
+#endif
 /* the letters and underlines of line j from p to e put, from x with
    formatting s there (justified spaces counted from the line's start) */
 static void
 draw_span(unsigned char j, tpos p, tpos e, unsigned short x, const struct st *sp)
 {
-  unsigned short y0 = ly[j], o, b, k;
-  unsigned char c, nsp = 0;
+  unsigned short y0 = ly[j], o, b, k, tt = 0;
+  unsigned char c, nsp = 0, tsty = 0;
+  struct fset *tf = NULL;
   struct st s = *sp;
   struct fset *f;
   f = get_set(&s);
+  GCTX_OFF();
   if(p != NONE && p < len) {
     b = find(p, &o);
     while(p < e) {
@@ -3351,15 +3504,23 @@ draw_span(unsigned char j, tpos p, tpos e, unsigned short x, const struct st *sp
         k += lq[j] + (nsp++ < lrm[j]);
       }
       if(f != NULL && (c >= 32 || ISFIELD(c))) {
-        unsigned short top = y0 + lb[j] - f->base + vshift(f, s.sty);
+        unsigned short top;
+        if(f != tf || s.sty != tsty) {  /* (worked out again only when they change) */
+          tf = f;
+          tsty = s.sty;
+          tt = y0 + lb[j] - f->base + vshift(f, s.sty);
+        }
+        top = tt;
         if(ISFIELD(c)) {
           const char *q = fld_text(c);
           unsigned short xx = x;
+          GCTX_OFF();
           for(; *q; ++q) {
             glyph(f, s.sty, xx, top, *q);
             xx += cwidth(f, *q);
           }
-        } else if(c > ' ') {
+        } else if(c > ' ' && !FAST_GLYPH(f, s.sty, x, (short)top, c)) {
+          GCTX_OFF();                   /* (glyph may move the strips) */
           glyph(f, s.sty, x, top, c);
         }
         if(s.sty & S_UNDER) {
@@ -3371,6 +3532,7 @@ draw_span(unsigned char j, tpos p, tpos e, unsigned short x, const struct st *sp
       ++o;
     }
   }
+  GCTX_OFF();
 }
 /* line j drawn again: its rows cleared, its letters and underlines put */
 static void
