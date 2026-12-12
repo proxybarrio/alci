@@ -2773,6 +2773,35 @@ line_end(tpos s, struct st *s0)
       }
       o = 0;
     }
+#if defined(__ia16__)
+    if(f != NULL) {                     /* a run of plain letters in assembly: */
+      unsigned short si = (unsigned short)(unsigned long)(blk[b] + o), s0i = si;   /* up */
+      unsigned short n = blen[b] - o, sg = (unsigned short)((unsigned long)blk[b] >> 16);
+      unsigned short lsp = 0;           /* to a code, a tab, a field, a new line or */
+      __asm__ volatile ("push %%bp\n\tpush %%es\n\tmov %%ax,%%es\n\txor %%bp,%%bp\n\t"   /* a letter */
+                        "xor %%ax,%%ax\n"                  /* past the right edge; */
+                        "0:\tmov %%es:(%%si),%%al\n\tcmp $32,%%al\n\tjb 9f\n\t"   /* the */
+                        "jne 1f\n\tlea 1(%%si),%%bp\n"   /* last space noted */
+                        "1:\txlat\n\tadd %%ax,%%dx\n\tcmp %%di,%%dx\n\tja 8f\n\t"
+                        "inc %%si\n\tloop 0b\n\tjmp 9f\n"
+                        "8:\tsub %%ax,%%dx\n"
+                        "9:\tmov %%bp,%%ax\n\tpop %%es\n\tpop %%bp"
+                        : "+S" (si), "+c" (n), "+d" (x), "=a" (lsp)
+                        : "a" (sg), "b" (f->cw - 32), "D" (right)
+                        : "memory", "cc");
+      if(lsp > s0i && lsp <= si) {      /* (a space consumed: the line may break */
+        sp = p + (lsp - s0i);           /* after it, in this formatting) */
+        spf = st.fam;
+        spp = st.pt;
+        sps = st.sty;
+      }
+      p += si - s0i;
+      o += si - s0i;
+      if(o >= blen[b]) {
+        continue;
+      }
+    }
+#endif
     c = blk[b][o];
     if(c == '\n' || c == PB) {
       *s0 = st;
@@ -2855,6 +2884,31 @@ line_h(tpos s, tpos e, struct st *t, unsigned char *upp, unsigned char *pb)
         ++b;
         o = 0;
       }
+#if defined(__ia16__)
+      {                                 /* to the next code or page break in */
+        unsigned short n = blen[b] - o; /* assembly (the letters change nothing) */
+        unsigned short di = (unsigned short)(unsigned long)(blk[b] + o), d0 = di;
+        if(n > e - s) {
+          n = e - s;
+        }
+        __asm__ volatile ("push %%es\n\tmov %%ax,%%es\n"
+                          "0:\tcmpb $32,%%es:(%%di)\n\tjb 9f\n\tinc %%di\n\tloop 0b\n"
+                          "9:\tpop %%es"
+                          : "+D" (di), "+c" (n)
+                          : "a" ((unsigned short)((unsigned long)blk[b] >> 16))
+                          : "memory", "cc");
+        s += di - d0;
+        o += di - d0;
+        if(s >= e) {
+          break;
+        }
+        if(o >= blen[b]) {
+          --s;                          /* (the loop steps on: the next block) */
+          --o;
+          continue;
+        }
+      }
+#endif
       c = blk[b][o];
       if(ISCODE(c)) {
         s += read_code(&b, &o, t) - 1;
@@ -3921,6 +3975,18 @@ move_lines(unsigned char r, unsigned char first, unsigned char last)
    "last" changed in any case; stops at a line past "last" that ends and
    is placed as before. All lines are measured first, then the ones that
    only moved have their pixels moved, then the rest are drawn */
+/* line j of a page drawn whole (draw_all), drawn and on the screen at
+   once, its whole rows (the screen had another page there) */
+static void
+lay_line(unsigned char j)
+{
+  if(ly[j] < ph) {
+    draw_line(j);
+    dirty_px(ly[j], ly[j] + lh[j] > ph ? ph : ly[j] + lh[j], 0, wc);
+    update_now();
+  }
+  need[j] = 0;
+}
 static void
 layout_from(unsigned char r, unsigned char first, unsigned char last)
 {
@@ -4003,6 +4069,9 @@ layout_from(unsigned char r, unsigned char first, unsigned char last)
     }
     if((moved || ended || (j >= first && j <= last)) && !(j == same_row && !moved)) {
       need[j] = 1;
+      if(lay_now) {                     /* (a page drawn whole: each line drawn */
+        lay_line(j);                    /* and shown as soon as it is measured) */
+      }
     }
     moved = ended;
     if(!ended && j >= last) {
@@ -4015,6 +4084,9 @@ layout_from(unsigned char r, unsigned char first, unsigned char last)
         measure(j);
         ly[j + 1] = ly[j] + lh[j];
         need[j] = 1;
+        if(lay_now) {
+          lay_line(j);
+        }
       }
       if(j + 1 < MAXL && ls[j + 1] == NONE && ly[j + 1] < ph) {
         cb = ly[j + 1];                 /* (what was below the text before) */
@@ -4030,10 +4102,7 @@ draw:
       if(!shift_line(r, j)) {
         draw_line(j);
       }
-      if(lay_now) {                     /* (the whole row: the screen had another page) */
-        dirty_px(ly[j], ly[j] + lh[j] > ph ? ph : ly[j] + lh[j], 0, wc);
-        update_now();
-      } else if(j + 1 < MAXL && !need[j + 1]) {
+      if(j + 1 < MAXL && !need[j + 1]) {
         update_now();                   /* (a run of lines drawn: shown alone) */
       }
     }
