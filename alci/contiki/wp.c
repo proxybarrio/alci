@@ -5456,12 +5456,64 @@ cut_sel(void)
   }
   return 0;
 }
-/* c typed, in the selection's place */
+/* n letters typed at once (geoWrite's way with keys that came while the
+   screen was being drawn: put in together, the lines laid out and drawn
+   once): as typed does in its general case */
+static void
+typed_n(const unsigned char *t, unsigned char n)
+{
+  unsigned char r = curl, i;
+  struct st s;
+  if(PSTART(cur)) {                     /* (past the codes opening a paragraph) */
+    unsigned char k;
+    while((k = code_at(cur, &s)) != 0 && char_at(cur) != PIC) {
+      cur += k;
+    }
+  }
+  for(i = 0; i < n && insert_at(cur + i, t[i]); ++i) ;
+  if(!i) {
+    return;
+  }
+  shift_lines(r, i);
+  cur += i;
+  if((r == 0 || (back_from(r) == 0 && (cut_top() || midword(ls[1])))) && top_moved()) {
+    return;
+  }
+  lo_ok = cur;
+  ed_a = cur - i;                       /* (plain letters: lines past them shifted) */
+  ed_b = cur;
+  ed_w = 0;
+  layout_from(back_from(r), r, r);
+  ed_a = NONE;
+  lo_ok = NONE;
+}
+#define LETTER(k) (((k) >= 32 && (k) < 127) || ((k) >= 0xa0 && (k) <= 0xff))
+/* c typed, in the selection's place; with the letters typed after it
+   that wait already (a Backspace among them takes one back), all at once */
 static void
 type_over(unsigned char c)
 {
+  unsigned char t[32], n = 1;
+  unsigned short k;
   cut_sel();
-  typed(c);
+  t[0] = c;
+  if(LETTER(c) && curl < nv) {
+    while(n < sizeof t && (k = ctk_arch_peekkey()) != 0) {
+      if(LETTER(k)) {
+        t[n++] = (unsigned char)k;
+      } else if(k == CH_DEL && n > 0) {
+        --n;
+      } else {
+        break;                          /* (another key: the desktop's, after these) */
+      }
+      ctk_arch_getkey();
+    }
+  }
+  if(n == 1) {
+    typed(t[0]);
+  } else if(n > 1) {
+    typed_n(t, n);
+  }
 }
 /* the selection to the clipboards; 0: none, or no memory */
 FARS static unsigned char

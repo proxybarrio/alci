@@ -855,6 +855,18 @@ ctk_arch_getkey(void)
   return c;
 }
 /*---------------------------------------------------------------------------*/
+/* the next key without taking it (0: none): an editor takes the letters
+   typed while it was drawing all at once (geoWrite's trick), and leaves
+   the first other key to the desktop */
+ctk_arch_key_t
+ctk_arch_peekkey(void)
+{
+  if(khead == ktail) {
+    poll_keys(0);
+  }
+  return khead == ktail ? 0 : keybuf[ktail];
+}
+/*---------------------------------------------------------------------------*/
 int
 main(int argc, char **argv)
 {

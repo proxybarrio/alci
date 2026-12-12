@@ -721,3 +721,8 @@
   XT, 25 KB text: page up again 1,500 -> 800 ms, page up with nothing
   made 2,284 -> 1,584 ms (first change 1,004 -> 444), page down again
   1,284 -> 1,048 ms, Backspace in the middle 800 -> 664 ms.
+- Alci Write: letters typed while the screen was being drawn are taken
+  together and drawn once (geoWrite's way, a Backspace among them takes
+  one back; the desktop gets `ctk_arch_peekkey`). On the XT, 16 letters
+  typed at the start of the 25 KB text: 7 a second, the screen done 1.06
+  -> 0.36 s after the last key; 12 a second, 2.16 -> 1.06 s.
