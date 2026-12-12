@@ -345,7 +345,7 @@ main(int argc, char **argv)
       const char *q; int i = 0; scr_sync();
       for (q = getenv("WPKEYS"); *q; ++q, ++i) {
         unsigned short k = *q == 'd' ? CH_PGDN : *q == 'u' ? CH_PGUP : *q == 'n' ? CH_CURS_DOWN : *q == 'p' ? CH_CURS_UP :
-          *q == 'h' ? CH_HOME : *q == 'e' ? CH_END : *q == 'E' ? CH_ENTER : *q == 'B' ? CH_DEL : *q;
+          *q == 'h' ? CH_HOME : *q == 'e' ? CH_END : *q == 'E' ? CH_ENTER : *q == 'B' ? CH_DEL : *q == 'Z' ? 0x1d : *q;
         if (getenv("WPIDLE")) { int n = atoi(getenv("WPIDLE")); while (n-- > 0) pp_idle(); }
         key(k);
         printf("key %c: cur %lu top %lu nv %d\n", *q, (unsigned long)cur, (unsigned long)ls[0], nv);

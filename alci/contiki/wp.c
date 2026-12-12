@@ -3693,6 +3693,10 @@ struct oline {
 static struct oline __far *ol;
 static tpos lo_ok = NONE;               /* lines starting from here on (and past the
                                            lines changed) may be taken from ol */
+/* lo_eq: a line starting at lo_ok too (a new line typed or taken out at a
+   paragraph's start: the text after it a paragraph's first as before);
+   ol_dead: the old line that went with it, its place never matched */
+static unsigned char lo_eq, ol_dead = 255;
 /* an old line (from row r on, before this layout) starting where line j
    now starts, with the same formatting, its end known: 255 if none. Its
    text is the same (it starts past lo_ok, after the line that changed) */
@@ -3701,7 +3705,7 @@ old_line(unsigned char r, unsigned char j)
 {
   unsigned char k;
   struct st t;
-  if(ol == NULL || ls[j] == NONE || ls[j] <= lo_ok) {   /* (the letter before it as before) */
+  if(ol == NULL || ls[j] == NONE || ls[j] < lo_ok || (ls[j] == lo_ok && !lo_eq)) {
     return 255;
   }
   for(k = r; k + 1 < onv; ++k) {
@@ -3731,6 +3735,11 @@ measure_as(unsigned char j, unsigned char k)
    that changed keeps the pixels of the letters it had: they are moved
    along the row by bits instead of drawn again (shift_line) */
 static tpos ed_a = NONE, ed_b;
+#ifdef WPTEST
+#define SHFAIL do { if(getenv("WPSHWHY")) printf("shift_line %d: no, line %d\n", j, __LINE__); return 0; } while(0)
+#else
+#define SHFAIL return 0
+#endif
 #ifdef WPTEST
 #define WPNOSHIFT (getenv("WPNOSHIFT") != NULL)
 #else
@@ -3899,15 +3908,15 @@ shift_line(unsigned char r, unsigned char j)
      || pw != (unsigned short)wc << 3
      || (sel != NONE && sel != cur) || ls[j] == NONE || lgp[j] || ljl[j] || y1 > ph
      || (cur_on && j == curl)) {
-    return 0;
+    SHFAIL;
   }
   for(k = r; k + 1 < onv && ols[k] != NONE && oly[k] != y0; ++k) ;
   if(k + 1 >= onv || ols[k] == NONE || oly[k] != y0 || olh[k] != lh[j]) {
-    return 0;
+    SHFAIL;
   }
   fcopy(&o, ol + k, sizeof o);
   if(o.lb != lb[j] || o.gp || o.jl != 0xffff || (ed_a == ed_b && ols[k] == ed_a)) {
-    return 0;                           /* (taken out at its start: which line?) */
+    SHFAIL;                           /* (taken out at its start: which line?) */
   }
   En = ls[j + 1] == NONE ? len : ls[j + 1];
   Eo = ols[k + 1] == NONE ? len : ols[k + 1];
@@ -3917,7 +3926,10 @@ shift_line(unsigned char r, unsigned char j)
   }
   B = En < Eo ? En : Eo;
   if(A >= B) {
-    return 0;
+#ifdef WPTEST
+    if(getenv("WPSHWHY")) printf("  ls %u ols %u En %u Eo %u ed %u-%u k %d\n", ls[j], ols[k], En, Eo, ed_a, ed_b, k);
+#endif
+    SHFAIL;
   }
   /* the old line, all of it one plain formatting (its pixels each its
      letter's own): where A was in it */
@@ -3926,52 +3938,52 @@ shift_line(unsigned char r, unsigned char j)
   if(cin) {
     oxA = span_w(ols[k], ed_a, &t, o.x);
     if(oxA == 0xffff || (oxA = span_w(ed_b, A, &t, oxA + ed_w)) == 0xffff) {
-      return 0;
+      SHFAIL;
     }
   } else if((oxA = span_w(ols[k], A, &t, o.x)) == 0xffff) {
-    return 0;
+    SHFAIL;
   }
   if(span_w(A, Eo, &t, 0) == 0xffff || !fits(&t, o.lb, olh[k])) {
-    return 0;
+    SHFAIL;
   }
   /* the lines around it, before and now: none of their pixels in its rows
      (what is there is the line's own) */
   if((j > 0 && !plain_line(ls[j - 1], ls[j], &lst[j - 1], lb[j - 1], lh[j - 1]))
      || (j + 1 < nv && !plain_line(ls[j + 1], ls[j + 2], &lst[j + 1], lb[j + 1], lh[j + 1]))) {
-    return 0;
+    SHFAIL;
   }
   if(k > r) {
     struct oline o2;
     fcopy(&o2, ol + k - 1, sizeof o2);
     if(!plain_line(ols[k - 1], ols[k], &o2.st, o2.lb, olh[k - 1])) {
-      return 0;
+      SHFAIL;
     }
   }
   if(ols[k + 1] != NONE && oly[k + 1] < ph) {
     struct oline o2;
     if(k + 2 >= onv) {
-      return 0;
+      SHFAIL;
     }
     fcopy(&o2, ol + k + 1, sizeof o2);
     if(!plain_line(ols[k + 1], ols[k + 2], &o2.st, o2.lb, olh[k + 1])) {
-      return 0;
+      SHFAIL;
     }
   }
   /* the new line: A at the same formatting, the letters to it */
   nxA = x_of(j, A, &sA);
   if(!st_eq(&sA, &t) || !fits(&sA, lb[j], lh[j])) {
-    return 0;
+    SHFAIL;
   }
   /* the letters moved: those whole in the view before (moved left, one
      cut at the view's right edge would show its part cut away: drawn) */
   w = span_wl(A, B, &sA, oxA, nxA < oxA ? (unsigned short)(((unsigned long)pw << 2) / zn) : 0xffff);
   if(w == 0xffff) {
-    return 0;
+    SHFAIL;
   }
   w -= oxA;
   B = sw_stop;
   if(A >= B) {
-    return 0;
+    SHFAIL;
   }
   f = get_set(&sA);
   pre = ls[j] == ols[k] && lx[j] == o.x && ed_a > ls[j] && st_eq(&lst[j], &o.st);
@@ -4175,7 +4187,7 @@ layout_from(unsigned char r, unsigned char first, unsigned char last)
   for(j = r, onv = nv; j <= MAXL; ++j) {
     need[j] = 0;
     if(j < onv && ls[j] != NONE) {
-      ols[j] = ls[j];
+      ols[j] = j == ol_dead ? NONE - 1 : ls[j];
       oly[j] = ly[j];
       olh[j] = lh[j];
       osum[j] = line_sum(j);
@@ -5024,13 +5036,17 @@ typed(unsigned char c)
     same_row = 255;
   } else {
     lo_ok = cur;
-    if(c >= 32) {
-      ed_a = cur - 1;                   /* (a plain letter: lines past it shifted) */
+    if(c == '\n' && (cur == 1 || char_at(cur - 2) == '\n')) {
+      lo_eq = 1;                        /* (a new paragraph before one: the one after */
+    }                                   /* moved as it was, its pixels with it) */
+    if(c >= 32 || c == '\n') {         /* (a plain letter or a new line: lines */
+      ed_a = cur - 1;                   /* past it shifted) */
       ed_b = cur;
       ed_w = 0;
     }
     layout_from(back_from(r), r, r);
     ed_a = NONE;
+    lo_eq = 0;
   }
   lo_ok = NONE;
 }
@@ -5038,7 +5054,7 @@ typed(unsigned char c)
 static void
 erased(tpos p, unsigned char n)
 {
-  unsigned char r = row_of(p), j, nl;
+  unsigned char r = row_of(p), j, nl, pe;
   unsigned short ew;
   struct st s0;
   if(r == 255) {                        /* above the screen: from there */
@@ -5052,6 +5068,9 @@ erased(tpos p, unsigned char n)
   }
   nl = 0;
   ew = 0xffff;
+  /* a paragraph's own new line taken out at its start (an empty one
+     gone): the paragraph after it stays a first, its lines only move */
+  pe = n == 1 && char_at(p) == '\n' && (p == 0 || char_at(p - 1) == '\n') && ls[r] == p;
   if(n == 1 && char_at(p) >= 32) {      /* a plain letter: its width, for the */
     struct st t;                        /* lines past it shifted */
     struct fset *f;
@@ -5060,6 +5079,8 @@ erased(tpos p, unsigned char n)
     if(f != NULL) {
       ew = cwidth(f, char_at(p));
     }
+  } else if(n == 1 && char_at(p) == '\n') {
+    ew = 0;                             /* (a new line: no width) */
   }
   for(j = 0; j < n; ++j) {
     nl |= char_at(p) == '\n';
@@ -5086,9 +5107,15 @@ erased(tpos p, unsigned char n)
     ed_a = ed_b = p;
     ed_w = ew;
   }
-  layout_from(back_from(r), r, nl ? r + 1 : r);
+  if(pe) {
+    lo_eq = 1;
+    ol_dead = r;
+  }
+  layout_from(back_from(r), r, nl && !lo_eq ? r + 1 : r);
   lo_ok = NONE;
   ed_a = NONE;
+  lo_eq = 0;
+  ol_dead = 255;
 }
 /* Formatting, for the cursor (format) and for a selection (format_sel):
    what: b i u o r d (bold ... subscript), t plain, f the next font, s the

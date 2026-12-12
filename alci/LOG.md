@@ -712,3 +712,12 @@
   made, or drawn whole): page down with keys close, first change on the
   XT 1,004 -> 84 ms; page up 1,944 -> 1,004 ms. Letters up to two bytes
   wide by the short assembly loop.
+- Alci Write, speed (2026-12-12): lines measured over runs of plain
+  letters in assembly; a page drawn whole shows each line as soon as it
+  is measured; plain letters drawn straight from the line loop with a
+  near table of the font in use; the CGA canvas copied two bytes at a
+  time; paragraph starts found backwards with the string instruction;
+  lines after a new line typed or taken out moved by bits too. On the
+  XT, 25 KB text: page up again 1,500 -> 800 ms, page up with nothing
+  made 2,284 -> 1,584 ms (first change 1,004 -> 444), page down again
+  1,284 -> 1,048 ms, Backspace in the middle 800 -> 664 ms.
