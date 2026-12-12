@@ -1305,6 +1305,19 @@ far.
   its own loop.
 - The CGA cannot scroll part of the screen by hardware (only the start
   address, the whole screen), so moving lines stays a copy.
+- The Craft of Text Editing (Finseth, ch. 7): after an edit the
+  cursor's line drawn first, and the redisplay stopped when a key
+  comes, the rest drawn later. Tried and measured on the XT, not kept
+  (2026-12-12). Lines left for later lose the shift by pixels (their
+  rows no longer hold their old letters), so only lines drawn whole can
+  wait; asking the keyboard is a system call (`select`) that costs
+  several milliseconds on the XT, once a line. 16 letters at the start
+  of the 25 KB text: no gain (12 a second, done 2.29 s after the first
+  key either way). Single keys 20 to 70 ms slower (Backspace at the
+  start 852 -> 900-920 ms, Enter in the middle 396 -> 444 ms); the
+  cursor's line first helped one case (third letter at the start, first
+  change 324 -> 244 ms). Worth trying again only with a way to see a
+  key without a system call.
 
 ## 4. Licences
 

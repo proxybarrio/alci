@@ -726,3 +726,8 @@
   one back; the desktop gets `ctk_arch_peekkey`). On the XT, 16 letters
   typed at the start of the 25 KB text: 7 a second, the screen done 1.06
   -> 0.36 s after the last key; 12 a second, 2.16 -> 1.06 s.
+- Alci Write: the cursor's line first after an edit, and the lines left
+  for later when a key comes (The Craft of Text Editing, ch. 7), tried on
+  the XT and not kept: no gain typing fast, single keys 20 to 70 ms
+  slower (asking the keyboard is a system call; lines left for later
+  lose the shift by pixels). `alci/docs/wp.md` 3zd.
