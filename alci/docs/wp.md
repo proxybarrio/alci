@@ -1347,6 +1347,24 @@ far.
   byte at a time (`std; rep movsb`), now a word at a time. XT: Enter at
   the start 696 -> 664 ms, Backspace at the start 820 -> 784 ms, Enter
   in the middle 388 -> 356 ms; screens the same.
+- Lines that only moved (an Enter, a line joined) are moved in the
+  canvas and then copied to the screen at once, no longer moved in video
+  memory too: on the CGA a move there reads video memory as well as
+  writing it, slower than writing the rows from the canvas. XT:
+  Backspace in the middle 684 -> 584 ms, Backspace at the start 784 ->
+  780 ms, the rest the same (2026-12-13). On EGA and VGA the move by
+  latches was quicker than this copy, but those machines are quick
+  enough either way.
+- Tried and not kept (2026-12-13): the words a split or a join carries
+  to the next line taken as pixels from the old line above or below
+  (its rows kept before the new line is made, moved by bits like
+  `shift_line`). It worked, and the tests checked every such line
+  against the line drawn whole, but on the XT it was slower: since the
+  letters are drawn a run at a time, moving a row's bits costs about as
+  much a byte as drawing a letter, and the rows had to be kept first
+  (Enter at the start 664 -> 716 ms). Not shifting lines at all after an
+  Enter: Enter at the start 664 -> 616-632 ms, but the Backspace after it
+  16-32 ms slower; not kept either.
 
 ## 4. Licences
 

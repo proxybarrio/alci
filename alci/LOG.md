@@ -743,3 +743,8 @@
   8088) and lines moved down a word at a time. XT: Enter at the start
   696 -> 664 ms, Backspace at the start 820 -> 784 ms. `alci/docs/wp.md`
   3zd.
+- Alci Write: lines that only moved are moved in the canvas and copied to
+  the screen at once (no move in CGA video memory). XT: Backspace in the
+  middle 684 -> 584 ms. Words carried to the next line taken as pixels
+  from the old lines: tried, slower on the XT, not kept. `alci/docs/wp.md`
+  3zd.
