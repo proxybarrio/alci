@@ -739,3 +739,7 @@
 - Alci Write: the lines left for a key tried again with the keyboard asked
   every 40 ms by the kernel's ticks read in memory: no gain typing fast,
   Enter at the start 40-56 ms slower; not kept. `alci/docs/wp.md` 3zd.
+- Alci Write: the line sum without multiplications (1 ms a line on the
+  8088) and lines moved down a word at a time. XT: Enter at the start
+  696 -> 664 ms, Backspace at the start 820 -> 784 ms. `alci/docs/wp.md`
+  3zd.

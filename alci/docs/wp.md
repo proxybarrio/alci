@@ -1339,6 +1339,14 @@ far.
   normal and the narrow view, with and without the `.wp2` fonts. While
   a page is made ahead, the loop takes 8 letters at a time, so keys are
   still looked at.
+- Two small costs found in the profile of an Enter at the start
+  (2026-12-13): the sum that tells a line that only moved (`line_sum`)
+  multiplied by 33 forty times a line, and a multiplication costs some
+  120 cycles on the 8088 (about 1 ms a line, 25 ms an Enter): now a
+  shift and an add, a word at a time; and lines moved down were moved a
+  byte at a time (`std; rep movsb`), now a word at a time. XT: Enter at
+  the start 696 -> 664 ms, Backspace at the start 820 -> 784 ms, Enter
+  in the middle 388 -> 356 ms; screens the same.
 
 ## 4. Licences
 

@@ -278,7 +278,9 @@ fmove(void __far *dst, void __far *src, unsigned short n)
     d += n - 1;
     s += n - 1;
     __asm__ volatile ("push %%ds\n\tpush %%es\n\tmov %%ax,%%ds\n\tmov %%ax,%%es\n\t"
-                      "std\n\trep movsb\n\tcld\n\tpop %%es\n\tpop %%ds"
+                      "std\n\tshr $1,%%cx\n\tjnc 1f\n\tmovsb\n"   /* (by words: an odd */
+                      "1:\tdec %%si\n\tdec %%di\n\trep movsw\n\t"   /* byte first) */
+                      "cld\n\tpop %%es\n\tpop %%ds"
                       : "+S" (s), "+D" (d), "+c" (n) : "a" (seg) : "memory", "cc");
   } else {
     __asm__ volatile ("push %%ds\n\tpush %%es\n\tmov %%ax,%%ds\n\tmov %%ax,%%es\n\t"
@@ -3828,21 +3830,28 @@ clear_below(unsigned short top)
 static unsigned short
 line_sum(unsigned char j)
 {
+  /* (h * 33 by a shift: a multiplication costs some 120 cycles on the
+     8088, and this sum is taken of every line of a layout) */
+#define SUM(v) (h = (h << 5) + h + (v))
   const unsigned char *q = (const unsigned char *)&lst[j];
   unsigned short h = 5381, i;
-  for(i = 0; i < sizeof(struct st); ++i) {
-    h = h * 33 + q[i];
+  for(i = 0; i + 1 < sizeof(struct st); i += 2) {
+    SUM(q[i] | (q[i + 1] << 8));
   }
-  h = h * 33 + lh[j];
-  h = h * 33 + lb[j];
-  h = h * 33 + lx[j];
-  h = h * 33 + lq[j];
-  h = h * 33 + lrm[j];
-  h = h * 33 + (ljl[j] ? ljl[j] - ls[j] : 0xffff);
-  h = h * 33 + lgp[j];
-  h = h * 33 + lce[j];
-  h = h * 33 + lfb[j];
-  h = h * 33 + lpg[j];
+  if(sizeof(struct st) & 1) {
+    SUM(q[sizeof(struct st) - 1]);
+  }
+  SUM(lh[j]);
+  SUM(lb[j]);
+  SUM(lx[j]);
+  SUM(lq[j]);
+  SUM(lrm[j]);
+  SUM(ljl[j] ? ljl[j] - ls[j] : 0xffff);
+  SUM(lgp[j]);
+  SUM(lce[j]);
+  SUM(lfb[j]);
+  SUM(lpg[j]);
+#undef SUM
   return h;
 }
 /* the view before a layout: each line's start, top, height and sum */
