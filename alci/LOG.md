@@ -712,3 +712,27 @@
   made, or drawn whole): page down with keys close, first change on the
   XT 1,004 -> 84 ms; page up 1,944 -> 1,004 ms. Letters up to two bytes
   wide by the short assembly loop.
+- Alci Write, speed (2026-12-12): lines measured over runs of plain
+  letters in assembly; a page drawn whole shows each line as soon as it
+  is measured; plain letters drawn straight from the line loop with a
+  near table of the font in use; the CGA canvas copied two bytes at a
+  time; paragraph starts found backwards with the string instruction;
+  lines after a new line typed or taken out moved by bits too. On the
+  XT, 25 KB text: page up again 1,500 -> 800 ms, page up with nothing
+  made 2,284 -> 1,584 ms (first change 1,004 -> 444), page down again
+  1,284 -> 1,048 ms, Backspace in the middle 800 -> 664 ms.
+- Alci Write: letters typed while the screen was being drawn are taken
+  together and drawn once (geoWrite's way, a Backspace among them takes
+  one back; the desktop gets `ctk_arch_peekkey`). On the XT, 16 letters
+  typed at the start of the 25 KB text: 7 a second, the screen done 1.06
+  -> 0.36 s after the last key; 12 a second, 2.16 -> 1.06 s.
+- Alci Write: the cursor's line first after an edit, and the lines left
+  for later when a key comes (The Craft of Text Editing, ch. 7), tried on
+  the XT and not kept: no gain typing fast, single keys 20 to 70 ms
+  slower (asking the keyboard is a system call; lines left for later
+  lose the shift by pixels). `alci/docs/wp.md` 3zd.
+- Alci Write: the plain letters of a line drawn by one loop of assembly
+  after the first (as the text routines of GEOS and Windows do), the
+  rows' places of a font worked out once. XT, 25 KB text: page down
+  1,060 -> 776 ms, page up 1,584 -> 1,332 ms (again: 780 -> 560 ms).
+  `alci/docs/wp.md` 3zd.

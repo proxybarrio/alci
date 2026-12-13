@@ -5,6 +5,7 @@
 typedef unsigned char ctk_arch_key_t;
 unsigned char ctk_arch_keyavail(void);
 ctk_arch_key_t ctk_arch_getkey(void);
+ctk_arch_key_t ctk_arch_peekkey(void);   /* the next key, left there (0: none) */
 #define CH_CURS_UP    0x80
 #define CH_CURS_DOWN  0x81
 #define CH_CURS_LEFT  0x82

@@ -119,6 +119,10 @@ static unsigned char ctk_window_isfront(struct ctk_window *w) { return 1; }
 unsigned char desk_wake_soon;
 /* a key waiting: now and then, so that a line of a page made ahead is left and made again */
 static unsigned char ctk_arch_keyavail(void) { static unsigned n; return ++n % 47 == 0; }   /* (not rand: the keys stay the same) */
+/* keys waiting behind the one handled (WPBATCH): what peekkey shows and getkey takes */
+static unsigned short stub_q[8]; static int stub_qn;
+static unsigned short ctk_arch_peekkey(void) { return stub_qn ? stub_q[0] : 0; }
+static unsigned short ctk_arch_getkey(void) { unsigned short k = stub_qn ? stub_q[0] : 0; if (stub_qn) { memmove(stub_q, stub_q + 1, (--stub_qn) * sizeof *stub_q); } return k; }
 static void ctk_gfx_scroll(unsigned char a, unsigned char b, unsigned char c, unsigned char d, signed char n) {}
 static unsigned short ctk_mouse_x(void){return 0;} static unsigned short ctk_mouse_y(void){return 0;}
 static unsigned char ctk_mouse_ytoc(unsigned short y){return 0;}

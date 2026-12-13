@@ -20,6 +20,10 @@ wptest: wptest.c stub.h ../../wp.c ../../wpin.c ../../wpcore.h ../../wpin.h
 	for s in 1 2 3; do WPSHCHK=1 WPPLAIN=1 ./wptest $$s 12000 || exit 1; done
 	for s in 50 51; do WPSHCHK=1 WPPLAIN=1 WPSCR=1 WPW=80 WPH=25 WPC=8 ./wptest $$s 6000 || exit 1; done
 	for s in 7 8; do WPSHCHK=1 WPPLAIN=1 WPBIG=30000 WPWIN=8000 ./wptest $$s 8000 || exit 1; done
+	# letters that came while the screen was being drawn, taken together with
+	# a Backspace among them (geoWrite's way), the others after them one by one
+	for s in 1 2 3; do WPBATCH=1 ./wptest $$s 12000 || exit 1; done
+	for s in 4 5; do WPSHCHK=1 WPBATCH=1 WPPLAIN=1 ./wptest $$s 12000 || exit 1; done
 	# the wide view without .wp2 files (the floppies): the narrow letters doubled
 	for s in 47 48; do WPNOWIDE=1 WPSCR=1 WPW=80 WPH=25 WPC=8 ./wptest $$s 10000 || exit 1; done
 	for s in 1 2 3; do WPW=80 WPH=25 WPC=8 ./wptest $$s 15000 || exit 1; done

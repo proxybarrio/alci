@@ -1255,6 +1255,85 @@ far.
   view 5.2 -> 3.1 s to the first change; the screens the same as before,
   with and without the .wp2 files.
 
+## 3zc. Measuring and drawing a page faster (2026-12-12)
+
+- `line_end` walks runs of plain letters in assembly (widths by `xlat`
+  from the set's table, the last space noted, stopping at a code, a tab,
+  a field, a new line or the right edge); `line_h` skips them with a
+  compare loop. A paragraph's start is found backwards a block at a
+  time (`para_back`, the string instruction of `last_end`).
+- A page drawn whole draws and shows each line as soon as it is measured
+  (`lay_line`), so the first lines are on the screen before the last are
+  measured.
+- Plain letters are drawn straight from `draw_span` (`fast_glyph`): the
+  strip, the rows' places and the letters' places, widths and trims
+  worked out once for the font in use (near arrays), each letter then
+  two calls of the assembly loop; the canvas rows' ink raised once per
+  run. Anything else goes through `glyph` as before. The row of the
+  letters worked out again only when the font or style changes.
+- The CGA copy of the canvas to the screen moves two bytes at a time.
+- A new line typed or taken out is an edit `shift_line` follows too; a
+  new paragraph typed before one (or an empty one taken out) lets the
+  lines after it move with their pixels.
+- On the XT, 25 KB text, against WORD (`wp-os8088.md`): page up again
+  800 ms (WORD 792), page down again 1,048 (812), page up with nothing
+  made 444 / 1,584 (32 / 580), letters at the start 204 to 344 (164),
+  Enter at the start 716 (384), Backspace there 900 (732), in the middle
+  Enter 404 (1,660) and Backspace 664 (1,160).
+
+## 3zd. What others did on slow machines (2026-12-12)
+
+- geoWrite on the C64 (pagetable.com, "Inside geoWrite", keyboard
+  handling): the letters that wait when a key is handled are put in
+  together and drawn once, a DEL among them taking one back, any other
+  key ending the run. Done (`type_over`, `typed_n`, `ctk_arch_peekkey`):
+  16 letters at the start of the 25 KB text, 7 a second, done 1.06 ->
+  0.36 s after the last; 12 a second, 2.16 -> 1.06 s.
+- Trixter's notes on the 8088 (oldskool.org, 2013) and the VOGONS CGA
+  threads: every byte costs 4 cycles to fetch, code or data, so short
+  code and word moves win; video memory on the CGA adds 3 to 8 wait
+  cycles to each access, so it is read and written as little as
+  possible. Done: the canvas copied and video memory moved two bytes at a
+  time (not on EGA and VGA, whose latches want a byte at a time).
+- Windows 2 bitmap fonts keep each letter in columns of 8 pixels, one
+  byte under the other, left-aligned (no shift of the source), and the
+  Windows 3.1 driver notes say to skip empty bytes. Our letters'
+  rows without ink are already skipped (3zb); letters stored by columns
+  and left-aligned are the next step for the strips.
+- Abrash (Graphics Programming Black Book, ch. 25-26): a letter that falls
+  on a byte boundary needs no rotation and one write a byte: a case worth
+  its own loop.
+- The CGA cannot scroll part of the screen by hardware (only the start
+  address, the whole screen), so moving lines stays a copy.
+- The Craft of Text Editing (Finseth, ch. 7): after an edit the
+  cursor's line drawn first, and the redisplay stopped when a key
+  comes, the rest drawn later. Tried and measured on the XT, not kept
+  (2026-12-12). Lines left for later lose the shift by pixels (their
+  rows no longer hold their old letters), so only lines drawn whole can
+  wait; asking the keyboard is a system call (`select`) that costs
+  several milliseconds on the XT, once a line. 16 letters at the start
+  of the 25 KB text: no gain (12 a second, done 2.29 s after the first
+  key either way). Single keys 20 to 70 ms slower (Backspace at the
+  start 852 -> 900-920 ms, Enter in the middle 396 -> 444 ms); the
+  cursor's line first helped one case (third letter at the start, first
+  change 324 -> 244 ms). Worth trying again only with a way to see a
+  key without a system call.
+- GEOS and Windows draw a string in one loop over its letters (the
+  driver's text routine), not a call a letter. Done (2026-12-12): after
+  the first letter of a line, the plain letters that follow are drawn by
+  one loop of assembly (`wp_glyph_run`), which stops at anything else
+  (codes, fields, letters not looked at yet, wider than two bytes or cut
+  by the view) and leaves it to `draw_span`; the rows' places of a font
+  are worked out once, no longer once a line. The profile of a page
+  drawn had the calls and tests of each letter (`fast_glyph`,
+  `draw_span`) costing more than the rows' own loop. XT, 25 KB text:
+  page down again 1,060 -> 776 ms, page up with nothing made 1,584 ->
+  1,332 ms, page up again 780 -> 560 ms, Backspace at the start 852 ->
+  820 ms, Enter at the start 716 -> 696 ms; screens the same, in the
+  normal and the narrow view, with and without the `.wp2` fonts. While
+  a page is made ahead, the loop takes 8 letters at a time, so keys are
+  still looked at.
+
 ## 4. Licences
 
 - PC/GEOS code (Apache 2.0): logic rewritten in C, the file keeps the

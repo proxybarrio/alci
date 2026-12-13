@@ -959,9 +959,10 @@ out_of_code(tpos p)
   }
   return p;
 }
-/* where the last END in q[0 .. n) is: its index + 1; 0 if none */
+/* where the last byte ch (END, a new line) in q[0 .. n) is: its index + 1;
+   0 if none */
 static unsigned short
-last_end(const char __far *q, unsigned short n)
+last_of(const char __far *q, unsigned short n, unsigned char ch)
 {
 #if defined(__ia16__)
   unsigned short seg = (unsigned short)((unsigned long)q >> 16);
@@ -971,14 +972,31 @@ last_end(const char __far *q, unsigned short n)
   }
   __asm__ volatile ("push %%es\n\tmov %%dx,%%es\n\tstd\n\trepne scasb\n\tcld\n\t"
                     "jne 1f\n\tinc %%cx\n\tjmp 2f\n1:\txor %%cx,%%cx\n2:\tpop %%es"
-                    : "+D" (di), "+c" (n) : "d" (seg), "a" ((unsigned short)END) : "memory", "cc");
+                    : "+D" (di), "+c" (n) : "d" (seg), "a" ((unsigned short)ch) : "memory", "cc");
   return n;
 #else
-  while(n > 0 && q[n - 1] != END) {
+  while(n > 0 && (unsigned char)q[n - 1] != ch) {
     --n;
   }
   return n;
 #endif
+}
+#define last_end(q, n) last_of(q, n, END)
+/* the start of the paragraph q is in: just past the last new line before
+   it (0: none), found a block at a time with the string instruction */
+static tpos
+para_back(tpos q)
+{
+  unsigned short b, o, k;
+  while(q > 0) {
+    b = find(q - 1, &o);
+    k = last_of(blk[b], o + 1, '\n');
+    if(k) {
+      return q - 1 - o + k;
+    }
+    q -= o + 1;
+  }
+  return 0;
 }
 /* the formatting in force at p: the last font code and the last ruler
    code before it */
@@ -1092,10 +1110,12 @@ struct fset {
 };
 static struct fset fs[NSET];
 static unsigned char nfs;
+static struct fset *gif;                /* (draw_span's letters table: its set) */
 /* the letters' widths from the places in the strip */
 static void
 cw_fill(struct fset *f)
 {
+  gif = NULL;
   unsigned char k;
   unsigned short a = f->offs[0], e;
   for(k = 0; k < 224; ++k, a = e) {
@@ -1218,6 +1238,7 @@ drop_s5(struct fset *f)
 {
   if(f->s5 != NULL) {
     fmemfree(f->s5);
+    gif = NULL;
     fmemfree(f->o5);
     f->s5 = NULL;
     f->o5 = NULL;
@@ -1241,6 +1262,7 @@ drop_strip(struct fset *keep)
   }
   if(old->strip != NULL) {
     fmemfree(old->strip);
+    gif = NULL;
     old->strip = NULL;
     stripmem -= old->stripsize;
   }
@@ -1448,6 +1470,7 @@ get_set(const struct st *s)
     }
     if(f->strip != NULL) {
       fmemfree(f->strip);
+      gif = NULL;
       stripmem -= f->stripsize;
     }
     drop_s5(f);
@@ -1516,6 +1539,7 @@ get_strip(struct fset *f)
       close(fd);
     }
     fmemfree(f->strip);
+    gif = NULL;
     f->strip = NULL;
     stripmem -= f->stripsize;
     return 0;
@@ -1556,6 +1580,7 @@ s5_file(struct fset *f)
      || !read_at(fd, base + pos + 225 * 2, f->s5, sz - 2)) {
     if(f->s5 != NULL) {
       fmemfree(f->s5);
+      gif = NULL;
     }
     fmemfree(f->o5);
     f->s5 = NULL;
@@ -2773,6 +2798,35 @@ line_end(tpos s, struct st *s0)
       }
       o = 0;
     }
+#if defined(__ia16__)
+    if(f != NULL) {                     /* a run of plain letters in assembly: */
+      unsigned short si = (unsigned short)(unsigned long)(blk[b] + o), s0i = si;   /* up */
+      unsigned short n = blen[b] - o, sg = (unsigned short)((unsigned long)blk[b] >> 16);
+      unsigned short lsp = 0;           /* to a code, a tab, a field, a new line or */
+      __asm__ volatile ("push %%bp\n\tpush %%es\n\tmov %%ax,%%es\n\txor %%bp,%%bp\n\t"   /* a letter */
+                        "xor %%ax,%%ax\n"                  /* past the right edge; */
+                        "0:\tmov %%es:(%%si),%%al\n\tcmp $32,%%al\n\tjb 9f\n\t"   /* the */
+                        "jne 1f\n\tlea 1(%%si),%%bp\n"   /* last space noted */
+                        "1:\txlat\n\tadd %%ax,%%dx\n\tcmp %%di,%%dx\n\tja 8f\n\t"
+                        "inc %%si\n\tloop 0b\n\tjmp 9f\n"
+                        "8:\tsub %%ax,%%dx\n"
+                        "9:\tmov %%bp,%%ax\n\tpop %%es\n\tpop %%bp"
+                        : "+S" (si), "+c" (n), "+d" (x), "=a" (lsp)
+                        : "a" (sg), "b" (f->cw - 32), "D" (right)
+                        : "memory", "cc");
+      if(lsp > s0i && lsp <= si) {      /* (a space consumed: the line may break */
+        sp = p + (lsp - s0i);           /* after it, in this formatting) */
+        spf = st.fam;
+        spp = st.pt;
+        sps = st.sty;
+      }
+      p += si - s0i;
+      o += si - s0i;
+      if(o >= blen[b]) {
+        continue;
+      }
+    }
+#endif
     c = blk[b][o];
     if(c == '\n' || c == PB) {
       *s0 = st;
@@ -2855,6 +2909,31 @@ line_h(tpos s, tpos e, struct st *t, unsigned char *upp, unsigned char *pb)
         ++b;
         o = 0;
       }
+#if defined(__ia16__)
+      {                                 /* to the next code or page break in */
+        unsigned short n = blen[b] - o; /* assembly (the letters change nothing) */
+        unsigned short di = (unsigned short)(unsigned long)(blk[b] + o), d0 = di;
+        if(n > e - s) {
+          n = e - s;
+        }
+        __asm__ volatile ("push %%es\n\tmov %%ax,%%es\n"
+                          "0:\tcmpb $32,%%es:(%%di)\n\tjb 9f\n\tinc %%di\n\tloop 0b\n"
+                          "9:\tpop %%es"
+                          : "+D" (di), "+c" (n)
+                          : "a" ((unsigned short)((unsigned long)blk[b] >> 16))
+                          : "memory", "cc");
+        s += di - d0;
+        o += di - d0;
+        if(s >= e) {
+          break;
+        }
+        if(o >= blen[b]) {
+          --s;                          /* (the loop steps on: the next block) */
+          --o;
+          continue;
+        }
+      }
+#endif
       c = blk[b][o];
       if(ISCODE(c)) {
         s += read_code(&b, &o, t) - 1;
@@ -3085,9 +3164,7 @@ line_start(tpos p, struct st *s0)
 {
   tpos q = p, e;
   struct st s, t;
-  while(q > 0 && char_at(q - 1) != '\n') {
-    --q;                                /* the paragraph's start */
-  }
+  q = para_back(q);                     /* the paragraph's start */
   s = state_at(q);
   for(;; q = e) {
     t = s;
@@ -3260,16 +3337,305 @@ pic_draw(unsigned short x, unsigned short y, unsigned short y0)
     }
   }
 }
+#if defined(__ia16__)
+/* The plain letters of a run drawn straight from draw_span: what glyph
+   and glyph1 work out for every letter (the strip, the rows' places)
+   worked out once for a font, a style and a row, the rows each letter
+   holds ink in taken from its trims, the canvas rows' ink raised once at
+   the end (as far as the run's letters go: a bound). Anything else (a
+   letter not met yet, one cut by the view, wider than two bytes, italic,
+   bold made, outlined, rows outside the canvas) goes through glyph. */
+static struct fset *gf;
+static unsigned char gsty, gok, gr0 = 255, gr1, glast;
+static short gtop;
+static unsigned short gsoff, gdoff, growS[64], growD[64];
+static struct fset *grf;
+static unsigned short grst;
+static unsigned char grwc, grh;
+/* each letter of the font in use, near at hand: its place in the strip,
+   its width (255: not looked at yet), its rows with ink */
+static unsigned char __far *gis;        /* (the strip the places are in) */
+static unsigned short __far *gio;       /* (and its table of places) */
+static unsigned short gio_o[224];       /* (separate arrays: indexed without */
+static unsigned char giw[224], git0[224], git1[224];   /* a multiply) */
+static void
+gctx_off(void)
+{
+  unsigned char r;
+  if(gok == 1) {
+    for(r = gr0; r < gr1; ++r) {
+      if(ink[gtop + r] < glast) {
+        ink[gtop + r] = glast;
+      }
+    }
+  }
+  gr0 = 255;
+  gr1 = glast = 0;
+  gf = NULL;
+  gok = 0;
+}
+static unsigned char
+fast_glyph(struct fset *f, unsigned char sty, unsigned short x, short top, unsigned char c)
+{
+  unsigned short o, soff, doff;
+  unsigned char e, w;
+  short px;
+  if(f != gf || sty != gsty || top != gtop) {
+    unsigned char __far *strip = NULL;
+    unsigned short __far *ot = NULL;
+    unsigned short stride = 0;
+    unsigned char sz = 0, r;
+    gctx_off();
+    gf = f;
+    gsty = sty;
+    gtop = top;
+    gok = 2;
+    if(!(sty & S_ITALIC) && !f->synth && !f->outl && top >= 0 && top + f->h <= (short)ph
+       && f->h <= 64 && (zn == 4 || zn == 5 || zn == 8)) {
+      if((zn == 5 || (zn == 8 && !f->fx)) && get_s5(f)) {
+        ot = f->o5;
+        strip = f->s5;
+        stride = f->stride5;
+        sz = zn;
+      } else if(get_strip(f)) {
+        ot = f->offs;
+        strip = f->strip;
+        stride = f->stride;
+        sz = f->fx ? 8 : 4;
+      }
+      if(sz == zn) {
+        if(f != gif || strip != gis) {  /* another font: its letters looked at anew */
+          unsigned char __far *t = (unsigned char __far *)(ot + 225);
+          unsigned char k;
+          for(k = 0; k < 224; ++k, t += 2) {
+            gio_o[k] = ot[k];
+            giw[k] = t[0] == 255 ? 255 : ot[k + 1] - ot[k] > 16 ? 254 : (unsigned char)(ot[k + 1] - ot[k]);
+            git0[k] = t[0];
+            git1[k] = t[1];
+          }
+          gif = f;
+          gis = strip;
+          gio = ot;
+        }
+        g_sseg = (unsigned short)((unsigned long)strip >> 16);
+        g_dseg = (unsigned short)((unsigned long)bm >> 16);
+        gsoff = (unsigned short)(unsigned long)strip;
+        gdoff = (unsigned short)(unsigned long)bm + (unsigned short)top * wc;
+        g_stride = stride;
+        g_wc = wc;
+        if(f != grf || stride != grst || wc != grwc || f->h != grh) {
+          grf = f;                      /* (the rows' places: the same for */
+          grst = stride;                /* every line of the font) */
+          grwc = wc;
+          grh = f->h;
+          for(r = 0, o = soff = 0; r < f->h; ++r, o += stride, soff += wc) {
+            growS[r] = o;
+            growD[r] = soff;
+          }
+        }
+        gok = 1;
+      }
+    }
+  }
+  if(gok != 1) {
+    return 0;
+  }
+  c -= 32;
+  w = giw[c];
+  if(w == 255) {                        /* its trims found since (by glyph1)? */
+    unsigned char __far *t = (unsigned char __far *)(gio + 225) + 2 * c;
+    if(t[0] == 255) {
+      return 0;
+    }
+    w = gio[c + 1] - gio[c] > 16 ? 254 : (unsigned char)(gio[c + 1] - gio[c]);
+    giw[c] = w;
+    git0[c] = t[0];
+    git1[c] = t[1];
+  }
+  if(w == 254) {
+    return 0;                           /* (wider than two bytes) */
+  }
+  if(git0[c] >= git1[c]) {
+    return 1;                           /* (no ink) */
+  }
+  px = (short)x - (short)hx;
+  px = zn == 4 ? px : zn == 8 ? px << 1 : px + (px >> 2);
+  e = (unsigned char)((px >> 3) + ((w + 7) >> 3) + 1);
+  if(px < 0 || w == 0 || (px >> 3) + ((w + 7) >> 3) + 1 > wc) {
+    return 0;
+  }
+  o = gio_o[c];
+  soff = gsoff + (o >> 3) + growS[git0[c]];
+  doff = gdoff + growD[git0[c]] + (px >> 3);
+  glyph_cols(soff, doff, o & 7, px & 7, w > 8 ? 8 : w, git1[c] - git0[c]);
+  if(w > 8) {
+    glyph_cols(soff + 1, doff + 1, o & 7, px & 7, w - 8, git1[c] - git0[c]);
+  }
+  if(e > glast) {
+    glast = e;
+  }
+  if(git0[c] < gr0) {
+    gr0 = git0[c];
+  }
+  if(git1[c] > gr1) {
+    gr1 = git1[c];
+  }
+  return 1;
+}
+/* A run of plain letters drawn in one loop of assembly, as the text
+   routines of GEOS and Windows do it: from the text at g_tseg:g_tp up to
+   g_te, x at g_x, the font's tables of fast_glyph (its context already
+   set by a letter before). It stops at anything else (a code, a field, a
+   letter not looked at yet or wider than two bytes, one cut by the view),
+   left to draw_span; g_tp and g_x say how far it went. In C the same
+   letters cost a call each and their tests (the profile of a page drawn:
+   fast_glyph and draw_span above the rows' own loop) */
+static unsigned short g_tp __attribute__((used)), g_te __attribute__((used)),
+                      g_tseg __attribute__((used)), g_x __attribute__((used)),
+                      g_k __attribute__((used));
+static unsigned char *g_cw __attribute__((used));
+static unsigned char g_n __attribute__((used)), g_w __attribute__((used)),
+                     g_ss __attribute__((used)), g_sd __attribute__((used));
+extern void wp_glyph_run(void);
+__asm__ (
+  "\t.pushsection .text\n"
+  "\t.global wp_glyph_run\n"
+  "wp_glyph_run:\n"
+  "\tpush %bp\n\tpush %si\n\tpush %di\n\tpush %es\n"
+  "gr_next:\n"
+  "\tmov g_tp,%si\n"
+  "\tcmp g_te,%si\n"
+  "\tjb 1f\n"
+  "\tjmp gr_end\n"
+  "1:\tmov g_tseg,%es\n"
+  "\tmov %es:(%si),%al\n"
+  "\tcmp $32,%al\n"
+  "\tjae 1f\n"
+  "\tjmp gr_end\n"                      /* (a code, a field: to draw_span) */
+  "1:\txor %ah,%ah\n"
+  "\tsub $32,%al\n"
+  "\tmov %ax,%bx\n"
+  "\tmov g_cw,%di\n"
+  "\tmov (%bx,%di),%cl\n"
+  "\txor %ch,%ch\n"                     /* (cx: its width, points) */
+  "\tor %bx,%bx\n"
+  "\tjz gr_skip\n"                      /* (a space: moved past) */
+  "\tmov giw(%bx),%dl\n"
+  "\tcmp $254,%dl\n"
+  "\tjb 1f\n"
+  "\tjmp gr_end\n"
+  "1:\tmov git0(%bx),%dh\n"
+  "\tcmp git1(%bx),%dh\n"
+  "\tjb gr_ink\n"
+  "gr_skip:\n"                          /* (no ink: moved past) */
+  "\tinc %si\n\tmov %si,g_tp\n"
+  "\tadd %cx,g_x\n"
+  "\tjmp gr_next\n"
+  "gr_ink:\n"
+  "\tmov g_x,%ax\n"
+  "\tsub hx,%ax\n"
+  "\tjae 1f\n"
+  "\tjmp gr_end\n"                      /* (left of the view) */
+  "1:\tcmpb $4,zn\n"
+  "\tje 3f\n"
+  "\tcmpb $8,zn\n"
+  "\tjne 2f\n"
+  "\tshl %ax\n"
+  "\tjmp 3f\n"
+  "2:\tmov %ax,%di\n\tshr %di\n\tshr %di\n\tadd %di,%ax\n"
+  "3:\tor %dl,%dl\n"
+  "\tjnz 1f\n"
+  "\tjmp gr_end\n"
+  "1:\tmov %cx,g_k\n"
+  "\tmov %ax,%di\n\tshr %di\n\tshr %di\n\tshr %di\n"   /* (di: its byte) */
+  "\tmov %dl,%cl\n\txor %ch,%ch\n\tadd $7,%cx\n"
+  "\tshr %cx\n\tshr %cx\n\tshr %cx\n\tadd %di,%cx\n\tinc %cx\n"
+  "\tor %ch,%ch\n"
+  "\tjnz 1f\n"
+  "\tcmp wc,%cl\n"
+  "\tjbe 2f\n"
+  "1:\tjmp gr_end\n"                    /* (past the right edge) */
+  "2:\tinc %si\n\tmov %si,g_tp\n"       /* (taken: drawn) */
+  "\tmov g_k,%si\n\tadd %si,g_x\n"
+  "\tcmp %cl,glast\n\tjae 1f\n\tmov %cl,glast\n"
+  "1:\tcmp %dh,gr0\n\tjbe 1f\n\tmov %dh,gr0\n"
+  "1:\tmov git1(%bx),%cl\n"
+  "\tcmp %cl,gr1\n\tjae 1f\n\tmov %cl,gr1\n"
+  "1:\tsub %dh,%cl\n\tmov %cl,g_n\n"
+  "\tmov %dl,g_w\n"
+  "\tand $7,%al\n\tmov %al,g_sd\n"
+  "\tshl %bx\n"
+  "\tmov gio_o(%bx),%si\n"
+  "\tmov %si,%ax\n\tand $7,%al\n\tmov %al,g_ss\n"
+  "\tshr %si\n\tshr %si\n\tshr %si\n"
+  "\tadd gsoff,%si\n"
+  "\tmov %dh,%bl\n\txor %bh,%bh\n\tshl %bx\n"
+  "\tadd growS(%bx),%si\n"
+  "\tadd gdoff,%di\n"
+  "\tadd growD(%bx),%di\n"
+  "\tmov g_w,%dl\n"
+  "\tcmp $8,%dl\n\tjbe 1f\n\tmov $8,%dl\n"
+  "1:\tcall gr_cols\n"
+  "\tmov g_w,%dl\n"
+  "\tsub $8,%dl\n"
+  "\tja 1f\n"
+  "\tjmp gr_next\n"
+  "1:\tinc %si\n\tinc %di\n"
+  "\tcall gr_cols\n"
+  "\tjmp gr_next\n"
+  "gr_end:\n"
+  "\tpop %es\n\tpop %di\n\tpop %si\n\tpop %bp\n"
+  "\tret\n"
+  /* up to 8 columns (dl) of the rows g_n: the strip's word at si masked
+     from bit g_ss, moved to bit g_sd, or-ed at di; si, di kept */
+  "gr_cols:\n"
+  "\tpush %si\n\tpush %di\n"
+  "\tmov g_ss,%cl\n"
+  "\tmov $0xffff,%bx\n\tshr %cl,%bx\n"
+  "\tadd %dl,%cl\n"
+  "\tmov $0xffff,%ax\n\tshr %cl,%ax\n\tnot %ax\n\tand %ax,%bx\n"
+  "\tmov g_sd,%cl\n"
+  "\tsub g_ss,%cl\n"
+  "\tmov g_n,%ch\n"
+  "\tmov g_wc,%dx\n"
+  "\tmov g_stride,%bp\n"
+  "\tmov g_dseg,%es\n"
+  "\tmov g_sseg,%ax\n"
+  "\tjb gr_left\n"
+  "\tmov %ax,%ds\n"
+  "0:\tmov (%si),%ax\n\txchg %al,%ah\n\tand %bx,%ax\n\tjz 1f\n"
+  "\tshr %cl,%ax\n\tor %ah,%es:(%di)\n\tor %al,%es:1(%di)\n"
+  "1:\tadd %bp,%si\n\tadd %dx,%di\n\tdec %ch\n\tjnz 0b\n"
+  "\tjmp 2f\n"
+  "gr_left:\n"
+  "\tneg %cl\n"
+  "\tmov %ax,%ds\n"
+  "0:\tmov (%si),%ax\n\txchg %al,%ah\n\tand %bx,%ax\n\tjz 1f\n"
+  "\tshl %cl,%ax\n\tor %ah,%es:(%di)\n\tor %al,%es:1(%di)\n"
+  "1:\tadd %bp,%si\n\tadd %dx,%di\n\tdec %ch\n\tjnz 0b\n"
+  "2:\tpush %ss\n\tpop %ds\n"
+  "\tpop %di\n\tpop %si\n"
+  "\tret\n"
+  "\t.popsection\n"
+);
+#define GCTX_OFF() gctx_off()
+#define FAST_GLYPH(f, sty, x, top, c) fast_glyph(f, sty, x, top, c)
+#else
+#define GCTX_OFF()
+#define FAST_GLYPH(f, sty, x, top, c) 0
+#endif
 /* the letters and underlines of line j from p to e put, from x with
    formatting s there (justified spaces counted from the line's start) */
 static void
 draw_span(unsigned char j, tpos p, tpos e, unsigned short x, const struct st *sp)
 {
-  unsigned short y0 = ly[j], o, b, k;
-  unsigned char c, nsp = 0;
+  unsigned short y0 = ly[j], o, b, k, tt = 0;
+  unsigned char c, nsp = 0, tsty = 0;
+  struct fset *tf = NULL;
   struct st s = *sp;
   struct fset *f;
   f = get_set(&s);
+  GCTX_OFF();
   if(p != NONE && p < len) {
     b = find(p, &o);
     while(p < e) {
@@ -3285,6 +3651,8 @@ draw_span(unsigned char j, tpos p, tpos e, unsigned short x, const struct st *sp
       if(ISCODE(c)) {
         p += read_code(&b, &o, &s);
         f = get_set(&s);
+        tf = NULL;                      /* (a set's place may hold another font now) */
+        GCTX_OFF();
         ++o;
         if(c == PIC && PIC_W) {
           pic_draw(x, y0 + lb[j] - PIC_H, y0);
@@ -3292,20 +3660,52 @@ draw_span(unsigned char j, tpos p, tpos e, unsigned short x, const struct st *sp
         }
         continue;
       }
+#if defined(__ia16__)
+      if(c >= ' ' && gok == 1 && f == gf && f == tf && s.sty == gsty && s.sty == tsty
+         && (short)tt == gtop && !(s.sty & S_UNDER) && p >= ljl[j]) {
+        unsigned short n = blen[b] - o, t0;   /* (the letters after the first, */
+        if(n > e - p) {                 /* in one go; a page made ahead asks */
+          n = e - p;                    /* for keys every few) */
+        }
+        if(pp_cut == 1 && n > 8) {
+          n = 8;
+        }
+        g_tseg = (unsigned short)((unsigned long)blk[b] >> 16);
+        t0 = g_tp = (unsigned short)(unsigned long)blk[b] + o;
+        g_te = t0 + n;
+        g_x = x;
+        g_cw = f->cw;
+        wp_glyph_run();
+        if((n = g_tp - t0) != 0) {
+          x = g_x;
+          p += n;
+          o += n;
+          continue;
+        }
+      }
+#endif
       k = WID(f, c, x, &s, p);
       if(c == ' ' && p < ljl[j]) {      /* justified */
         k += lq[j] + (nsp++ < lrm[j]);
       }
       if(f != NULL && (c >= 32 || ISFIELD(c))) {
-        unsigned short top = y0 + lb[j] - f->base + vshift(f, s.sty);
+        unsigned short top;
+        if(f != tf || s.sty != tsty) {  /* (worked out again only when they change) */
+          tf = f;
+          tsty = s.sty;
+          tt = y0 + lb[j] - f->base + vshift(f, s.sty);
+        }
+        top = tt;
         if(ISFIELD(c)) {
           const char *q = fld_text(c);
           unsigned short xx = x;
+          GCTX_OFF();
           for(; *q; ++q) {
             glyph(f, s.sty, xx, top, *q);
             xx += cwidth(f, *q);
           }
-        } else if(c > ' ') {
+        } else if(c > ' ' && !FAST_GLYPH(f, s.sty, x, (short)top, c)) {
+          GCTX_OFF();                   /* (glyph may move the strips) */
           glyph(f, s.sty, x, top, c);
         }
         if(s.sty & S_UNDER) {
@@ -3317,6 +3717,7 @@ draw_span(unsigned char j, tpos p, tpos e, unsigned short x, const struct st *sp
       ++o;
     }
   }
+  GCTX_OFF();
 }
 /* line j drawn again: its rows cleared, its letters and underlines put */
 static void
@@ -3461,6 +3862,10 @@ struct oline {
 static struct oline __far *ol;
 static tpos lo_ok = NONE;               /* lines starting from here on (and past the
                                            lines changed) may be taken from ol */
+/* lo_eq: a line starting at lo_ok too (a new line typed or taken out at a
+   paragraph's start: the text after it a paragraph's first as before);
+   ol_dead: the old line that went with it, its place never matched */
+static unsigned char lo_eq, ol_dead = 255;
 /* an old line (from row r on, before this layout) starting where line j
    now starts, with the same formatting, its end known: 255 if none. Its
    text is the same (it starts past lo_ok, after the line that changed) */
@@ -3469,7 +3874,7 @@ old_line(unsigned char r, unsigned char j)
 {
   unsigned char k;
   struct st t;
-  if(ol == NULL || ls[j] == NONE || ls[j] <= lo_ok) {   /* (the letter before it as before) */
+  if(ol == NULL || ls[j] == NONE || ls[j] < lo_ok || (ls[j] == lo_ok && !lo_eq)) {
     return 255;
   }
   for(k = r; k + 1 < onv; ++k) {
@@ -3499,6 +3904,11 @@ measure_as(unsigned char j, unsigned char k)
    that changed keeps the pixels of the letters it had: they are moved
    along the row by bits instead of drawn again (shift_line) */
 static tpos ed_a = NONE, ed_b;
+#ifdef WPTEST
+#define SHFAIL do { if(getenv("WPSHWHY")) printf("shift_line %d: no, line %d\n", j, __LINE__); return 0; } while(0)
+#else
+#define SHFAIL return 0
+#endif
 #ifdef WPTEST
 #define WPNOSHIFT (getenv("WPNOSHIFT") != NULL)
 #else
@@ -3667,15 +4077,15 @@ shift_line(unsigned char r, unsigned char j)
      || pw != (unsigned short)wc << 3
      || (sel != NONE && sel != cur) || ls[j] == NONE || lgp[j] || ljl[j] || y1 > ph
      || (cur_on && j == curl)) {
-    return 0;
+    SHFAIL;
   }
   for(k = r; k + 1 < onv && ols[k] != NONE && oly[k] != y0; ++k) ;
   if(k + 1 >= onv || ols[k] == NONE || oly[k] != y0 || olh[k] != lh[j]) {
-    return 0;
+    SHFAIL;
   }
   fcopy(&o, ol + k, sizeof o);
   if(o.lb != lb[j] || o.gp || o.jl != 0xffff || (ed_a == ed_b && ols[k] == ed_a)) {
-    return 0;                           /* (taken out at its start: which line?) */
+    SHFAIL;                           /* (taken out at its start: which line?) */
   }
   En = ls[j + 1] == NONE ? len : ls[j + 1];
   Eo = ols[k + 1] == NONE ? len : ols[k + 1];
@@ -3685,7 +4095,10 @@ shift_line(unsigned char r, unsigned char j)
   }
   B = En < Eo ? En : Eo;
   if(A >= B) {
-    return 0;
+#ifdef WPTEST
+    if(getenv("WPSHWHY")) printf("  ls %u ols %u En %u Eo %u ed %u-%u k %d\n", ls[j], ols[k], En, Eo, ed_a, ed_b, k);
+#endif
+    SHFAIL;
   }
   /* the old line, all of it one plain formatting (its pixels each its
      letter's own): where A was in it */
@@ -3694,52 +4107,52 @@ shift_line(unsigned char r, unsigned char j)
   if(cin) {
     oxA = span_w(ols[k], ed_a, &t, o.x);
     if(oxA == 0xffff || (oxA = span_w(ed_b, A, &t, oxA + ed_w)) == 0xffff) {
-      return 0;
+      SHFAIL;
     }
   } else if((oxA = span_w(ols[k], A, &t, o.x)) == 0xffff) {
-    return 0;
+    SHFAIL;
   }
   if(span_w(A, Eo, &t, 0) == 0xffff || !fits(&t, o.lb, olh[k])) {
-    return 0;
+    SHFAIL;
   }
   /* the lines around it, before and now: none of their pixels in its rows
      (what is there is the line's own) */
   if((j > 0 && !plain_line(ls[j - 1], ls[j], &lst[j - 1], lb[j - 1], lh[j - 1]))
      || (j + 1 < nv && !plain_line(ls[j + 1], ls[j + 2], &lst[j + 1], lb[j + 1], lh[j + 1]))) {
-    return 0;
+    SHFAIL;
   }
   if(k > r) {
     struct oline o2;
     fcopy(&o2, ol + k - 1, sizeof o2);
     if(!plain_line(ols[k - 1], ols[k], &o2.st, o2.lb, olh[k - 1])) {
-      return 0;
+      SHFAIL;
     }
   }
   if(ols[k + 1] != NONE && oly[k + 1] < ph) {
     struct oline o2;
     if(k + 2 >= onv) {
-      return 0;
+      SHFAIL;
     }
     fcopy(&o2, ol + k + 1, sizeof o2);
     if(!plain_line(ols[k + 1], ols[k + 2], &o2.st, o2.lb, olh[k + 1])) {
-      return 0;
+      SHFAIL;
     }
   }
   /* the new line: A at the same formatting, the letters to it */
   nxA = x_of(j, A, &sA);
   if(!st_eq(&sA, &t) || !fits(&sA, lb[j], lh[j])) {
-    return 0;
+    SHFAIL;
   }
   /* the letters moved: those whole in the view before (moved left, one
      cut at the view's right edge would show its part cut away: drawn) */
   w = span_wl(A, B, &sA, oxA, nxA < oxA ? (unsigned short)(((unsigned long)pw << 2) / zn) : 0xffff);
   if(w == 0xffff) {
-    return 0;
+    SHFAIL;
   }
   w -= oxA;
   B = sw_stop;
   if(A >= B) {
-    return 0;
+    SHFAIL;
   }
   f = get_set(&sA);
   pre = ls[j] == ols[k] && lx[j] == o.x && ed_a > ls[j] && st_eq(&lst[j], &o.st);
@@ -3921,6 +4334,18 @@ move_lines(unsigned char r, unsigned char first, unsigned char last)
    "last" changed in any case; stops at a line past "last" that ends and
    is placed as before. All lines are measured first, then the ones that
    only moved have their pixels moved, then the rest are drawn */
+/* line j of a page drawn whole (draw_all), drawn and on the screen at
+   once, its whole rows (the screen had another page there) */
+static void
+lay_line(unsigned char j)
+{
+  if(ly[j] < ph) {
+    draw_line(j);
+    dirty_px(ly[j], ly[j] + lh[j] > ph ? ph : ly[j] + lh[j], 0, wc);
+    update_now();
+  }
+  need[j] = 0;
+}
 static void
 layout_from(unsigned char r, unsigned char first, unsigned char last)
 {
@@ -3931,7 +4356,7 @@ layout_from(unsigned char r, unsigned char first, unsigned char last)
   for(j = r, onv = nv; j <= MAXL; ++j) {
     need[j] = 0;
     if(j < onv && ls[j] != NONE) {
-      ols[j] = ls[j];
+      ols[j] = j == ol_dead ? NONE - 1 : ls[j];
       oly[j] = ly[j];
       olh[j] = lh[j];
       osum[j] = line_sum(j);
@@ -4003,6 +4428,9 @@ layout_from(unsigned char r, unsigned char first, unsigned char last)
     }
     if((moved || ended || (j >= first && j <= last)) && !(j == same_row && !moved)) {
       need[j] = 1;
+      if(lay_now) {                     /* (a page drawn whole: each line drawn */
+        lay_line(j);                    /* and shown as soon as it is measured) */
+      }
     }
     moved = ended;
     if(!ended && j >= last) {
@@ -4015,6 +4443,9 @@ layout_from(unsigned char r, unsigned char first, unsigned char last)
         measure(j);
         ly[j + 1] = ly[j] + lh[j];
         need[j] = 1;
+        if(lay_now) {
+          lay_line(j);
+        }
       }
       if(j + 1 < MAXL && ls[j + 1] == NONE && ly[j + 1] < ph) {
         cb = ly[j + 1];                 /* (what was below the text before) */
@@ -4030,10 +4461,7 @@ draw:
       if(!shift_line(r, j)) {
         draw_line(j);
       }
-      if(lay_now) {                     /* (the whole row: the screen had another page) */
-        dirty_px(ly[j], ly[j] + lh[j] > ph ? ph : ly[j] + lh[j], 0, wc);
-        update_now();
-      } else if(j + 1 < MAXL && !need[j + 1]) {
+      if(j + 1 < MAXL && !need[j + 1]) {
         update_now();                   /* (a run of lines drawn: shown alone) */
       }
     }
@@ -4777,13 +5205,17 @@ typed(unsigned char c)
     same_row = 255;
   } else {
     lo_ok = cur;
-    if(c >= 32) {
-      ed_a = cur - 1;                   /* (a plain letter: lines past it shifted) */
+    if(c == '\n' && (cur == 1 || char_at(cur - 2) == '\n')) {
+      lo_eq = 1;                        /* (a new paragraph before one: the one after */
+    }                                   /* moved as it was, its pixels with it) */
+    if(c >= 32 || c == '\n') {         /* (a plain letter or a new line: lines */
+      ed_a = cur - 1;                   /* past it shifted) */
       ed_b = cur;
       ed_w = 0;
     }
     layout_from(back_from(r), r, r);
     ed_a = NONE;
+    lo_eq = 0;
   }
   lo_ok = NONE;
 }
@@ -4791,7 +5223,7 @@ typed(unsigned char c)
 static void
 erased(tpos p, unsigned char n)
 {
-  unsigned char r = row_of(p), j, nl;
+  unsigned char r = row_of(p), j, nl, pe;
   unsigned short ew;
   struct st s0;
   if(r == 255) {                        /* above the screen: from there */
@@ -4805,6 +5237,9 @@ erased(tpos p, unsigned char n)
   }
   nl = 0;
   ew = 0xffff;
+  /* a paragraph's own new line taken out at its start (an empty one
+     gone): the paragraph after it stays a first, its lines only move */
+  pe = n == 1 && char_at(p) == '\n' && (p == 0 || char_at(p - 1) == '\n') && ls[r] == p;
   if(n == 1 && char_at(p) >= 32) {      /* a plain letter: its width, for the */
     struct st t;                        /* lines past it shifted */
     struct fset *f;
@@ -4813,6 +5248,8 @@ erased(tpos p, unsigned char n)
     if(f != NULL) {
       ew = cwidth(f, char_at(p));
     }
+  } else if(n == 1 && char_at(p) == '\n') {
+    ew = 0;                             /* (a new line: no width) */
   }
   for(j = 0; j < n; ++j) {
     nl |= char_at(p) == '\n';
@@ -4839,9 +5276,15 @@ erased(tpos p, unsigned char n)
     ed_a = ed_b = p;
     ed_w = ew;
   }
-  layout_from(back_from(r), r, nl ? r + 1 : r);
+  if(pe) {
+    lo_eq = 1;
+    ol_dead = r;
+  }
+  layout_from(back_from(r), r, nl && !lo_eq ? r + 1 : r);
   lo_ok = NONE;
   ed_a = NONE;
+  lo_eq = 0;
+  ol_dead = 255;
 }
 /* Formatting, for the cursor (format) and for a selection (format_sel):
    what: b i u o r d (bold ... subscript), t plain, f the next font, s the
@@ -5028,9 +5471,7 @@ set_ruler(const struct ruler *r)
 {
   tpos q = cur, top = ls[0];
   struct st t;
-  while(q > 0 && char_at(q - 1) != '\n') {
-    --q;
-  }
+  q = para_back(q);
   if(!PSTART(q)) {
     message = "A paragraph too long for this";   /* (its start out of the window) */
     return;
@@ -5138,7 +5579,7 @@ cut_part(tpos a, tpos b)
   tpos q, k;
   unsigned char c[CODE];
   fb = state_at(b);                     /* the font after the part */
-  for(q = b; q > 0 && char_at(q - 1) != '\n'; --q) ;
+  q = para_back(b);
   t = state_at(q);
   para_start(q, &t);                    /* the ruler of b's paragraph */
   pin_next(b, &t.r);                    /* the paragraphs after keep it */
@@ -5184,12 +5625,64 @@ cut_sel(void)
   }
   return 0;
 }
-/* c typed, in the selection's place */
+/* n letters typed at once (geoWrite's way with keys that came while the
+   screen was being drawn: put in together, the lines laid out and drawn
+   once): as typed does in its general case */
+static void
+typed_n(const unsigned char *t, unsigned char n)
+{
+  unsigned char r = curl, i;
+  struct st s;
+  if(PSTART(cur)) {                     /* (past the codes opening a paragraph) */
+    unsigned char k;
+    while((k = code_at(cur, &s)) != 0 && char_at(cur) != PIC) {
+      cur += k;
+    }
+  }
+  for(i = 0; i < n && insert_at(cur + i, t[i]); ++i) ;
+  if(!i) {
+    return;
+  }
+  shift_lines(r, i);
+  cur += i;
+  if((r == 0 || (back_from(r) == 0 && (cut_top() || midword(ls[1])))) && top_moved()) {
+    return;
+  }
+  lo_ok = cur;
+  ed_a = cur - i;                       /* (plain letters: lines past them shifted) */
+  ed_b = cur;
+  ed_w = 0;
+  layout_from(back_from(r), r, r);
+  ed_a = NONE;
+  lo_ok = NONE;
+}
+#define LETTER(k) (((k) >= 32 && (k) < 127) || ((k) >= 0xa0 && (k) <= 0xff))
+/* c typed, in the selection's place; with the letters typed after it
+   that wait already (a Backspace among them takes one back), all at once */
 static void
 type_over(unsigned char c)
 {
+  unsigned char t[32], n = 1;
+  unsigned short k;
   cut_sel();
-  typed(c);
+  t[0] = c;
+  if(LETTER(c) && curl < nv) {
+    while(n < sizeof t && (k = ctk_arch_peekkey()) != 0) {
+      if(LETTER(k)) {
+        t[n++] = (unsigned char)k;
+      } else if(k == CH_DEL && n > 0) {
+        --n;
+      } else {
+        break;                          /* (another key: the desktop's, after these) */
+      }
+      ctk_arch_getkey();
+    }
+  }
+  if(n == 1) {
+    typed(t[0]);
+  } else if(n > 1) {
+    typed_n(t, n);
+  }
 }
 /* the selection to the clipboards; 0: none, or no memory */
 FARS static unsigned char
@@ -5274,7 +5767,7 @@ paste(void) __far
   }
   cur = past_ruler(cur);                /* the paragraph's ruler stays first */
   x_of(curl, cur, &fc);                 /* the font at the cursor */
-  for(p = cur; p > 0 && char_at(p - 1) != '\n'; --p) ;
+  p = para_back(cur);
   pr = state_at(p);
   para_start(p, &pr);                   /* its paragraph's ruler */
   p = cur;
@@ -7078,7 +7571,7 @@ lines_back(tpos s, unsigned char n, struct st *s0)
   struct st t;
   unsigned char k, h;
   while(n > 0 && end > 0) {
-    for(q0 = end - 1; q0 > 0 && char_at(q0 - 1) != '\n'; --q0) ;
+    q0 = para_back(end - 1);
     t = state_at(q0);
     for(q = q0, k = h = 0; q < end; q = e) {
       if(pp_cut == 3 && key_now()) {

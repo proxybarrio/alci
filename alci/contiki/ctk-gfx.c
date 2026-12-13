@@ -3536,8 +3536,17 @@ ctk_gfx_pointer(unsigned short x, unsigned short y)
 static void
 vmove(unsigned short dst, unsigned short src, unsigned short n)
 {
+#if defined(GFX_EGA) || defined(GFX_VGA)
+  /* (a byte at a time: each one read fills the latches its write uses) */
   __asm__ volatile ("push %%ds\n\tpush %%es\n\tmov %%ax,%%ds\n\tmov %%ax,%%es\n\t"
                     "cld\n\trep movsb\n\tpop %%es\n\tpop %%ds"
+#else
+  /* two bytes at a time: the string instruction's own cost per byte
+     nearly halved (forward, never onto bytes not read yet) */
+  __asm__ volatile ("push %%ds\n\tpush %%es\n\tmov %%ax,%%ds\n\tmov %%ax,%%es\n\t"
+                    "cld\n\tshr $1,%%cx\n\trep movsw\n\tjnc 1f\n\tmovsb\n"
+                    "1:\tpop %%es\n\tpop %%ds"
+#endif
                     : "+S" (src), "+D" (dst), "+c" (n)
                     : "a" ((unsigned short)((unsigned long)VRAM >> 16))
                     : "memory", "cc");
@@ -5369,9 +5378,13 @@ draw_widget(struct ctk_widget *w, unsigned char x, unsigned char y,
                                 "mov %%dx,%%ds\n\tcld\n\trep movsb\n\tpop %%es\n\tpop %%ds"
                                 : "+S" (si), "+D" (di), "+c" (k) : "d" (sseg) : "ax", "memory", "cc");
 #else
+              /* (two bytes at a time: the loop's own cost halved) */
               __asm__ volatile ("push %%ds\n\tpush %%es\n\tmov $0xb800,%%ax\n\tmov %%ax,%%es\n\t"
-                                "mov %%dx,%%ds\n\tcld\n"
-                                "1:\tlodsb\n\tnot %%al\n\tstosb\n\tloop 1b\n\tpop %%es\n\tpop %%ds"
+                                "mov %%dx,%%ds\n\tcld\n\tshr $1,%%cx\n\tjnc 2f\n\t"
+                                "lodsb\n\tnot %%al\n\tstosb\n"
+                                "2:\tjcxz 3f\n"
+                                "1:\tlodsw\n\tnot %%ax\n\tstosw\n\tloop 1b\n"
+                                "3:\tpop %%es\n\tpop %%ds"
                                 : "+S" (si), "+D" (di), "+c" (k) : "d" (sseg) : "ax", "memory", "cc");
 #endif
             }

@@ -345,7 +345,7 @@ main(int argc, char **argv)
       const char *q; int i = 0; scr_sync();
       for (q = getenv("WPKEYS"); *q; ++q, ++i) {
         unsigned short k = *q == 'd' ? CH_PGDN : *q == 'u' ? CH_PGUP : *q == 'n' ? CH_CURS_DOWN : *q == 'p' ? CH_CURS_UP :
-          *q == 'h' ? CH_HOME : *q == 'e' ? CH_END : *q == 'E' ? CH_ENTER : *q == 'B' ? CH_DEL : *q;
+          *q == 'h' ? CH_HOME : *q == 'e' ? CH_END : *q == 'E' ? CH_ENTER : *q == 'B' ? CH_DEL : *q == 'Z' ? 0x1d : *q;
         if (getenv("WPIDLE")) { int n = atoi(getenv("WPIDLE")); while (n-- > 0) pp_idle(); }
         key(k);
         printf("key %c: cur %lu top %lu nv %d\n", *q, (unsigned long)cur, (unsigned long)ls[0], nv);
@@ -508,7 +508,13 @@ main(int argc, char **argv)
     }
     if (getenv("WPHF") && (k == CH_F9 || k == CH_F10)) { unsigned long q, nf = 0; for (q = 0; q < len; ++q) nf += ISFIELD(char_at(q)); printf("step %d: F%d (in %d, fields %lu, top %lu)\n", i, k == CH_F9 ? 9 : 10, hf_on, nf, (unsigned long)(ls[0])); }
     if (getenv("WPKLOG") && i >= atoi(getenv("WPKLOG"))) printf("step %d key %u cur %lu curl %d len %lu\n", i, k, (unsigned long)cur, curl, (unsigned long)len);
+    if (getenv("WPBATCH") && ((k >= 32 && k < 127))) {   /* letters that came while drawing: taken with it */
+      int m = rand() % 5;
+      stub_qn = 0;
+      while (m-- > 0) { int r2 = rand() % 10; stub_q[stub_qn++] = r2 < 6 ? "abc defgh.WMi"[rand() % 13] : r2 < 8 ? CH_DEL : r2 < 9 ? CH_CURS_LEFT : CH_DELFWD; }
+    }
     if (!(getenv("WPNOHF") && (k == CH_F9 || k == CH_F10))) key(k);
+    while (stub_qn > 0) { unsigned short k2 = ctk_arch_getkey(); key(k2); }   /* (those left: one by one) */
     if (getenv("WPDBG") && i == atoi(getenv("WPDBG"))) {
       unsigned char jj;
       printf("after: top: pe %u pg %u fb %u; nv %d\n", tpe, tpg, tfb, nv);
