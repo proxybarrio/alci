@@ -1316,8 +1316,14 @@ far.
   key either way). Single keys 20 to 70 ms slower (Backspace at the
   start 852 -> 900-920 ms, Enter in the middle 396 -> 444 ms); the
   cursor's line first helped one case (third letter at the start, first
-  change 324 -> 244 ms). Worth trying again only with a way to see a
-  key without a system call.
+  change 324 -> 244 ms). Tried again the next day with the keyboard
+  asked at most every 40 ms, timed by the kernel's tick count read in
+  its memory (`/dev/kmem`, `MEM_GETDS` and `MEM_GETJIFFADDR`, as ktcp
+  does: no system call): still no gain typing fast (16 letters at the
+  start, 7 a second: done 2.50 -> 2.60 s after the first key; 12 a
+  second: 2.29 s either way), and Enter at the start 696 -> 736-752 ms.
+  Typing at the start, the lines below are shifted, which costs little,
+  so there is almost nothing left to put off; not kept.
 - GEOS and Windows draw a string in one loop over its letters (the
   driver's text routine), not a call a letter. Done (2026-12-12): after
   the first letter of a line, the plain letters that follow are drawn by

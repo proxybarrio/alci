@@ -736,3 +736,6 @@
   rows' places of a font worked out once. XT, 25 KB text: page down
   1,060 -> 776 ms, page up 1,584 -> 1,332 ms (again: 780 -> 560 ms).
   `alci/docs/wp.md` 3zd.
+- Alci Write: the lines left for a key tried again with the keyboard asked
+  every 40 ms by the kernel's ticks read in memory: no gain typing fast,
+  Enter at the start 40-56 ms slower; not kept. `alci/docs/wp.md` 3zd.
