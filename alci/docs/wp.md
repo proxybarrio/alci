@@ -1365,6 +1365,20 @@ far.
   (Enter at the start 664 -> 716 ms). Not shifting lines at all after an
   Enter: Enter at the start 664 -> 616-632 ms, but the Backspace after it
   16-32 ms slower; not kept either.
+- Letters up to 32 pixels wide drawn by the fast paths (`fast_glyph`,
+  `wp_glyph_run`), 8 columns at a time; they stopped at 16. Counted on
+  the XT, with a marker in each way out of the fast path: in the wide
+  view the letters past 16 pixels were nearly all those that fell back
+  to the slow way (`glyph1`), a quarter of the time of a page drawn.
+- A page made ahead swaps the line tables of the view with its own four
+  times for each line it makes; all 65 lines of them, some 3 KB a time,
+  which a key waited for. Only the lines in use now go (up to the first
+  with no start, their count kept in the last byte).
+- XT, 25 KB text, with both (2026-12-13): page down again 776 ->
+  728-752 ms, page up with nothing made 1,332 -> 1,248 ms, page up again
+  560 -> 496 ms, Enter at the start 668 -> 632 ms, Backspace at the start
+  780 -> 748 ms, Enter in the middle 356 -> 340-356 ms; screens the same
+  in both views, with and without the `.wp2` fonts.
 
 ## 4. Licences
 

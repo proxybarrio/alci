@@ -3411,7 +3411,7 @@ fast_glyph(struct fset *f, unsigned char sty, unsigned short x, short top, unsig
           unsigned char k;
           for(k = 0; k < 224; ++k, t += 2) {
             gio_o[k] = ot[k];
-            giw[k] = t[0] == 255 ? 255 : ot[k + 1] - ot[k] > 16 ? 254 : (unsigned char)(ot[k + 1] - ot[k]);
+            giw[k] = t[0] == 255 ? 255 : ot[k + 1] - ot[k] > 32 ? 254 : (unsigned char)(ot[k + 1] - ot[k]);
             git0[k] = t[0];
             git1[k] = t[1];
           }
@@ -3449,13 +3449,13 @@ fast_glyph(struct fset *f, unsigned char sty, unsigned short x, short top, unsig
     if(t[0] == 255) {
       return 0;
     }
-    w = gio[c + 1] - gio[c] > 16 ? 254 : (unsigned char)(gio[c + 1] - gio[c]);
+    w = gio[c + 1] - gio[c] > 32 ? 254 : (unsigned char)(gio[c + 1] - gio[c]);
     giw[c] = w;
     git0[c] = t[0];
     git1[c] = t[1];
   }
   if(w == 254) {
-    return 0;                           /* (wider than two bytes) */
+    return 0;                           /* (wider than four bytes) */
   }
   if(git0[c] >= git1[c]) {
     return 1;                           /* (no ink) */
@@ -3469,9 +3469,14 @@ fast_glyph(struct fset *f, unsigned char sty, unsigned short x, short top, unsig
   o = gio_o[c];
   soff = gsoff + (o >> 3) + growS[git0[c]];
   doff = gdoff + growD[git0[c]] + (px >> 3);
-  glyph_cols(soff, doff, o & 7, px & 7, w > 8 ? 8 : w, git1[c] - git0[c]);
-  if(w > 8) {
-    glyph_cols(soff + 1, doff + 1, o & 7, px & 7, w - 8, git1[c] - git0[c]);
+  for(;;) {                             /* (8 columns at a time: in the */
+    glyph_cols(soff, doff, o & 7, px & 7, w > 8 ? 8 : w, git1[c] - git0[c]);
+    if(w <= 8) {                        /* wide view most capitals and some */
+      break;                            /* small letters are past 16) */
+    }
+    w -= 8;
+    ++soff;
+    ++doff;
   }
   if(e > glast) {
     glast = e;
@@ -3488,7 +3493,7 @@ fast_glyph(struct fset *f, unsigned char sty, unsigned short x, short top, unsig
    routines of GEOS and Windows do it: from the text at g_tseg:g_tp up to
    g_te, x at g_x, the font's tables of fast_glyph (its context already
    set by a letter before). It stops at anything else (a code, a field, a
-   letter not looked at yet or wider than two bytes, one cut by the view),
+   letter not looked at yet or wider than four bytes, one cut by the view),
    left to draw_span; g_tp and g_x say how far it went. In C the same
    letters cost a call each and their tests (the profile of a page drawn:
    fast_glyph and draw_span above the rows' own loop) */
@@ -3582,8 +3587,13 @@ __asm__ (
   "\tsub $8,%dl\n"
   "\tja 1f\n"
   "\tjmp gr_next\n"
-  "1:\tinc %si\n\tinc %di\n"
-  "\tcall gr_cols\n"
+  "1:\tmov %dl,g_w\n"                  /* (8 columns more) */
+  "\tinc %si\n\tinc %di\n"
+  "\tcmp $8,%dl\n\tjbe 2f\n\tmov $8,%dl\n"
+  "2:\tcall gr_cols\n"
+  "\tmov g_w,%dl\n"
+  "\tsub $8,%dl\n"
+  "\tja 1b\n"
   "\tjmp gr_next\n"
   "gr_end:\n"
   "\tpop %es\n\tpop %di\n\tpop %si\n\tpop %bp\n"
@@ -7646,21 +7656,36 @@ static unsigned short pp_last;          /* the last key's time (ms): pages are m
 static unsigned char __far *pp_live;    /* the view's tables, while one is made */
 static unsigned char pp_up;             /* the last page key went up: that way first */
 #define TABSIZE (sizeof ls + sizeof lst + sizeof ly + sizeof lh + sizeof lb + sizeof lx + sizeof lq \
-  + sizeof lrm + sizeof ljl + sizeof lpy + sizeof lpg + sizeof lce + sizeof lgp + sizeof lfb + 6)
+  + sizeof lrm + sizeof ljl + sizeof lpy + sizeof lpg + sizeof lce + sizeof lgp + sizeof lfb + 6 + 1)
 /* the line tables to far memory and back */
 static void * const tabs[] = { ls, lst, ly, lh, lb, lx, lq, lrm, ljl, lpy, lpg, lce, lgp, lfb, &nv, &tpe, &tpg, &tfb };
 static const unsigned short tabn[] = { sizeof ls, sizeof lst, sizeof ly, sizeof lh, sizeof lb, sizeof lx, sizeof lq,
   sizeof lrm, sizeof ljl, sizeof lpy, sizeof lpg, sizeof lce, sizeof lgp, sizeof lfb, 1, 2, 2, 1 };
+/* Only the lines in use go: up to the first with no start (ls[] NONE),
+   which ends every walk of the tables, their count kept in the last
+   byte. All 65 were some 3 KB a time, four times for every line of a
+   page made ahead, and a key waited for them (XT) */
 static void
 tab_io(unsigned char __far *t, unsigned char out)
 {
-  unsigned char i;
+  unsigned char i, n;
+  unsigned short m;
+  if(out) {
+    for(n = 0; n < MAXL && ls[n] != NONE; ++n) ;
+    t[TABSIZE - 1] = ++n;
+  } else {
+    n = t[TABSIZE - 1];
+  }
   for(i = 0; i < sizeof tabn / sizeof tabn[0]; t += tabn[i++]) {
     unsigned char __far *a = (unsigned char __far *)tabs[i];
+    m = tabn[i];
+    if(i < 14) {
+      m = m / (MAXL + 1) * n;           /* (a table: its lines in use) */
+    }
     if(out) {
-      fcopy(t, a, tabn[i]);             /* (near and far: two segments) */
+      fcopy(t, a, m);                   /* (near and far: two segments) */
     } else {
-      fcopy(a, t, tabn[i]);
+      fcopy(a, t, m);
     }
   }
 }

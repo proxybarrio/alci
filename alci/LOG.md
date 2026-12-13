@@ -748,3 +748,8 @@
   middle 684 -> 584 ms. Words carried to the next line taken as pixels
   from the old lines: tried, slower on the XT, not kept. `alci/docs/wp.md`
   3zd.
+- Alci Write: letters up to 32 pixels wide drawn by the fast paths (in the
+  wide view many were past 16 and fell back to the slow way), and a page
+  made ahead swaps only the lines in use of the line tables. XT: page up
+  1,332 -> 1,248 ms, Enter at the start 668 -> 632 ms, Backspace at the
+  start 780 -> 748 ms. `alci/docs/wp.md` 3zd.
