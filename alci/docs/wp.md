@@ -1395,6 +1395,12 @@ far.
   the start 748 -> 548 ms (WORD 732), Backspace in the middle 616 ->
   432-500 ms; screens the same in both views, with and without the
   `.wp2` fonts.
+- With letters this fast to draw, the lines a typed letter rewraps are
+  drawn again rather than shifted (`shift_line` kept for Enter and for
+  what is taken out): XT, letters at the start 200 / 200 / 316 -> 172-184
+  / 180-184 / 264-268 ms (WORD 164), 16 letters at the start, 7 a second,
+  done 2.60 -> 2.40 s after the first key; Enter and Backspace at the
+  start the same.
 
 ## 4. Licences
 

@@ -758,3 +758,6 @@
   lines cut by the view's top or bottom drawn by the fast path. XT: page
   down again 728 -> 384 ms, page up 1,252 -> 984 ms, Backspace at the
   start 748 -> 548 ms. `alci/docs/wp.md` 3zd.
+- Alci Write: lines rewrapped by a typed letter drawn again, no longer
+  shifted (quicker now). XT: third letter at the start 316 -> 264 ms.
+  `alci/docs/wp.md` 3zd.

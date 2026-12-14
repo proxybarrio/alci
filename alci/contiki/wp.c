@@ -5238,8 +5238,11 @@ typed(unsigned char c)
     if(c == '\n' && (cur == 1 || char_at(cur - 2) == '\n')) {
       lo_eq = 1;                        /* (a new paragraph before one: the one after */
     }                                   /* moved as it was, its pixels with it) */
-    if(c >= 32 || c == '\n') {         /* (a plain letter or a new line: lines */
-      ed_a = cur - 1;                   /* past it shifted) */
+    if(c == '\n') {                    /* (a new line: lines past it shifted; after
+                                           a letter drawing them is quicker since
+                                           letters go a run at a time, XT measured:
+                                           the third letter at the start 316 -> 264 ms) */
+      ed_a = cur - 1;
       ed_b = cur;
       ed_w = 0;
     }
@@ -5678,12 +5681,9 @@ typed_n(const unsigned char *t, unsigned char n)
   if((r == 0 || (back_from(r) == 0 && (cut_top() || midword(ls[1])))) && top_moved()) {
     return;
   }
-  lo_ok = cur;
-  ed_a = cur - i;                       /* (plain letters: lines past them shifted) */
-  ed_b = cur;
-  ed_w = 0;
+  lo_ok = cur;                          /* (plain letters: lines past them drawn,
+                                           quicker than shifted, as in typed) */
   layout_from(back_from(r), r, r);
-  ed_a = NONE;
   lo_ok = NONE;
 }
 #define LETTER(k) (((k) >= 32 && (k) < 127) || ((k) >= 0xa0 && (k) <= 0xff))
