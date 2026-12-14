@@ -761,3 +761,6 @@
 - Alci Write: lines rewrapped by a typed letter drawn again, no longer
   shifted (quicker now). XT: third letter at the start 316 -> 264 ms.
   `alci/docs/wp.md` 3zd.
+- Alci Write: the canvas sent by exact pixel rows and only as far as the
+  ink goes, tried and not kept (a page sent three quarters of its bytes,
+  little gained). `alci/docs/wp.md` 3zd.

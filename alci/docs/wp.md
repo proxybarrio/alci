@@ -1401,6 +1401,15 @@ far.
   / 180-184 / 264-268 ms (WORD 164), 16 letters at the start, 7 a second,
   done 2.60 -> 2.40 s after the first key; Enter and Backspace at the
   start the same.
+- Tried and not kept (2026-12-14): the canvas sent to the screen by its
+  exact pixel rows and, on each, only as far as the ink goes (on the
+  canvas or, as last drawn, on the screen: the desktop kept that width
+  per row, so nothing old could stay; the test's screen model checked
+  it after every key, and caught that the test's own redraw had been
+  sending the canvas). Counted on the XT: a page up sent 7,900 bytes of
+  10,650, three quarters, as the wide view's lines run to the edge and
+  the lines' rows nearly fill the page; page up 984 -> 936-952 ms, Enter
+  at the start 580-600 -> 632 ms. Too little for the code it took.
 
 ## 4. Licences
 
