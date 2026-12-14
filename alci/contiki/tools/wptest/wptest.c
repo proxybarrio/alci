@@ -123,6 +123,7 @@ check(int step)
   static unsigned char mine[90 * 480], fresh[90 * 480], sink[480];
   unsigned char snv = nv, scur_on = cur_on, scurl = curl, j, *keepink = ink;
   unsigned char a1 = dx1, a2 = dx2, a3 = dy1, a4 = dy2;
+  unsigned char k_pgs = pgs_n;           /* (its own redraw keeps the tops kept) */
   unsigned char __far *keep = bm;
   unsigned short n = wc * ph, y;
   memcpy(sls, ls, sizeof(ls)); memcpy(slst, lst, sizeof(lst)); memcpy(sly, ly, sizeof(ly));
@@ -197,6 +198,7 @@ check(int step)
   memcpy(ls, sls, sizeof(ls)); memcpy(lst, slst, sizeof(lst)); memcpy(ly, sly, sizeof(ly));
   memcpy(lh, slh, sizeof(lh)); memcpy(lb, slb, sizeof(lb));
   nv = snv; cur_on = scur_on; curl = scurl; dx1 = a1; dx2 = a2; dy1 = a3; dy2 = a4;
+  pgs_n = k_pgs;
   if (row_of(cur) == 255) { printf("step %d: cursor not on screen\n", step); return 1; }
   return 0;
 }
@@ -557,6 +559,6 @@ main(int argc, char **argv)
       if (system(c) != 0) { printf("seed %d: RTF through the window differs\n", seed); return 1; } }
   }
   { char c[100]; sprintf(c, "rm -f /tmp/wpt%d-*", (int)getpid()); system(c); }
-  printf("seed %d ok, len %lu blocks %u sets %u, header %u footer %u, view %s, sideways %lu, shifted %lu\n", seed, (unsigned long)(len), nblk, nfs, hf_len(0), hf_len(1), zx ? "wide" : znar == 5 ? "narrow 1.25" : "narrow", hmoves, n_shift);
+  printf("seed %d ok, len %lu blocks %u sets %u, header %u footer %u, view %s, sideways %lu, shifted %lu, pages up from a top kept %lu\n", seed, (unsigned long)(len), nblk, nfs, hf_len(0), hf_len(1), zx ? "wide" : znar == 5 ? "narrow 1.25" : "narrow", hmoves, n_shift, n_pgtop);
   return 0;
 }

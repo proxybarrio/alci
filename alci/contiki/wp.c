@@ -626,10 +626,26 @@ u_add(unsigned long e)
     }
   }
 }
-/* a change at p: the pages from there on to be found again */
+/* The tops of the views a page down left, the last on top: a page up
+   starts from one again, checked by its lines down to the view's top,
+   with no walk back from the paragraph's start through the text (some
+   200 ms on the XT, reading the work file). A change before a top drops
+   it (and those after it): its place or its lines are no longer sure;
+   so does a view drawn again for anything but a page key (draw_all),
+   the window moved on the document, another zoom. */
+#define PGS 6
+static struct pgtop {
+  tpos t;                               /* the top's start */
+  struct st s0;                         /* and its formatting */
+} pgs[PGS];
+static unsigned char pgs_n, pgs_zn, pk_in;
+static dpos pgs_wb;
 static void
 changed(tpos p)
 {
+  while(pgs_n > 0 && pgs[pgs_n - 1].t >= p) {
+    --pgs_n;                            /* (the tops past p, the last pushed) */
+  }
   xc_ok = 0;
   if(WD(p) < pdirty) {
     pdirty = WD(p);
@@ -3963,6 +3979,7 @@ static tpos ed_a = NONE, ed_b;
 #endif
 #ifdef WPTEST
 static unsigned long n_shift;           /* (tools/wptest: lines made by shifting) */
+static unsigned long n_pgtop;           /* (and pages up found from a top kept) */
 #endif
 static unsigned short ed_w;
 /* x after the text from p to e, from x with formatting t (left as it is
@@ -4503,6 +4520,9 @@ draw:
 static void
 draw_all(void)
 {
+  if(!pk_in) {
+    pgs_n = 0;                          /* (another layout, maybe: the tops not sure) */
+  }
   unsigned short y;
   fzero(ink, ph);
   fzero(bm, ph * wc);
@@ -7633,6 +7653,47 @@ lines_back(tpos s, unsigned char n, struct st *s0)
    canvas and of the screen: 11 s on the XT) */
 /* where a page down (or up) starts the view: the lines whole on the
    screen less one further on (or back); 0 at the last (first) page */
+/* the start n lines above the view's top, from a top a page down left
+   (pgs): 1 if found so */
+static unsigned char
+pg_top(unsigned char n, tpos *s, struct st *s0)
+{
+  tpos q, e, top = ls[0];
+  struct st t;
+  unsigned char k, i;
+  if(hf_on || pgs_zn != zn || pgs_wb != wbase) {
+    pgs_n = 0;
+  }
+  while(pgs_n > 0 && pgs[pgs_n - 1].t >= top) {
+    --pgs_n;                            /* (below the view now) */
+  }
+  if(pgs_n == 0) {
+    return 0;
+  }
+  /* its lines down to the top: k of them, or it is not one of its lines */
+  t = pgs[pgs_n - 1].s0;
+  for(q = pgs[pgs_n - 1].t, k = 0; q < top && k < 255; q = e, ++k) {
+    e = line_end(q, &t);
+    if(e <= q) {
+      break;
+    }
+  }
+  if(q != top) {
+    pgs_n = 0;                          /* (not sure: the long way) */
+    return 0;
+  }
+  if(k < n) {                           /* (fewer: the rest the long way, from */
+    *s = lines_back(pgs[pgs_n - 1].t, n - k, s0);   /* there) */
+    return 1;
+  }
+  t = pgs[pgs_n - 1].s0;
+  for(q = pgs[pgs_n - 1].t, i = 0; i < k - n; ++i) {
+    q = line_end(q, &t);                /* (more: so many on) */
+  }
+  *s = q;
+  *s0 = t;
+  return 1;
+}
 static unsigned char
 page_target(unsigned char down, tpos *s, struct st *s0)
 {
@@ -7651,6 +7712,24 @@ page_target(unsigned char down, tpos *s, struct st *s0)
   }
   if(ls[0] == 0) {
     return 0;
+  }
+  if(pg_top(n, s, s0)) {
+#ifdef WPTEST
+    {                                   /* (the same as the long way) */
+      struct st t2;
+      unsigned char c = pp_cut;
+      tpos s2;
+      pp_cut = 0;                       /* (not given up for a key here) */
+      s2 = lines_back(ls[0], n, &t2);
+      pp_cut = c;
+      ++n_pgtop;
+      if(c != 4 && (s2 != *s || !st_eq(&t2, s0))) {   /* (4: given up for a key) */
+        printf("pg_top: %u, the long way %u\n", (unsigned)*s, (unsigned)s2);
+        exit(1);
+      }
+    }
+#endif
+    return 1;
   }
   *s = lines_back(ls[0], n, s0);
   return 1;
@@ -7937,14 +8016,40 @@ pp_idle(void)
 }
 /* a page down or up: a page made shown at once, else the view drawn
    from the new top; the cursor on the same row */
+static void page_move(unsigned char down, unsigned char r, struct ppage *q);
 static void
 page_key(unsigned char down)
 {
-  unsigned char r = row_of(cur), j;
+  unsigned char r = row_of(cur);
   struct ppage *q = &pp[down ? 0 : 1];
+  tpos old = ls[0];
+  struct st olds = lst[0];
+  dpos wb = wbase;
+  pp_up = !down;
+  pk_in = 1;
+  page_move(down, r, q);
+  pk_in = 0;
+  if(down && !hf_on && wbase == wb && ls[0] != NONE && old != NONE && ls[0] > old) {
+    if(pgs_n > 0 && (pgs_zn != zn || pgs_wb != wbase)) {
+      pgs_n = 0;
+    }
+    if(pgs_n == PGS) {                  /* (the oldest goes) */
+      memmove(pgs, pgs + 1, (PGS - 1) * sizeof pgs[0]);
+      --pgs_n;
+    }
+    pgs[pgs_n].t = old;                 /* (where this view started) */
+    pgs[pgs_n].s0 = olds;
+    ++pgs_n;
+    pgs_zn = zn;
+    pgs_wb = wbase;
+  }
+}
+static void
+page_move(unsigned char down, unsigned char r, struct ppage *q)
+{
+  unsigned char j;
   tpos s;
   struct st s0;
-  pp_up = !down;
   if(r == 255) {
     r = 0;
   }

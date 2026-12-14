@@ -764,3 +764,6 @@
 - Alci Write: the canvas sent by exact pixel rows and only as far as the
   ink goes, tried and not kept (a page sent three quarters of its bytes,
   little gained). `alci/docs/wp.md` 3zd.
+- Alci Write: a page up starts from the top the page down left, checked
+  by counting its lines (tests compare every one with the long walk).
+  XT: page up again 300-368 -> 232 ms. `alci/docs/wp.md` 3zd.

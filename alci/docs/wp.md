@@ -1410,6 +1410,14 @@ far.
   10,650, three quarters, as the wide view's lines run to the edge and
   the lines' rows nearly fill the page; page up 984 -> 936-952 ms, Enter
   at the start 580-600 -> 632 ms. Too little for the code it took.
+- A page up starts from the top a page down left (`pgs`, the last six):
+  its lines are counted down to the view's top (a few `line_end`), so
+  the walk back from the paragraph's start through the text is not
+  needed; a change before a kept top, a view drawn again for anything
+  but a page key, another zoom or the window moved on the document drop
+  them. The tests check every such page up against the long way (some
+  4,000 a run). XT: page up with nothing made 984 -> 936-948 ms, page up
+  again 300-368 -> 232 ms.
 
 ## 4. Licences
 
