@@ -1419,6 +1419,87 @@ far.
   4,000 a run). XT: page up with nothing made 984 -> 936-948 ms, page up
   again 300-368 -> 232 ms.
 
+## 3ze. Where the remaining gaps are, and what could close them (2026-12-14)
+
+After 3zd, Alci Write is ahead of os8088 WORD on most XT keys (page down
+with the page made, page up with the page made, Enter and Backspace in the
+middle of the text) and behind on four: a page up that finds no page made
+(916-920 ms against 580), Enter at the start of the text (596-600 against
+384), the third letter typed at the start (248-252 against 164) and the time
+until the first change shows on a page up (284 against 32). This section
+says where those milliseconds go, what other programs on the same class of
+machine did, and which steps follow, in order.
+
+### Measured costs on the XT (86Box, checked against real 5150 figures)
+
+A micro benchmark (`meas/cgab`) timed the moves the editor uses, in µs per
+byte: RAM `rep stosw` 1.70, CGA `rep stosw` 3.26, CGA `rep stosb` 3.79,
+RAM to CGA with inversion (`lodsw/not/stosw`) 8.56 in a `loop`, 6.42 unrolled
+eight times (now in ctk), RAM to CGA `rep movsw` 4.56, CGA to CGA `rep movsw`
+6.59, OR of one byte in CGA 15.26 and in RAM 13.04. The 86Box figures agree
+with the real-5150 numbers os8088 published, so the emulator is a fair judge.
+Two facts follow. Writing to CGA costs about twice RAM for plain stores but
+only 17% more for read-modify-write, because the 8088 itself is the limit
+there. And the copy from canvas to screen still costs more per byte than the
+drawing of a whole letter row into the canvas.
+
+Profile of a page up with no page made (T69): about 150 ms before the first
+line (line ends checked, 16 ms of disk reads, page numbering, 20 ms to clear
+the canvas), then about 750 ms of drawing, of which 30% is the letter loops,
+31% the copy to the screen (55% of that the copy loop itself), 11% measuring
+lines, 3% struct copies and 2% module swapping. Enter at the start: about
+80 ms of layout, 150 ms moving the lines below (canvas move plus copy),
+160 ms drawing, 50 ms of final copy.
+
+### What others did
+
+- os8088 `font_run` draws a run of letters one pixel row at a time across
+  the whole run, keeping the row in registers and storing each output byte
+  once; their notes give 2.84 times the speed of letter by letter. A call
+  costs mostly its fixed setup, so they pay it once per run.
+- Microsoft's text output of the late 1980s (US patent 5,021,974, filed
+  1988) updates the bitmap one byte column at a time: for each scan line of
+  a column it combines the bytes of every letter that falls in that column,
+  shifted by phase, and writes one byte. Separate routines handle one to
+  eight letters per column so there is no general loop. The goal stated is
+  the fewest writes to the display.
+- Windows BitBlt of the same period built its inner loop as machine code on
+  the stack for each case (sizes, phase, interlace), with the interlaced CGA
+  stride flipped by an XOR after each line. Constants in the code replace
+  registers and memory reads.
+- GEM's advice for fast text was to clear the background of a whole string
+  once and to avoid clipping; both are what the fast path here already does.
+- WORD moves lines for Enter with one screen scroll (17 ms) and redraws only
+  until the new lines match the old ones (448 -> 117 ms in their Set 117.3).
+
+### Steps, in the order they should be tried
+
+1. Row-major composer for a run (os8088, Microsoft column method). Build
+   each pixel row of a run of letters in registers and store every canvas
+   byte once with a plain store, never OR. The letter loops are 30% of a page
+   and the OR costs 13 µs a byte against 1.7 for a store: the estimate is
+   two to two and a half times on that part, about 150 ms on a whole page and
+   30-60 ms on an edit. It fits the existing run (same letters, same row
+   limits); the cost is a second asm loop and a scratch row of 80 bytes.
+2. Enter and Backspace move the lines below on the screen itself, CGA to
+   CGA by bank (two `rep movsw` per bank, 6.59 µs a byte), as WORD does,
+   and the canvas by `fmove` as now, without the copy of the moved range.
+   Estimate 60-90 ms off Enter at the start.
+3. Page up without a page made: show the first line before the rest. Move
+   page numbering and the canvas clear after the first line is on screen and
+   clear by rows as they are drawn. Target the first change under 100 ms; the
+   full page drops with step 1.
+4. Line breaks kept per paragraph (os8088 checkpoints): measuring is 11% of
+   a page, and a page up re-measures lines it has measured before.
+5. Canvas kept in screen polarity, so the copy is a `rep movsw` (4.56
+   against 6.42): about 25 ms a page. Invasive, every drawing routine flips;
+   only after 1-4.
+6. Small: struct copies by word moves, fewer module swaps during a page.
+
+Not worth retrying, from 3zd and earlier: the copy limited to the ink width
+(about 40 ms, with risk), the cursor line drawn first with the rest
+interrupted by a key, and pulling pixels from neighbouring lines.
+
 ## 4. Licences
 
 - PC/GEOS code (Apache 2.0): logic rewritten in C, the file keeps the

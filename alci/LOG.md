@@ -770,3 +770,7 @@
 - Desktop (CGA): the canvas copied to the screen eight words a turn of the
   loop (a LOOP is a third of a word's cost on the 8088). XT: page up
   936-948 -> 916-920 ms, Backspace at the start 552 -> 532 ms.
+- Alci Write: where the four keys still slower than os8088 WORD spend their
+  time, what os8088, Microsoft's text output and BitBlt and GEM did on the
+  same class of machine, and six steps in order (row-major run composer
+  first). `alci/docs/wp.md` 3ze.
