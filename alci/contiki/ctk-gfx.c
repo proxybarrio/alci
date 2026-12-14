@@ -5378,14 +5378,22 @@ draw_widget(struct ctk_widget *w, unsigned char x, unsigned char y,
                                 "mov %%dx,%%ds\n\tcld\n\trep movsb\n\tpop %%es\n\tpop %%ds"
                                 : "+S" (si), "+D" (di), "+c" (k) : "d" (sseg) : "ax", "memory", "cc");
 #else
-              /* (two bytes at a time: the loop's own cost halved) */
+              /* (two bytes at a time, eight words a turn of the loop: on
+                 the 8088 a LOOP costs 17 cycles, a third of what a word
+                 costs; Trixter's rule, unroll the short loops) */
               __asm__ volatile ("push %%ds\n\tpush %%es\n\tmov $0xb800,%%ax\n\tmov %%ax,%%es\n\t"
                                 "mov %%dx,%%ds\n\tcld\n\tshr $1,%%cx\n\tjnc 2f\n\t"
                                 "lodsb\n\tnot %%al\n\tstosb\n"
-                                "2:\tjcxz 3f\n"
-                                "1:\tlodsw\n\tnot %%ax\n\tstosw\n\tloop 1b\n"
+                                "2:\tmov %%cx,%%bx\n\tand $7,%%bx\n\tjz 5f\n"
+                                "6:\tlodsw\n\tnot %%ax\n\tstosw\n\tdec %%bx\n\tjnz 6b\n"
+                                "5:\tshr $1,%%cx\n\tshr $1,%%cx\n\tshr $1,%%cx\n\tjcxz 3f\n"
+                                "1:\tlodsw\n\tnot %%ax\n\tstosw\n\tlodsw\n\tnot %%ax\n\tstosw\n"
+                                "\tlodsw\n\tnot %%ax\n\tstosw\n\tlodsw\n\tnot %%ax\n\tstosw\n"
+                                "\tlodsw\n\tnot %%ax\n\tstosw\n\tlodsw\n\tnot %%ax\n\tstosw\n"
+                                "\tlodsw\n\tnot %%ax\n\tstosw\n\tlodsw\n\tnot %%ax\n\tstosw\n"
+                                "\tloop 1b\n"
                                 "3:\tpop %%es\n\tpop %%ds"
-                                : "+S" (si), "+D" (di), "+c" (k) : "d" (sseg) : "ax", "memory", "cc");
+                                : "+S" (si), "+D" (di), "+c" (k) : "d" (sseg) : "ax", "bx", "memory", "cc");
 #endif
             }
             continue;

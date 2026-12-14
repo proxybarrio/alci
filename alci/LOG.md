@@ -767,3 +767,6 @@
 - Alci Write: a page up starts from the top the page down left, checked
   by counting its lines (tests compare every one with the long walk).
   XT: page up again 300-368 -> 232 ms. `alci/docs/wp.md` 3zd.
+- Desktop (CGA): the canvas copied to the screen eight words a turn of the
+  loop (a LOOP is a third of a word's cost on the 8088). XT: page up
+  936-948 -> 916-920 ms, Backspace at the start 552 -> 532 ms.
