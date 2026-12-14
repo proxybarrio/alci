@@ -3349,6 +3349,7 @@ pic_draw(unsigned short x, unsigned short y, unsigned short y0)
    bold made, outlined, rows outside the canvas) goes through glyph. */
 static struct fset *gf;
 static unsigned char gsty, gok, gr0 = 255, gr1, glast;
+static unsigned char g_rlo __attribute__((used)), g_rhi __attribute__((used));   /* (the font's rows inside the view) */
 static short gtop;
 static unsigned short gsoff, gdoff, growS[64], growD[64];
 static struct fset *grf;
@@ -3380,7 +3381,7 @@ static unsigned char
 fast_glyph(struct fset *f, unsigned char sty, unsigned short x, short top, unsigned char c)
 {
   unsigned short o, soff, doff;
-  unsigned char e, w;
+  unsigned char e, w, t0, t1;
   short px;
   if(f != gf || sty != gsty || top != gtop) {
     unsigned char __far *strip = NULL;
@@ -3392,7 +3393,12 @@ fast_glyph(struct fset *f, unsigned char sty, unsigned short x, short top, unsig
     gsty = sty;
     gtop = top;
     gok = 2;
-    if(!(sty & S_ITALIC) && !f->synth && !f->outl && top >= 0 && top + f->h <= (short)ph
+    /* a line cut by the top or the bottom of the view: its rows outside
+       left out (g_rlo .. g_rhi), no longer every letter the slow way (XT,
+       a page up: some 200 letters, the last line of each page made) */
+    g_rlo = top < 0 ? (unsigned char)(top < -64 ? 64 : -top) : 0;
+    g_rhi = top + f->h > (short)ph ? (unsigned char)((short)ph - top < 0 ? 0 : (short)ph - top) : f->h;
+    if(!(sty & S_ITALIC) && !f->synth && !f->outl && g_rlo < g_rhi
        && f->h <= 64 && (zn == 4 || zn == 5 || zn == 8)) {
       if((zn == 5 || (zn == 8 && !f->fx)) && get_s5(f)) {
         ot = f->o5;
@@ -3406,7 +3412,9 @@ fast_glyph(struct fset *f, unsigned char sty, unsigned short x, short top, unsig
         sz = f->fx ? 8 : 4;
       }
       if(sz == zn) {
-        if(f != gif || strip != gis) {  /* another font: its letters looked at anew */
+        if(f != gif || strip != gis || ot != gio) {   /* another font (or its strip made
+                                           again: the offsets may come back elsewhere,
+                                           the old ones freed): its letters looked at anew */
           unsigned char __far *t = (unsigned char __far *)(ot + 225);
           unsigned char k;
           for(k = 0; k < 224; ++k, t += 2) {
@@ -3457,20 +3465,29 @@ fast_glyph(struct fset *f, unsigned char sty, unsigned short x, short top, unsig
   if(w == 254) {
     return 0;                           /* (wider than four bytes) */
   }
-  if(git0[c] >= git1[c]) {
-    return 1;                           /* (no ink) */
+  t0 = git0[c] < g_rlo ? g_rlo : git0[c];
+  t1 = git1[c] > g_rhi ? g_rhi : git1[c];
+  if(t0 >= t1) {
+    return 1;                           /* (no ink, or none in the view) */
   }
   px = (short)x - (short)hx;
   px = zn == 4 ? px : zn == 8 ? px << 1 : px + (px >> 2);
   e = (unsigned char)((px >> 3) + ((w + 7) >> 3) + 1);
-  if(px < 0 || w == 0 || (px >> 3) + ((w + 7) >> 3) + 1 > wc) {
+  if(px < 0 || w == 0) {
     return 0;
   }
+  if((px >> 3) + ((w + 7) >> 3) + 1 > wc) {
+    if((px >> 3) >= wc) {
+      return 1;                         /* (past the right edge) */
+    }
+    w = (unsigned char)((wc << 3) - px < w ? (wc << 3) - px : w);   /* (cut at the edge: */
+    e = wc;                             /* its columns past it left out, so */
+  }                                     /* nothing is written past the row) */
   o = gio_o[c];
-  soff = gsoff + (o >> 3) + growS[git0[c]];
-  doff = gdoff + growD[git0[c]] + (px >> 3);
+  soff = gsoff + (o >> 3) + growS[t0];
+  doff = gdoff + growD[t0] + (px >> 3);
   for(;;) {                             /* (8 columns at a time: in the */
-    glyph_cols(soff, doff, o & 7, px & 7, w > 8 ? 8 : w, git1[c] - git0[c]);
+    glyph_cols(soff, doff, o & 7, px & 7, w > 8 ? 8 : w, t1 - t0);
     if(w <= 8) {                        /* wide view most capitals and some */
       break;                            /* small letters are past 16) */
     }
@@ -3481,11 +3498,11 @@ fast_glyph(struct fset *f, unsigned char sty, unsigned short x, short top, unsig
   if(e > glast) {
     glast = e;
   }
-  if(git0[c] < gr0) {
-    gr0 = git0[c];
+  if(t0 < gr0) {
+    gr0 = t0;
   }
-  if(git1[c] > gr1) {
-    gr1 = git1[c];
+  if(t1 > gr1) {
+    gr1 = t1;
   }
   return 1;
 }
@@ -3531,8 +3548,11 @@ __asm__ (
   "\tcmp $254,%dl\n"
   "\tjb 1f\n"
   "\tjmp gr_end\n"
-  "1:\tmov git0(%bx),%dh\n"
-  "\tcmp git1(%bx),%dh\n"
+  "1:\tmov git0(%bx),%dh\n"          /* (its rows, inside the view's) */
+  "\tcmp g_rlo,%dh\n\tjae 4f\n\tmov g_rlo,%dh\n"
+  "4:\tmov git1(%bx),%al\n"
+  "\tcmp g_rhi,%al\n\tjbe 5f\n\tmov g_rhi,%al\n"
+  "5:\tcmp %al,%dh\n"
   "\tjb gr_ink\n"
   "gr_skip:\n"                          /* (no ink: moved past) */
   "\tinc %si\n\tmov %si,g_tp\n"
@@ -3567,7 +3587,8 @@ __asm__ (
   "\tcmp %cl,glast\n\tjae 1f\n\tmov %cl,glast\n"
   "1:\tcmp %dh,gr0\n\tjbe 1f\n\tmov %dh,gr0\n"
   "1:\tmov git1(%bx),%cl\n"
-  "\tcmp %cl,gr1\n\tjae 1f\n\tmov %cl,gr1\n"
+  "\tcmp g_rhi,%cl\n\tjbe 4f\n\tmov g_rhi,%cl\n"
+  "4:\tcmp %cl,gr1\n\tjae 1f\n\tmov %cl,gr1\n"
   "1:\tsub %dh,%cl\n\tmov %cl,g_n\n"
   "\tmov %dl,g_w\n"
   "\tand $7,%al\n\tmov %al,g_sd\n"
@@ -3642,6 +3663,7 @@ static void
 draw_span(unsigned char j, tpos p, tpos e, unsigned short x, const struct st *sp)
 {
   unsigned short y0 = ly[j], o, b, k, tt = 0;
+  unsigned short xend = hx + (unsigned short)(((unsigned long)pw << 2) / zn);
   unsigned char c, nsp = 0, tsty = 0;
   struct fset *tf = NULL;
   struct st s = *sp;
@@ -3653,6 +3675,12 @@ draw_span(unsigned char j, tpos p, tpos e, unsigned short x, const struct st *sp
     while(p < e) {
       if(pp_cut == 1 && ctk_arch_keyavail()) {
         pp_cut = 2;                     /* (made again from its start later) */
+        break;
+      }
+      if(x >= xend) {                   /* past the view's right edge: nothing more
+                                           to see (in the wide view every line runs
+                                           past it; its letters went the slow way to
+                                           draw nothing, 7 or so a line) */
         break;
       }
       while(o >= blen[b]) {

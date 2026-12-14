@@ -753,3 +753,8 @@
   made ahead swaps only the lines in use of the line tables. XT: page up
   1,332 -> 1,248 ms, Enter at the start 668 -> 632 ms, Backspace at the
   start 780 -> 748 ms. `alci/docs/wp.md` 3zd.
+- Alci Write: a line's drawing stops at the view's right edge (in the wide
+  view the letters past it went the slow way one by one), cut letters and
+  lines cut by the view's top or bottom drawn by the fast path. XT: page
+  down again 728 -> 384 ms, page up 1,252 -> 984 ms, Backspace at the
+  start 748 -> 548 ms. `alci/docs/wp.md` 3zd.

@@ -1379,6 +1379,22 @@ far.
   560 -> 496 ms, Enter at the start 668 -> 632 ms, Backspace at the start
   780 -> 748 ms, Enter in the middle 356 -> 340-356 ms; screens the same
   in both views, with and without the `.wp2` fonts.
+- Counted on the XT with counters in memory (2026-12-14; markers made of
+  equal functions misled first, the compiler folds them into one): of
+  the letters that reached `fast_glyph` while a page went up, 207 of 226
+  went the slow way, all for the same reason: too near the right edge.
+  In the wide view every line runs past the window's right edge, and the
+  letters there, invisible or cut, each went through `glyph1` and made
+  the fast path's setup again for the next. Now a line's drawing stops
+  at the right edge, the letter cut there drawn by the fast path with
+  its columns past the edge left out, and a line cut by the top or the
+  bottom of the view drawn by the fast path too, its rows outside left
+  out (`g_rlo`, `g_rhi`). XT, 25 KB text: page down again 728 -> 384 ms
+  (WORD 812), page up with nothing made 1,252 -> 984-1,000 ms, page up
+  again 496 -> 300-368 ms, Enter at the start 632 -> 548 ms, Backspace at
+  the start 748 -> 548 ms (WORD 732), Backspace in the middle 616 ->
+  432-500 ms; screens the same in both views, with and without the
+  `.wp2` fonts.
 
 ## 4. Licences
 
