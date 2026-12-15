@@ -556,6 +556,22 @@ Gem-elks and Contiki CTK, moved forward 2026-11-21, Contiki added
   Tested in QEMU on CGA, CGA four colours, EGA, VGA and MCGA, with the
   mouse (Alci menu, items, window buttons). No program puts menus on the
   bar: Alci Write's are in its window.
+- [ ] D10 `TODO` (added 2026-12-15) What TIGER OS for the Color Computer
+  teaches, one at a time (`alci/docs/tiger-study.md`, "To bring"):
+  - [ ] D10a geoWrite's file format in Alci Write ("Write Image V2.1",
+    page per record), byte for byte back on TIGER's and the C64's files.
+  - [ ] D10b overlays read when needed for the far segment's seldom used
+    parts, if measuring shows the memory is worth the wait.
+  - [ ] D10c fonts: the Cronyx bitmap fonts; a reader for C64 GEOS fonts.
+  - [ ] D10d Alci Write: line and column in the status bar; interline
+    1, 1.5, 2 as pictures on the paragraph row.
+  - [ ] D10e dialogs: dimmed items one dot in four; a dotted outline on
+    the default button.
+  - [ ] D10f F1, arrows, ENTER and Esc the same in every program and dialog.
+  - [ ] D10g a Task Manager / System Info in pages, graphs drawn a column
+    at a time.
+  - [ ] D10h Settings as a panel of icons; Disk Utilities as one window.
+  - [ ] D10i one key chord back to the desktop from any program.
 - [ ] D7 `DOING` Contiki CTK desktop on Alci, a full candidate for the base
   (decided 2026-11-22, with D2 and I2). Contiki 1.x (Adam Dunkels,
   BSD 3-clause, `RELATED.md`) ran a graphical desktop with windows,
