@@ -1605,15 +1605,27 @@ What is left to try, in order:
 1. The page made ahead gives way sooner: a key that comes during one of
    its steps waits up to 40 ms for the step's end (its tables copied
    back, the window put back). Every key after a pause pays it.
-2. Enter at the start draws three or four lines where two changed (the
-   new empty line and the one split); the others should move with their
-   pixels (`move_lines`). Why they are drawn is not yet found.
+2. Enter at the start draws four lines: the two the Enter made, the one
+   that comes in at the bottom, and the one before it, which was cut by
+   the bottom of the view and so has no pixels to move (`move_lines`
+   takes only lines that were whole; `tools/wptest` with `WPLOAD` and
+   the same keys). A canvas a line taller than the view, the cut line
+   drawn whole into it, would let that one move too: some 30 ms.
 3. The canvas kept in the screen's polarity: the copy becomes a
    `rep movsw` (4.56 µs a byte against 6.42), about 25 ms a page and 20
    on Enter. Every drawing routine changes (ink cleared to ones), so it
    comes after the others.
 4. Fewer structure copies: a line's formatting passed by pointer where
    it is only read.
+
+`wp-bench-2026-12-15.md`, written the same day from `tests/wpcmp`, found
+End at 1.8 s and Enter and Backspace in the middle at 1.7 and 2.2 s. Here,
+with the keys 0.4 s apart as there (`latency`) and every font of
+`contiki/fonts` installed, those keys take 0.06 and 0.3 to 0.4 s, before
+3zf and after (and page down again 948 -> 812 ms, page up with nothing
+made 980 -> 716-732, page up again 816 -> 728, Backspace at the start
+644 -> 496). The difference is in that run's text or image: to be found
+first, as it may be what a reader of a real text meets.
 
 ## 4. Licences
 
