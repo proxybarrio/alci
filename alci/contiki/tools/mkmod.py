@@ -104,7 +104,11 @@ def link(part, stubs, exports, called, textpad, datapad, imppad, tmp, tag,
     with open(syms, 'w') as f:
         f.write('TEXTPAD = %d;\nDATAPAD = %d;\nTEXTBASE = %d;\nFARBASE = %d;\n' %
                 (textpad, datapad, textbase, farbase))
+        own = set(l.split()[-1] for l in run('ia16-elf-nm', '--defined-only', part).splitlines()
+                  if len(l.split()) == 3)
         for k, name in enumerate(exports):
+            if name in own and name not in called:
+                continue        # (the module's own: memcpy, memcmp in wp.c)
             sym = '__imp_' + name if name in called else name
             seg = textbase if name in called else 0
             f.write('"%s" = 0x%x;\n"%s!" = 0x%x;\n"%s&" = 0x%x;\n' %

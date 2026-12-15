@@ -1432,8 +1432,8 @@ machine did, and which steps follow, in order.
 
 ### Measured costs on the XT (86Box, checked against real 5150 figures)
 
-A micro benchmark (`meas/cgab`) timed the moves the editor uses, in µs per
-byte: RAM `rep stosw` 1.70, CGA `rep stosw` 3.26, CGA `rep stosb` 3.79,
+A micro benchmark (`tests/xtbench/cgab.c`) timed the moves the editor
+uses, in µs per byte: RAM `rep stosw` 1.70, CGA `rep stosw` 3.26, CGA `rep stosb` 3.79,
 RAM to CGA with inversion (`lodsw/not/stosw`) 8.56 in a `loop`, 6.42 unrolled
 eight times (now in ctk), RAM to CGA `rep movsw` 4.56, CGA to CGA `rep movsw`
 6.59, OR of one byte in CGA 15.26 and in RAM 13.04. The 86Box figures agree
@@ -1499,6 +1499,121 @@ lines, 3% struct copies and 2% module swapping. Enter at the start: about
 Not worth retrying, from 3zd and earlier: the copy limited to the ink width
 (about 40 ms, with risk), the cursor line drawn first with the rest
 interrupted by a key, and pulling pixels from neighbouring lines.
+
+## 3zf. The steps of 3ze, tried and measured (2026-12-15)
+
+Each step was measured on the 86Box XT with the 25 KB text, the same
+keys as before, twice (the desktop's idle work, the pages made ahead, is
+at another point when a key comes after 60.0 or 60.7 s from opening: a
+key that comes during a step of it waits for that step). Every screen
+compared with the one before the changes, pixel for pixel: the text
+opened and after the keys, the narrow view, the wide view with the .wp2
+fonts. `tools/wptest` passed after each change.
+
+1. Row-major composer (os8088's `font_run`, the Microsoft column method):
+   not kept. A test of the loops alone on the XT (`tests/xtbench/gb.c`, a
+   line of 72 letters 5 to 9 pixels wide, 12 rows): the column loop in
+   use 62.3 ms a line, a row loop over the whole run 59.0 ms. os8088's
+   2.84 times is for letters in byte-aligned 8 x 8 cells, where a row is
+   a load and a store; a proportional letter still needs its shift, and
+   the row loop its bookkeeping of where each letter's bytes fall. What
+   the test showed instead: the letters' rows copied once into a table
+   (a word a row, the letter's columns from bit 15 down: no mask, no byte
+   swap), drawn by an unrolled list of rows entered by their count: 43.0
+   ms. Done (`gc_pick`, `gc_make`, `gr_copied`, `gr_rows`): two fonts
+   kept, a letter copied the first time it is drawn, given back first
+   when memory is short. The module's code addresses are not moved by
+   the loader: the list's address is taken from where the code runs
+   (`call`, `pop`), an absolute one crashed the program.
+2. Enter and Backspace moving the lines on the screen itself, as WORD's
+   scroll: not built. On the XT a CGA to CGA `rep movsw` costs 6.59 µs a
+   byte, the canvas copy to the screen 6.42: nothing to gain. WORD's
+   scroll is fast because its view is about a fifth of ours.
+3. The first change of a page up: from 284 to 104-124 ms.
+   - A page drawn whole no longer wipes the canvas first: each line wipes
+     its rows as far as they hold ink, the rows below the text after
+     (the canvas is wiped once when the program starts).
+   - After an edit the start of its paragraph was found a byte at a time
+     through the document (`pg_fix`, 30 ms on a long paragraph); now a
+     block at a time in the window.
+   - A page up back to a top a page down left takes that top's page and
+     place from it (`pgs`): no walk from the page's start, 30 lines or so
+     of measuring. In `tools/wptest` every such page is checked against
+     the walk.
+   - Each line of a page drawn whole goes to the screen by its own pixel
+     rows (`ctk_gfx_bitmap_px`), not by the cells it touches: lines of 21
+     rows over cells of 8 sent a third of their rows twice.
+4. Lines found kept (`line_end`, 64 of them by place, while the text,
+   the window, the page width, the zoom are the same): a page up walked
+   each line two or three times (`lines_back`, `pg_walk`, the layout).
+   Kept only for page keys and pages made ahead; with edits too, every
+   edit paid for keeping lines never asked for again (20-30 ms). In
+   `tools/wptest` every line taken from them is walked too and compared.
+
+Found on the way:
+
+- The pages made ahead copied the view's tables four times a line, all
+  65 lines each time (3 KB): their end was taken at the first line with
+  no start, and the lines past the view keep their old starts. Now up to
+  the first line below the view. The copies were a fifth of the time the
+  desktop spends making pages, and a key that came during one waited.
+- `memcpy` and `memcmp` came from the desktop through the module's
+  stubs, a byte at a time; gcc calls `memcpy` for every structure copied
+  (a line's formatting, 28 bytes). The program has its own now, a word at
+  a time (`tools/mkmod.py`: a module may define a name the desktop also
+  exports). They were 8 % of a page up.
+- The program's near code reached 65.3 KB of 64: four functions called
+  seldom moved to the far code (`s5_file`, `ruler_click`, `hf_swap_in`,
+  `read_sizes`).
+
+On the XT, before / after (two samples each, ms to the last change),
+os8088's WORD in brackets:
+
+| key | before | after | WORD |
+|---|---|---|---|
+| page down again | 364 | 216 | 812 |
+| page up, nothing made: first change | 284 | 104-124 | 32 |
+| page up, nothing made: done | 916-920 | 700 | 580 |
+| page up again | 212-216 | 180-184 | 792 |
+| Enter in the middle | 296 | 284 | 1,660 |
+| Backspace in the middle | 416 | 396-400 | 1,160 |
+| letters at the start | 176-252 | 156-280 | 164 |
+| Enter at the start | 596-600 | 532-552 | 384 |
+| Backspace at the start | 532-536 | 496-500 | 732 |
+
+Still behind WORD: page up with nothing made (120 ms), its first change
+(70-90 ms), Enter at the start (150 ms), the third letter at the start
+(80-110 ms). What these are made of now, and what is left to try: 3zg.
+
+## 3zg. What the keys still slower than WORD are made of (2026-12-15)
+
+Profiles on the XT after 3zf (a sample every 2 ms; the kernel's share in
+them is mostly the timer's interrupt caught at each 10 ms step, not work):
+
+- Enter at the start (532-552 ms): a step of the page made ahead that was
+  going on when the key came, 40; the layout of the lines below (their
+  sums, their old places), 100; the lines moved in the canvas, 30, and
+  sent to the screen, 120; lines drawn, 150; the last copy, 50.
+- The third letter at the start (248-280 ms): the page-ahead step, 40;
+  the layout, 50; three lines drawn, 100; their copy, 30.
+- Page up with nothing made (700 ms): the walks to the new top, 40; then
+  each line drawn and sent: the letters about 40 %, the copy to the
+  screen about 25 %, structure copies (`memcpy`) 4 %.
+
+What is left to try, in order:
+
+1. The page made ahead gives way sooner: a key that comes during one of
+   its steps waits up to 40 ms for the step's end (its tables copied
+   back, the window put back). Every key after a pause pays it.
+2. Enter at the start draws three or four lines where two changed (the
+   new empty line and the one split); the others should move with their
+   pixels (`move_lines`). Why they are drawn is not yet found.
+3. The canvas kept in the screen's polarity: the copy becomes a
+   `rep movsw` (4.56 µs a byte against 6.42), about 25 ms a page and 20
+   on Enter. Every drawing routine changes (ink cleared to ones), so it
+   comes after the others.
+4. Fewer structure copies: a line's formatting passed by pointer where
+   it is only read.
 
 ## 4. Licences
 

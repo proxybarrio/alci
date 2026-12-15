@@ -84,6 +84,34 @@ extern unsigned char desk_wake_soon;    /* main.c: the next idle call soon */
 #ifndef WPTEST
 unsigned char ctk_arch_keyavail(void);  /* main.c: a key waiting */
 #endif
+#if defined(__ia16__)
+/* memcpy and memcmp of the program's own: the desktop's are reached
+   through the module's import stubs and copy a byte at a time, and gcc
+   calls memcpy for every structure copied (a line's formatting, 28
+   bytes; XT, a page up: memcpy and memcmp 8 % of it). A word at a time
+   here, the segment registers as the small model has them */
+void *
+memcpy(void *d, const void *s, size_t n)
+{
+  void *r = d;
+  __asm__ volatile ("push %%es\n\tpush %%ds\n\tpop %%es\n\tcld\n\tshr $1,%%cx\n\t"
+                    "rep movsw\n\tadc %%cx,%%cx\n\trep movsb\n\tpop %%es"
+                    : "+D" (d), "+S" (s), "+c" (n) : : "memory", "cc");
+  return r;
+}
+int
+memcmp(const void *a, const void *b, size_t n)
+{
+  int r = 0;
+  if(n != 0) {
+    __asm__ volatile ("push %%es\n\tpush %%ds\n\tpop %%es\n\tcld\n\trepe cmpsb\n\t"
+                      "je 1f\n\tmov $1,%%dx\n\tjae 1f\n\tmov $-1,%%dx\n"   /* (the flags of the */
+                      "1:\tpop %%es"                         /* bytes that differ) */
+                      : "+S" (a), "+D" (b), "+c" (n), "+d" (r) : : "memory", "cc");
+  }
+  return r;
+}
+#endif
 static unsigned char pp_cut;            /* a page being made: its line left for a key */
 /* a key waiting, the keyboard asked now (ctk_arch_keyavail asks it at one
    call in 8: enough between letters drawn, not between lines measured) */

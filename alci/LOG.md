@@ -774,3 +774,16 @@
   time, what os8088, Microsoft's text output and BitBlt and GEM did on the
   same class of machine, and six steps in order (row-major run composer
   first). `alci/docs/wp.md` 3ze.
+- Alci Write: the steps of 3ze tried on the XT. Letters' rows copied once
+  into a table and drawn by an unrolled list (a row loop over the run, as
+  os8088's, was slower with proportional letters); a page drawn whole
+  without wiping the canvas first; a page up back to a kept top takes its
+  page from it; lines found kept for page keys; a paragraph's start found
+  a block at a time after an edit; each line of a page sent by its own
+  pixel rows (desktop: `ctk_gfx_bitmap_px`); the pages made ahead copy
+  only the view's lines; `memcpy` and `memcmp` of the program's own
+  (`mkmod.py`: a module may define a name the desktop exports). XT, 25 KB
+  text: page down again 364 -> 216 ms, page up with nothing made 916 ->
+  700 (first change 284 -> 104-124), Enter at the start 596 -> 532-552,
+  Backspace there 532 -> 496-500. Moving lines CGA to CGA measured: no
+  gain. `alci/docs/wp.md` 3zf, 3zg.
