@@ -76,6 +76,8 @@ void ctk_gfx_bitmap_part(struct ctk_widget *w, unsigned char x1, unsigned char y
 void ctk_gfx_bitmap_rows(struct ctk_widget *w);
 void ctk_gfx_bitmap_now(struct ctk_widget *w, unsigned char x1, unsigned char y1,
                         unsigned char x2, unsigned char y2);
+void ctk_gfx_bitmap_px(struct ctk_widget *w, unsigned char x1, unsigned char x2,
+                       unsigned short r1, unsigned short r2);
 unsigned char ctk_draw_cellh(void);
 unsigned char ctk_window_isfront(struct ctk_window *w);
 extern unsigned char desk_wake_soon;    /* main.c: the next idle call soon */
@@ -4586,9 +4588,15 @@ static void
 lay_line(unsigned char j)
 {
   if(ly[j] < ph) {
+    unsigned short y1 = ly[j] + lh[j] > ph ? ph : ly[j] + lh[j];
+    update_now();                       /* (anything before it first) */
     draw_line(j);
-    dirty_px(ly[j], ly[j] + lh[j] > ph ? ph : ly[j] + lh[j], 0, wc);
-    update_now();
+    if(ctk_window_isfront(&window)) {   /* its own rows, not the cells they */
+      ctk_gfx_bitmap_px((struct ctk_widget *)&canvas, 0, wc, ly[j], y1);   /* touch: */
+      dx2 = 0;                          /* the cells shared with the next line */
+    } else {                            /* went twice (lines of 21 rows, cells of 8) */
+      dirty_px(ly[j], y1, 0, wc);
+    }
   }
   need[j] = 0;
 }

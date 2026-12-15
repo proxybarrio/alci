@@ -61,6 +61,14 @@ static void scr_now(void) {
   for (y = y1; y < y2; ++y) if (scr_x1 < x2) memcpy(scr_m + y * wc + scr_x1, canvas.bitmap + y * wc + scr_x1, x2 - scr_x1);
   scr_p = 0;
 }
+/* (ctk-gfx.c: what waits first, then pixel rows r1 .. r2 of cells a .. c) */
+static void ctk_gfx_bitmap_px(struct ctk_widget *w, unsigned char a, unsigned char c, unsigned short r1, unsigned short r2) {
+  unsigned short y, x2 = c > wc ? wc : c;
+  scr_now();
+  if (!scr_on) return;
+  if (r2 > ph) r2 = ph;
+  for (y = r1; y < r2; ++y) if (a < x2) memcpy(scr_m + y * wc + a, canvas.bitmap + y * wc + a, x2 - a);
+}
 static int scr_check(int i) {
   unsigned short y, x, bad = 0, first = 0;
   if (!scr_on) return 0;

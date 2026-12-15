@@ -965,6 +965,7 @@ static struct ctk_widget *part_w;
    row after the other (ctk_gfx_bitmap_rows), not cell after cell */
 static struct ctk_widget *rows_w;
 static unsigned char part_x1, part_y1, part_x2, part_y2, widget_alone;
+static unsigned short part_r1, part_r2 = 0xffff;   /* (its pixel rows: ctk_gfx_bitmap_px) */
 
 static const unsigned char *
 glyph(unsigned char c)
@@ -5372,6 +5373,9 @@ draw_widget(struct ctk_widget *w, unsigned char x, unsigned char y,
             unsigned short d0 = (unsigned short)PCY(ypos + i) * 320 + xpos + px1;
             for(r = 0; r < CH; ++r, soff += stride) {
               unsigned short si = soff, di = d0 + (r & 1) * 0x2000 + (r >> 1) * 80;
+              if((unsigned short)i * CH + r < part_r1 || (unsigned short)i * CH + r >= part_r2) {
+                continue;               /* (rows not asked for: ctk_gfx_bitmap_px) */
+              }
               k = n;
 #if defined(GFX_LCD)
               __asm__ volatile ("push %%ds\n\tpush %%es\n\tmov $0xb800,%%ax\n\tmov %%ax,%%es\n\t"
@@ -5510,6 +5514,23 @@ ctk_gfx_bitmap_part(struct ctk_widget *w, unsigned char x1, unsigned char y1,
 }
 /* (ALCI) the same, drawn now: what waits drawn first, then these cells
    alone (not joined: two parts far apart cost only themselves) */
+/* (ALCI) pixel rows r1 .. r2 of a canvas's cells x1 .. x2 drawn now: a
+   line of text sent alone, without the rest of the cells it touches
+   (lines 21 rows tall over cells of 8: some rows sent twice, a third
+   more; CGA, the rows path; elsewhere the cells whole) */
+void
+ctk_gfx_bitmap_px(struct ctk_widget *w, unsigned char x1, unsigned char x2,
+                  unsigned short r1, unsigned short r2)
+{
+  if(r2 <= r1) {
+    return;
+  }
+  part_r1 = r1;
+  part_r2 = r2;
+  ctk_gfx_bitmap_now(w, x1, r1 / CH, x2, (r2 + CH - 1) / CH);
+  part_r1 = 0;
+  part_r2 = 0xffff;
+}
 void
 ctk_gfx_bitmap_now(struct ctk_widget *w, unsigned char x1, unsigned char y1,
                    unsigned char x2, unsigned char y2)
