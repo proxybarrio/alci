@@ -639,8 +639,14 @@ u_add(unsigned long e)
 static struct pgtop {
   tpos t;                               /* the top's start */
   struct st s0;                         /* and its formatting */
+  unsigned short pg, py, pe, ppg;       /* its page and place on it, and the line */
+  unsigned char fb;                     /* above's (pg_walk's lpg, lpy, tpe, tpg, tfb) */
 } pgs[PGS];
-static unsigned char pgs_n, pgs_zn, pk_in;
+/* a page up back to a top kept exactly: its page known (no walk from the
+   page's start, 30 lines or so of line_end and line_h; view_from) */
+static unsigned char pgk_ok;
+static struct pgtop pgk;
+static unsigned char pgs_n, pgs_zn, pk_in, pp_in;
 static dpos pgs_wb;
 static void
 changed(tpos p)
@@ -747,8 +753,8 @@ delete_at(tpos p)
 static struct st sv_wst;
 static unsigned char sv_wpara;
 /* header (w 1) or footer (w 2) into the engine, the text aside; 0: no memory */
-static unsigned char
-hf_swap_in(unsigned char w)
+FARS static unsigned char
+hf_swap_in(unsigned char w) __far
 {
   struct hftext *h = &hf[w - 1];
   unsigned short i;
@@ -1186,8 +1192,8 @@ font_open(unsigned char fam, long *base)
   return font_open5(fam, famfx[fam] ? '2' : 'f', base);
 }
 /* the directory of font file fam */
-static void
-read_sizes(unsigned char fam)
+FARS static void
+read_sizes(unsigned char fam) __far
 {
   unsigned char head[22], e[12];
   unsigned char i, n;
@@ -1582,8 +1588,8 @@ get_strip(struct fset *f)
 }
 /* the set's letters at 1.25 read from the family's .wp5, drawn for them
    by FreeType (tools/wpfwide.py -5: the outline fonts); 0 if none */
-static unsigned char
-s5_file(struct fset *f)
+FARS static unsigned char
+s5_file(struct fset *f) __far
 {
   unsigned char head[22], e[12];
   unsigned short st, sz;
@@ -2806,8 +2812,74 @@ read_code(unsigned short *b, unsigned short *o, struct st *s)
 }
 /* the line starting at s with formatting *s0 (s < len): where the next one
    would start; *s0 becomes the formatting there */
+static tpos line_walk(tpos s, struct st *s0);
+/* Lines found are kept (a place, its formatting, where the next starts and
+   its formatting), until the text, the window or the page changes: a page
+   up walks the lines above the view to find its top (lines_back), the
+   page's lines from the page's start for its number (pg_walk), then lays
+   them out; each line was walked two or three times (XT, a page up after
+   an edit: line_end a tenth of it). In tables of 64 by the place. */
+#define LMN 64
+static struct lmemo {
+  tpos s, e;
+  struct st a, b;
+} lmemo[LMN];
+static unsigned short lm_gen, lm_pgw;
+static dpos lm_wb;
+static tpos lm_len;
+static unsigned char lm_zn, lm_hf, lm_ok;
+#ifdef WPTEST
+static unsigned long n_lmemo;           /* (tools/wptest: lines found kept) */
+#endif
 static tpos
 line_end(tpos s, struct st *s0)
+{
+  struct lmemo *m;
+  tpos e;
+  if(!pk_in && !pp_in) {
+    return line_walk(s, s0);            /* (kept for page keys and pages made ahead
+                                           only: an edit changes the text, and its
+                                           lines found are never asked for again) */
+  }
+  if(!lm_ok || lm_gen != gen_text || lm_wb != wbase || lm_len != len || lm_pgw != pgw
+     || lm_zn != zn || lm_hf != hf_on) {
+    unsigned char i;
+    for(i = 0; i < LMN; ++i) {
+      lmemo[i].s = NONE;
+    }
+    lm_gen = gen_text;
+    lm_wb = wbase;
+    lm_len = len;
+    lm_pgw = pgw;
+    lm_zn = zn;
+    lm_hf = hf_on;
+    lm_ok = 1;
+  }
+  m = &lmemo[(unsigned char)(s ^ (s >> 6)) & (LMN - 1)];
+  if(m->s == s && st_eq(&m->a, s0)) {
+#ifdef WPTEST
+    {                                   /* (the same as walked) */
+      struct st t = *s0;
+      tpos e2 = line_walk(s, &t);
+      if(e2 != m->e || !st_eq(&t, &m->b)) {
+        printf("line_end: kept %u, walked %u\n", (unsigned)m->e, (unsigned)e2);
+        exit(1);
+      }
+      ++n_lmemo;
+    }
+#endif
+    *s0 = m->b;
+    return m->e;
+  }
+  m->a = *s0;
+  e = line_walk(s, s0);
+  m->s = s;
+  m->e = e;
+  m->b = *s0;
+  return e;
+}
+static tpos
+line_walk(tpos s, struct st *s0)
 {
   tpos p = s, sp = NONE;
   unsigned short x, o, b, right;
@@ -3111,6 +3183,10 @@ pg_fix(void)
   if(q > DLEN) {
     q = DLEN;
   }
+  if(q >= wbase && q <= WD(len)) {      /* in the window: found a block at a time */
+    tpos t = para_back((tpos)(q - wbase));   /* (a byte at a time through d_at, */
+    q = WD(t);                          /* a long paragraph cost 30 ms on the XT */
+  }                                     /* before a page up could start) */
   while(q > 0 && d_at(q - 1) != '\n') {
     --q;                                /* its paragraph's start */
   }
@@ -4181,6 +4257,7 @@ static tpos ed_a = NONE, ed_b;
 #ifdef WPTEST
 static unsigned long n_shift;           /* (tools/wptest: lines made by shifting) */
 static unsigned long n_pgtop;           /* (and pages up found from a top kept) */
+static unsigned long n_pgk;             /* (and their page known) */
 #endif
 static unsigned short ed_w;
 /* x after the text from p to e, from x with formatting t (left as it is
@@ -4764,7 +4841,36 @@ view_from(tpos s, struct st s0)
 {
   ls[0] = s;
   lst[0] = s0;
-  pg_walk(WD(s), 0, &lpg[0], &lpy[0]);
+  if(pgk_ok && pgk.t == s) {            /* a top kept: its page as it was */
+    lpg[0] = pgk.pg;
+    lpy[0] = pgk.py;
+    tpe = pgk.pe;
+    tpg = pgk.ppg;
+    tfb = pgk.fb;
+#ifdef WPTEST
+    {                                   /* (the same as walked) */
+      static struct pgent save[MAXPG];
+      unsigned short g, y, e = tpe, gg = tpg, kn = npg;
+      unsigned char b = tfb;
+      dpos kd = pdirty;
+      memcpy(save, pgt, sizeof save);   /* (its pages noted on the way left out, */
+      pg_walk(WD(s), 0, &g, &y);        /* as without the walk) */
+      memcpy(pgt, save, sizeof save);
+      npg = kn;
+      pdirty = kd;
+      if(g != lpg[0] || y != lpy[0] || e != tpe || gg != tpg || b != tfb) {
+        printf("view_from: kept page %u at %u (%u %u %u), walked %u at %u (%u %u %u)\n",
+               lpg[0], lpy[0], e, gg, b, g, y, tpe, tpg, tfb);
+        exit(1);
+      }
+      ++n_pgk;
+      if(getenv("WPPGK")) printf("page known: %u at %u\n", lpg[0], lpy[0]);
+    }
+#endif
+  } else {
+    pg_walk(WD(s), 0, &lpg[0], &lpy[0]);
+  }
+  pgk_ok = 0;
   draw_all();
 }
 /* the line of position p in the view, or 255 */
@@ -7902,6 +8008,10 @@ pg_top(unsigned char n, tpos *s, struct st *s0)
   for(q = pgs[pgs_n - 1].t, i = 0; i < k - n; ++i) {
     q = line_end(q, &t);                /* (more: so many on) */
   }
+  if(k == n) {
+    pgk = pgs[pgs_n - 1];               /* (the top itself: its page known) */
+    pgk_ok = 1;
+  }
   *s = q;
   *s0 = t;
   return 1;
@@ -8059,7 +8169,7 @@ pp_good(struct ppage *q)
 /* one step of making q: begun, or its next line laid out and drawn, with
    its tables and canvas put in the view's place meanwhile */
 static void
-pp_step(unsigned char down)
+pp_step1(unsigned char down)
 {
   struct ppage *q = &pp[down ? 0 : 1];
   unsigned char __far *vb = bm;
@@ -8192,6 +8302,14 @@ pp_step(unsigned char down)
     q->state = 0;                       /* (the window moved: begun again) */
   }
 }
+/* (lines found while a page is made ahead kept: line_end) */
+static void
+pp_step(unsigned char down)
+{
+  pp_in = 1;
+  pp_step1(down);
+  pp_in = 0;
+}
 /* the desktop's idle call: the next page made, then the one before */
 static void
 pp_idle(void)
@@ -8239,6 +8357,8 @@ page_key(unsigned char down)
   tpos old = ls[0];
   struct st olds = lst[0];
   dpos wb = wbase;
+  unsigned short opg = lpg[0], opy = lpy[0], ope = tpe, oppg = tpg;
+  unsigned char ofb = tfb;
   pp_up = !down;
   pk_in = 1;
   page_move(down, r, q);
@@ -8253,6 +8373,11 @@ page_key(unsigned char down)
     }
     pgs[pgs_n].t = old;                 /* (where this view started) */
     pgs[pgs_n].s0 = olds;
+    pgs[pgs_n].pg = opg;
+    pgs[pgs_n].py = opy;
+    pgs[pgs_n].pe = ope;
+    pgs[pgs_n].ppg = oppg;
+    pgs[pgs_n].fb = ofb;
     ++pgs_n;
     pgs_zn = zn;
     pgs_wb = wbase;
@@ -9105,8 +9230,8 @@ ruler_drop(void)
   grab = 0;
   status();
 }
-static void
-ruler_click(unsigned short x, unsigned char y)
+FARS static void
+ruler_click(unsigned short x, unsigned char y) __far
 {
   const char *said = " ";
   struct ruler r;

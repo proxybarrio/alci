@@ -567,6 +567,6 @@ main(int argc, char **argv)
       if (system(c) != 0) { printf("seed %d: RTF through the window differs\n", seed); return 1; } }
   }
   { char c[100]; sprintf(c, "rm -f /tmp/wpt%d-*", (int)getpid()); system(c); }
-  printf("seed %d ok, len %lu blocks %u sets %u, header %u footer %u, view %s, sideways %lu, shifted %lu, pages up from a top kept %lu\n", seed, (unsigned long)(len), nblk, nfs, hf_len(0), hf_len(1), zx ? "wide" : znar == 5 ? "narrow 1.25" : "narrow", hmoves, n_shift, n_pgtop);
+  printf("seed %d ok, len %lu blocks %u sets %u, header %u footer %u, view %s, sideways %lu, shifted %lu, pages up from a top kept %lu, lines kept %lu, page known %lu\n", seed, (unsigned long)(len), nblk, nfs, hf_len(0), hf_len(1), zx ? "wide" : znar == 5 ? "narrow 1.25" : "narrow", hmoves, n_shift, n_pgtop, n_lmemo, n_pgk);
   return 0;
 }
