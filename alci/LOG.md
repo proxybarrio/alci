@@ -787,3 +787,8 @@
   700 (first change 284 -> 104-124), Enter at the start 596 -> 532-552,
   Backspace there 532 -> 496-500. Moving lines CGA to CGA measured: no
   gain. `alci/docs/wp.md` 3zf, 3zg.
+- Alci Write: a view moved sideways passes over the letters left of it
+  (each went the slow way to draw nothing), and the ruler is drawn by its
+  pixels' span, not a point at a time with a division each. XT: End to a
+  line's end past the view 1,692 -> 1,152 ms, a letter after it 1,800 ->
+  1,248, the narrow view 4,468 -> 4,168. `alci/docs/wp.md` 3zg.

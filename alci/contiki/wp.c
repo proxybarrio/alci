@@ -2858,6 +2858,8 @@ static tpos lm_len;
 static unsigned char lm_zn, lm_hf, lm_ok;
 #ifdef WPTEST
 static unsigned long n_lmemo;           /* (tools/wptest: lines found kept) */
+static unsigned long n_leftskip;        /* (and letters left of the view) */
+static unsigned long n_ruler;           /* (and rulers drawn) */
 #endif
 static tpos
 line_end(tpos s, struct st *s0)
@@ -4023,7 +4025,7 @@ draw_span(unsigned char j, tpos p, tpos e, unsigned short x, const struct st *sp
       }
 #if defined(__ia16__)
       if(c >= ' ' && gok == 1 && f == gf && f == tf && s.sty == gsty && s.sty == tsty
-         && (short)tt == gtop && !(s.sty & S_UNDER) && p >= ljl[j]) {
+         && (short)tt == gtop && !(s.sty & S_UNDER) && p >= ljl[j] && x >= hx) {
         unsigned short n = blen[b] - o, t0;   /* (the letters after the first, */
         if(n > e - p) {                 /* in one go; a page made ahead asks */
           n = e - p;                    /* for keys every few) */
@@ -4065,6 +4067,27 @@ draw_span(unsigned char j, tpos p, tpos e, unsigned short x, const struct st *sp
             glyph(f, s.sty, xx, top, *q);
             xx += cwidth(f, *q);
           }
+        } else if(c > ' ' && x + 64 <= hx) {
+          /* left of the view, all of it (the widest letter, 24 points,
+             slanted and outlined, is well under 64 points): nothing to
+             draw. It went the slow way to draw nothing, most of each line
+             of a view moved sideways (XT: End to a line's end past the
+             view, 1.6 s) */
+#ifdef WPTEST
+          {                             /* (drawn anyway: it must change nothing) */
+            unsigned long h0 = 0, h1 = 0;
+            unsigned short yy, xx, y0 = top, y1 = top + f->h > ph ? ph : top + f->h;
+            for(yy = y0; yy < y1; ++yy) for(xx = 0; xx < wc; ++xx) h0 = h0 * 31 + bm[yy * wc + xx];
+            GCTX_OFF();
+            glyph(f, s.sty, x, top, c);
+            for(yy = y0; yy < y1; ++yy) for(xx = 0; xx < wc; ++xx) h1 = h1 * 31 + bm[yy * wc + xx];
+            if(h0 != h1) {
+              printf("a letter left of the view drew: x %u hx %u c %u\n", x, hx, c);
+              exit(1);
+            }
+            ++n_leftskip;
+          }
+#endif
         } else if(c > ' ' && !FAST_GLYPH(f, s.sty, x, (short)top, c)) {
           GCTX_OFF();                   /* (glyph may move the strips) */
           glyph(f, s.sty, x, top, c);
@@ -9120,9 +9143,17 @@ rpix(unsigned short x0, unsigned char y)
 static void
 rvline(unsigned short x, unsigned char y1, unsigned char y2)
 {
-  for(; y1 <= y2; ++y1) {
-    rpix(x, y1);
-  }
+  short p = SX(x), e = SX(x + 1);       /* (its pixels worked out once, not */
+  unsigned char y;                      /* a row at a time: the scale's ticks */
+  do {                                  /* in a view moved sideways, XT) */
+    if(p >= 0 && p < (short)pw) {
+      unsigned char __far *q = rb + (p >> 3) * ch;
+      unsigned char m = 0x80 >> (p & 7);
+      for(y = y1; y <= y2 && y < ch; ++y) {
+        q[y] |= m;
+      }
+    }
+  } while(++p < e);
 }
 /* 1 if a number at x would touch a mark at m */
 static unsigned char
@@ -9130,8 +9161,17 @@ touches(unsigned short x, unsigned short m)
 {
   return m + 4 >= x && m <= x + 10;
 }
+#ifdef WPTEST
+/* (the ruler as drawn before 3zf, a pixel at a time: the check of ruler_draw) */
 static void
-ruler_draw(const struct ruler *r)
+rvline_ref(unsigned short x, unsigned char y1, unsigned char y2)
+{
+  for(; y1 <= y2; ++y1) {
+    rpix(x, y1);
+  }
+}
+static void
+ruler_draw_ref(const struct ruler *r)
 {
   unsigned short x, right = pgw - r->right, i;
   unsigned char b = ch - 1, k;          /* the bottom row */
@@ -9147,6 +9187,78 @@ ruler_draw(const struct ruler *r)
     }
   }
   for(x = hx; x <= pgw && x < hx + VW; x += 8) {   /* the scale, as wide as the page: */
+    rvline_ref(x, b - ((x & 31) ? 1 : 3), b);       /* every 8 points, longer every 32 */
+  }
+  if(SX(pgw) < (short)pw) {
+    rvline_ref(pgw, 0, b);                  /* the page's right edge */
+  }
+  for(k = 1; 72U * k < pgw; ++k) {      /* the inches numbered, as geoWrite's */
+    unsigned short ix = 72U * k;
+    short px = SX(ix) + 2;
+    unsigned char rr, bb;
+    const unsigned char *g = font_bar['0' + k - 32];
+    if(touches(ix, r->left) || touches(ix, right) || touches(ix, r->indent)
+       || px < 0 || px + 8 > (short)pw || b < 7) {
+      continue;
+    }
+    for(rr = 1; rr < 6; ++rr) {
+      for(bb = 0; bb < 8; ++bb) {
+        if(g[rr] & (0x80 >> bb)) {
+          rb[((px + bb) >> 3) * ch + b - 8 + rr] |= 0x80 >> ((px + bb) & 7);
+        }
+      }
+    }
+  }
+  for(k = 0; k < 4; ++k) {              /* left margin: a wedge pointing right */
+    rvline_ref(r->left + k, b - 6 + k, b - k);
+  }
+  for(k = 0; k < 4; ++k) {              /* right margin: pointing left */
+    rvline_ref(right - k, b - 6 + k, b - k);
+  }
+  for(k = 0; k < 3; ++k) {              /* first line: pointing down, at the top */
+    rpix(r->indent - k, b - 7 + k > b ? 0 : b - 7 + k);
+    rpix(r->indent + k, b - 7 + k > b ? 0 : b - 7 + k);
+  }
+  rvline_ref(r->indent, b > 7 ? b - 7 : 0, b > 5 ? b - 5 : 0);
+  for(i = 0; i < NTAB && r->tab[i]; ++i) {      /* tabs: an L, decimal with a dot */
+    x = TABPOS(r->tab[i]);
+    rvline_ref(x, b - 5, b - 1);
+    rpix(x + 1, b - 1);
+    rpix(x + 2, b - 1);
+    if(r->tab[i] & TAB_DEC) {
+      rpix(x + 2, b - 4);
+    }
+  }
+}
+#endif
+static void
+ruler_draw(const struct ruler *r)
+{
+  unsigned short x, right = pgw - r->right, i, vw = VW;   /* (VW divides: once) */
+  unsigned char b = ch - 1, k;          /* the bottom row */
+  fzero(rb, (unsigned short)wc * ch);
+  x = r->left > hx ? r->left : hx;      /* the line, from its first pixel to past */
+  if(x <= right && x < hx + vw) {       /* its last (each point's one or two, */
+    short p = SX(x), e = SX((right < hx + vw - 1 ? right : hx + vw - 1) + 1);   /* side */
+    if(p < 0) {                         /* by side: rpix's, without its products, */
+      p = 0;                            /* a sum and a division a point; the view */
+    }                                   /* moved sideways: 300 ms on the XT) */
+    if(e > (short)pw) {
+      e = pw;
+    }
+    if(p < e) {
+      unsigned char __far *q = rb + (p >> 3) * ch + b;
+      unsigned char m = 0x80 >> (p & 7);
+      for(; p < e; ++p) {
+        *q |= m;
+        if((m >>= 1) == 0) {
+          m = 0x80;
+          q += ch;
+        }
+      }
+    }
+  }
+  for(x = hx; x <= pgw && x < hx + vw; x += 8) {   /* the scale, as wide as the page: */
     rvline(x, b - ((x & 31) ? 1 : 3), b);       /* every 8 points, longer every 32 */
   }
   if(SX(pgw) < (short)pw) {
@@ -9189,6 +9301,19 @@ ruler_draw(const struct ruler *r)
       rpix(x + 2, b - 4);
     }
   }
+#ifdef WPTEST
+  {                                     /* (the same as drawn a pixel at a time) */
+    static unsigned char mine[100 * 16];
+    unsigned short n = (unsigned short)wc * ch;
+    memcpy(mine, rb, n);
+    ruler_draw_ref(r);
+    if(memcmp(mine, rb, n)) {
+      printf("ruler_draw differs from the pixel-at-a-time drawing (hx %u zn %u)\n", hx, zn);
+      exit(1);
+    }
+    ++n_ruler;
+  }
+#endif
   shown = *r;
   shown_ok = 1;
   CTK_WIDGET_REDRAW(&rulerbar);

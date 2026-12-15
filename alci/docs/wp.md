@@ -1624,8 +1624,28 @@ with the keys 0.4 s apart as there (`latency`) and every font of
 `contiki/fonts` installed, those keys take 0.06 and 0.3 to 0.4 s, before
 3zf and after (and page down again 948 -> 812 ms, page up with nothing
 made 980 -> 716-732, page up again 816 -> 728, Backspace at the start
-644 -> 496). The difference is in that run's text or image: to be found
-first, as it may be what a reader of a real text meets.
+644 -> 496). The difference was the line: there End took the cursor past the
+view's right edge, and the view moved sideways and was drawn whole. Here
+with one more line down first, End took 1,692 ms before 3zf and 1,568
+after, and a letter typed after it (the view moving back) 1,800 and 1,600.
+Two causes, both fixed:
+
+- In a view moved sideways most of each line is left of it, and every
+  one of those letters went the slow way (`glyph`) to draw nothing. Now a
+  letter wholly left of the view (64 points from its start: the widest
+  letter, slanted and outlined, is well under that) is passed over; the
+  run of plain letters is not tried left of the view. In `tools/wptest`
+  each one passed over is drawn too and must change nothing.
+- The ruler, drawn again for the new left edge, was drawn a point at a
+  time, each point working out the view's width with a 32-bit division:
+  300 ms. Its line is now drawn from its first pixel to its last, the
+  scale's ticks a column at a time, the width worked out once. In
+  `tools/wptest` every ruler drawn is compared with the old drawing.
+
+End past the view's edge 1,692 -> 1,152 ms, the letter after it 1,800 ->
+1,248; the narrow view 4,468 -> 4,168 ms (its ruler). What is left of
+them is the page drawn whole (750 ms, as a page up) and the copy of the
+ruler, the bars and the page to the screen.
 
 ## 4. Licences
 
