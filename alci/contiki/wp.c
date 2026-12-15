@@ -1129,11 +1129,18 @@ struct fset {
 static struct fset fs[NSET];
 static unsigned char nfs;
 static struct fset *gif;                /* (draw_span's letters table: its set) */
+#if defined(__ia16__)
+static void gc_flush(void);
+static unsigned char gc_release(void);
+#define GC_FLUSH() gc_flush()
+#else
+#define GC_FLUSH()
+#endif
 /* the letters' widths from the places in the strip */
 static void
 cw_fill(struct fset *f)
 {
-  gif = NULL;
+  gif = NULL; GC_FLUSH();
   unsigned char k;
   unsigned short a = f->offs[0], e;
   for(k = 0; k < 224; ++k, a = e) {
@@ -1256,7 +1263,7 @@ drop_s5(struct fset *f)
 {
   if(f->s5 != NULL) {
     fmemfree(f->s5);
-    gif = NULL;
+    gif = NULL; GC_FLUSH();
     fmemfree(f->o5);
     f->s5 = NULL;
     f->o5 = NULL;
@@ -1269,6 +1276,11 @@ drop_strip(struct fset *keep)
 {
   unsigned char i;
   struct fset *old = NULL;
+#if defined(__ia16__)
+  if(gc_release()) {
+    return 1;                           /* (the letters' row copies first) */
+  }
+#endif
   for(i = 0; i < nfs; ++i) {
     if((fs[i].strip != NULL || fs[i].s5 != NULL) && &fs[i] != keep
        && (old == NULL || fs[i].used < old->used)) {
@@ -1280,7 +1292,7 @@ drop_strip(struct fset *keep)
   }
   if(old->strip != NULL) {
     fmemfree(old->strip);
-    gif = NULL;
+    gif = NULL; GC_FLUSH();
     old->strip = NULL;
     stripmem -= old->stripsize;
   }
@@ -1488,7 +1500,7 @@ get_set(const struct st *s)
     }
     if(f->strip != NULL) {
       fmemfree(f->strip);
-      gif = NULL;
+      gif = NULL; GC_FLUSH();
       stripmem -= f->stripsize;
     }
     drop_s5(f);
@@ -1557,7 +1569,7 @@ get_strip(struct fset *f)
       close(fd);
     }
     fmemfree(f->strip);
-    gif = NULL;
+    gif = NULL; GC_FLUSH();
     f->strip = NULL;
     stripmem -= f->stripsize;
     return 0;
@@ -1598,7 +1610,7 @@ s5_file(struct fset *f)
      || !read_at(fd, base + pos + 225 * 2, f->s5, sz - 2)) {
     if(f->s5 != NULL) {
       fmemfree(f->s5);
-      gif = NULL;
+      gif = NULL; GC_FLUSH();
     }
     fmemfree(f->o5);
     f->s5 = NULL;
@@ -3377,6 +3389,142 @@ static unsigned char __far *gis;        /* (the strip the places are in) */
 static unsigned short __far *gio;       /* (and its table of places) */
 static unsigned short gio_o[224];       /* (separate arrays: indexed without */
 static unsigned char giw[224], git0[224], git1[224];   /* a multiply) */
+
+#if defined(__ia16__)
+/* Each letter's rows copied once, as the run draws them most: a word a row,
+   the letter's 8 columns (of up to four groups of 8) in its high byte from
+   bit 15 down. The run's rows then are a load, a shift and two ors, through
+   an unrolled list of rows entered by its count, with no mask, no swap of
+   the bytes and no loop (XT, a 72-letter line: 62 -> 43 ms, meas/cgab/gb.c).
+   Two fonts kept, made a letter at a time when one is first drawn: the
+   block's first 224 words are the letters' places in it (bit 0: not made). */
+#define GCS 2
+static struct gcs {
+  struct fset *f;
+  unsigned char __far *strip;
+  unsigned short __far *ot;
+  unsigned char h, zn;
+  unsigned short __far *blk;
+  unsigned short size, used;
+} gcs[GCS];
+static unsigned short g_cseg __attribute__((used)), g_coff __attribute__((used)), gc_clock;
+
+static unsigned short __far *gcb;       /* the block in use (NULL: none) */
+static void
+gc_flush(void)
+{
+  unsigned char i;
+  for(i = 0; i < GCS; ++i) {
+    gcs[i].f = NULL;
+  }
+  gcb = NULL;
+  g_cseg = 0;
+}
+static unsigned char
+gc_release(void)
+{
+  unsigned char i, r = 0;
+  for(i = 0; i < GCS; ++i) {
+    if(gcs[i].blk != NULL) {
+      fmemfree(gcs[i].blk);
+      gcs[i].blk = NULL;
+      gcs[i].f = NULL;
+      r = 1;
+    }
+  }
+  gcb = NULL;
+  g_cseg = 0;
+  return r;
+}
+/* the block for the font in use (gif, gis, gio, rows h): found, or made
+   empty in the least used place; none if memory is short */
+FARS static void
+gc_pick(unsigned char h) __far
+{
+  unsigned char i, k;
+  struct gcs *g = NULL;
+  unsigned short sz, w;
+  gcb = NULL;
+  g_cseg = 0;
+  ++gc_clock;
+  for(i = 0; i < GCS; ++i) {
+    if(gcs[i].f == gif && gcs[i].strip == gis && gcs[i].ot == gio && gcs[i].h == h
+       && gcs[i].zn == zn && gcs[i].blk != NULL) {
+      g = &gcs[i];
+      break;
+    }
+  }
+  if(g == NULL) {
+    for(i = 0; i < GCS; ++i) {
+      if(g == NULL || gcs[i].blk == NULL && g->blk != NULL
+         || (gcs[i].blk == NULL) == (g->blk == NULL) && gcs[i].used < g->used) {
+        g = &gcs[i];
+      }
+    }
+    for(k = 0, sz = 224 * 2; k < 224; ++k) {
+      w = gio[k + 1] - gio[k];
+      if(w <= 32) {
+        sz += ((w + 7) >> 3) * h * 2;
+      }
+    }
+    if(g->blk != NULL && g->size < sz) {
+      fmemfree(g->blk);
+      g->blk = NULL;
+    }
+    g->f = NULL;
+    if(g->blk == NULL) {
+      if(wf.fd >= 0 || (g->blk = fmemalloc(sz)) == NULL) {
+        return;
+      }
+      if(!spare()) {                    /* (the text comes first) */
+        fmemfree(g->blk);
+        g->blk = NULL;
+        return;
+      }
+      g->size = sz;
+    }
+    for(k = 0, sz = 224; k < 224; ++k) {   /* (each letter's place, bit 0: */
+      g->blk[k] = sz * 2 + 1;           /* not made yet) */
+      w = gio[k + 1] - gio[k];
+      if(w <= 32) {
+        sz += ((w + 7) >> 3) * h;
+      }
+    }
+    g->f = gif;
+    g->strip = gis;
+    g->ot = gio;
+    g->h = h;
+    g->zn = zn;
+  }
+  g->used = gc_clock;
+  gcb = g->blk;
+  g_cseg = (unsigned short)((unsigned long)gcb >> 16);
+  g_coff = (unsigned short)(unsigned long)gcb;
+}
+/* letter c's rows put in the block (its strip at g_sseg:gsoff, rows growS) */
+FARS static void
+gc_make(unsigned char c, unsigned short top) __far
+{
+  unsigned short o = gio_o[c], w = gio[c + 1] - gio[c];
+  unsigned short __far *d;
+  unsigned char __far *sp = (unsigned char __far *)(((unsigned long)g_sseg << 16) | gsoff);
+  unsigned char j, r, ss = o & 7, m;
+  if(gcb == NULL || !(gcb[c] & 1) || w > 32) {
+    return;
+  }
+  d = gcb + (gcb[c] >> 1);
+  for(j = 0; j < (w + 7) >> 3; ++j) {
+    m = (unsigned char)(0xff00u >> (w - 8 * j >= 8 ? 8 : w - 8 * j));
+    for(r = 0; r < grh; ++r) {
+      unsigned char __far *q = sp + growS[r] + (o >> 3) + j;
+      unsigned short v = ((unsigned short)q[0] << 8 | q[1]) << ss;
+      *d++ = (unsigned short)((v >> 8) & m) << 8;
+    }
+  }
+  gcb[c] &= ~1;
+  (void)top;
+}
+#endif
 static void
 gctx_off(void)
 {
@@ -3442,6 +3590,7 @@ fast_glyph(struct fset *f, unsigned char sty, unsigned short x, short top, unsig
           gif = f;
           gis = strip;
           gio = ot;
+          gc_pick(f->h);
         }
         g_sseg = (unsigned short)((unsigned long)strip >> 16);
         g_dseg = (unsigned short)((unsigned long)bm >> 16);
@@ -3499,6 +3648,9 @@ fast_glyph(struct fset *f, unsigned char sty, unsigned short x, short top, unsig
     w = (unsigned char)((wc << 3) - px < w ? (wc << 3) - px : w);   /* (cut at the edge: */
     e = wc;                             /* its columns past it left out, so */
   }                                     /* nothing is written past the row) */
+  if(gcb != NULL && (gcb[c] & 1)) {
+    gc_make(c, 0);                      /* (the run takes it from now on) */
+  }
   o = gio_o[c];
   soff = gsoff + (o >> 3) + growS[t0];
   doff = gdoff + growD[t0] + (px >> 3);
@@ -3537,6 +3689,9 @@ static unsigned char *g_cw __attribute__((used));
 static unsigned char g_n __attribute__((used)), g_w __attribute__((used)),
                      g_ss __attribute__((used)), g_sd __attribute__((used));
 extern void wp_glyph_run(void);
+#define GR_ROW "\tlodsw\n\tshr %cl,%ax\n\tor %ah,%es:(%di)\n\tor %al,%es:1(%di)\n\tadd %dx,%di\n"
+#define GR_R4 GR_ROW GR_ROW GR_ROW GR_ROW
+#define GR_R16 GR_R4 GR_R4 GR_R4 GR_R4
 __asm__ (
   "\t.pushsection .text\n"
   "\t.global wp_glyph_run\n"
@@ -3575,7 +3730,14 @@ __asm__ (
   "\tadd %cx,g_x\n"
   "\tjmp gr_next\n"
   "gr_ink:\n"
-  "\tmov g_x,%ax\n"
+  "\tcmpw $0,g_cseg\n"                /* (rows copied: this letter's made? */
+  "\tje 6f\n"                          /* if not, drawn by C, which makes them) */
+  "\tmov g_cseg,%es\n"
+  "\tmov %bx,%di\n\tshl %di\n\tadd g_coff,%di\n"
+  "\ttestb $1,%es:(%di)\n"
+  "\tjz 6f\n"
+  "\tjmp gr_end\n"
+  "6:\tmov g_x,%ax\n"
   "\tsub hx,%ax\n"
   "\tjae 1f\n"
   "\tjmp gr_end\n"                      /* (left of the view) */
@@ -3609,7 +3771,10 @@ __asm__ (
   "\tmov %dl,g_w\n"
   "\tand $7,%al\n\tmov %al,g_sd\n"
   "\tshl %bx\n"
-  "\tmov gio_o(%bx),%si\n"
+  "\tcmpw $0,g_cseg\n"
+  "\tje 6f\n"
+  "\tjmp gr_copied\n"
+  "6:\tmov gio_o(%bx),%si\n"
   "\tmov %si,%ax\n\tand $7,%al\n\tmov %al,g_ss\n"
   "\tshr %si\n\tshr %si\n\tshr %si\n"
   "\tadd gsoff,%si\n"
@@ -3632,8 +3797,42 @@ __asm__ (
   "\tsub $8,%dl\n"
   "\tja 1b\n"
   "\tjmp gr_next\n"
+  /* from the rows copied: si the letter's place in the block, then its row
+     t0; the rows g_n drawn by entering the unrolled list g_n blocks from its
+     end, a group of 8 columns at a time (bp: from one group's next row to
+     the following group's row t0) */
+  "gr_copied:\n"
+  "\tmov g_cseg,%es\n"
+  "\tmov g_coff,%si\n"
+  "\tadd %es:(%bx,%si),%si\n"
+  "\tmov %dh,%bl\n\txor %bh,%bh\n\tshl %bx\n"
+  "\tadd %bx,%si\n"
+  "\tadd gdoff,%di\n"
+  "\tadd growD(%bx),%di\n"
+  "\tmov g_n,%al\n\txor %ah,%ah\n"
+  "\tmov grh,%bl\n\txor %bh,%bh\n\tsub %ax,%bx\n\tshl %bx\n\tmov %bx,%bp\n"
+  "\tshl %ax\n\tshl %ax\n\tmov %ax,%bx\n\tshl %ax\n\tadd %ax,%bx\n"   /* (12 bytes a row) */
+  "\tcall 7f\n"                         /* (the list's end from where the code */
+  "7:\tpop %ax\n"                      /* runs: the module's code addresses */
+  "\tadd $gr_rows_end-7b,%ax\n"        /* are not moved by the loader) */
+  "\tsub %bx,%ax\n\tmov %ax,%bx\n"
+  "\tmov g_w,%ch\n\tadd $7,%ch\n\tshr %ch\n\tshr %ch\n\tshr %ch\n"
+  "\tmov g_sd,%cl\n"
+  "\tmov g_wc,%dx\n"
+  "\tmov g_dseg,%es\n"
+  "\tmov g_cseg,%ax\n"
+  "\tmov %ax,%ds\n"
+  "1:\tpush %di\n\tcall *%bx\n\tpop %di\n"
+  "\tdec %ch\n\tjz 2f\n"
+  "\tadd %bp,%si\n\tinc %di\n\tjmp 1b\n"
+  "2:\tpush %ss\n\tpop %ds\n"
+  "\tjmp gr_next\n"
   "gr_end:\n"
   "\tpop %es\n\tpop %di\n\tpop %si\n\tpop %bp\n"
+  "\tret\n"
+  "gr_rows:\n"
+  GR_R16 GR_R16 GR_R16 GR_R16
+  "gr_rows_end:\n"
   "\tret\n"
   /* up to 8 columns (dl) of the rows g_n: the strip's word at si masked
      from bit g_ss, moved to bit g_sd, or-ed at di; si, di kept */
@@ -4524,8 +4723,10 @@ draw_all(void)
     pgs_n = 0;                          /* (another layout, maybe: the tops not sure) */
   }
   unsigned short y;
-  fzero(ink, ph);
-  fzero(bm, ph * wc);
+  /* the canvas not wiped first: each line wipes its rows as far as they
+     hold ink (draw_line), the rows below the text are wiped after (a page
+     up or down: the 16 KB cleared cost 20 ms on the XT before the first
+     line could show) */
   cur_on = 0;
   nv = 0;
   ly[0] = 0;
@@ -4534,9 +4735,12 @@ draw_all(void)
      rows below the text */
   lay_now = ctk_window_isfront(&window);
   layout_from(0, 0, MAXL);
+  y = nv > 0 ? ly[nv - 1] + lh[nv - 1] : 0;
+  if(y < ph) {
+    clear_below(y);
+  }
   if(lay_now) {
     lay_now = 0;
-    y = nv > 0 ? ly[nv - 1] + lh[nv - 1] : 0;
     if(y < ph) {
       dirty_px(y, ph, 0, wc);
     }
@@ -7769,16 +7973,18 @@ static void * const tabs[] = { ls, lst, ly, lh, lb, lx, lq, lrm, ljl, lpy, lpg, 
 static const unsigned short tabn[] = { sizeof ls, sizeof lst, sizeof ly, sizeof lh, sizeof lb, sizeof lx, sizeof lq,
   sizeof lrm, sizeof ljl, sizeof lpy, sizeof lpg, sizeof lce, sizeof lgp, sizeof lfb, 1, 2, 2, 1 };
 /* Only the lines in use go: up to the first with no start (ls[] NONE),
-   which ends every walk of the tables, their count kept in the last
-   byte. All 65 were some 3 KB a time, four times for every line of a
-   page made ahead, and a key waited for them (XT) */
+   which ends every walk of the tables, or the first below the view (its
+   start is the next page's), their count kept in the last byte. (A
+   NONE alone left most copies at all 65: the lines past the view keep
+   their old starts.) All 65 were some 3 KB a time, four times for every
+   line of a page made ahead, and a key waited for them (XT) */
 static void
 tab_io(unsigned char __far *t, unsigned char out)
 {
   unsigned char i, n;
   unsigned short m;
   if(out) {
-    for(n = 0; n < MAXL && ls[n] != NONE; ++n) ;
+    for(n = 0; n < MAXL && ls[n] != NONE && (n == 0 || ly[n] < ph); ++n) ;
     t[TABSIZE - 1] = ++n;
   } else {
     n = t[TABSIZE - 1];
@@ -9625,6 +9831,8 @@ LOADER_INIT_FUNC(wp_init, arg)
       LOADER_UNLOAD();
       return;                           /* no memory: no word processor */
     }
+    fzero(bm, ph * wc);                 /* (drawn on from now: a page wipes only */
+    fzero(ink, ph);                     /* the rows it inks, draw_all) */
     for(i = 0; i < NFAM; ++i) {
       nsizes[i] = 255;
     }
