@@ -1602,9 +1602,15 @@ them is mostly the timer's interrupt caught at each 10 ms step, not work):
 
 What is left to try, in order:
 
-1. The page made ahead gives way sooner: a key that comes during one of
-   its steps waits up to 40 ms for the step's end (its tables copied
-   back, the window put back). Every key after a pause pays it.
+1. The page made ahead gives way sooner: tried, not kept (2026-12-16).
+   After the table copies were cut (3zf) a key coming during a step
+   waits about 6 ms for the line to stop, 12 for the tables back, then
+   the desktop's own turn: profiled on Enter at the start. The page's
+   canvas wiped 2 KB at a time with a key let in between, and its tables
+   not kept again when its line was left for a key: the same times, with
+   the keys 2 s apart and 0.4 s apart, two samples each; wiped in a step
+   of its own, pages were ready later and page keys slower (page down
+   again 216 -> 284 ms).
 2. Enter at the start draws four lines: the two the Enter made, the one
    that comes in at the bottom, and the one before it, which was cut by
    the bottom of the view and so has no pixels to move (`move_lines`

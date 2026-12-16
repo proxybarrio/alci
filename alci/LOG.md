@@ -792,3 +792,6 @@
   pixels' span, not a point at a time with a division each. XT: End to a
   line's end past the view 1,692 -> 1,152 ms, a letter after it 1,800 ->
   1,248, the narrow view 4,468 -> 4,168. `alci/docs/wp.md` 3zg.
+- Alci Write: the page made ahead giving way sooner to a key (its canvas
+  wiped by parts, a table copy saved) measured on the XT: no change, not
+  kept. `alci/docs/wp.md` 3zg.
