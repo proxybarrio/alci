@@ -3,10 +3,20 @@
 Study of 2026-12-15, from the release disks of TIGER 0.750 (and 0.716,
 0.740 for the notes), shared by its author in the TRS-80 Color Computer
 group: `TIGEROS.DSK` and `APPS.DSK` (720K), the hard disk images and the
-two "what's new" notes. The source is in a private repository and was
-not seen; the disks were read with a small reader of the OS-9 RBF file
-system written for this study. Ideas only: nothing here is copied code,
-and TIGER's own files carry no licence; its fonts name theirs (below).
+two "what's new" notes. The disks were read with a small reader of the
+OS-9 RBF file system written for this study. Ideas only: nothing here is
+copied code.
+
+The source has since been published at
+<https://github.com/sporadicmongoose/TIGER-OS> (seen 2026-12-16). It is
+free software: the Kernal, managers, drivers and system programs are
+GPL-2.0-or-later with a program exception; the UI library, toolkit and
+headers LGPL-2.1-or-later with a static-linking exception; manuals and
+design documents CC-BY-SA-4.0; the fonts keep their own licences. Code
+taken from it into Alci must keep its licence and notices. Development
+there is tested in XRoar (CoCo 2, NTSC and PAL) and MAME (`coco2b`), and
+`tools/sim6809.py` with `tools/simboot.py` boots a TIGER disk headless
+with no ROMs, imitating Disk BASIC's DOS command.
 
 ## What TIGER is
 
