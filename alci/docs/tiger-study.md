@@ -104,6 +104,44 @@ lists what broke.
   as check boxes), a status bar with page, line and column, "show
   marks" for paragraph ends and tabs, insert and overwrite.
 
+## TigerWRITE's editing, from its source
+
+Read from `apps/tigerwrite/` (`tigerwrite.asm`, `twedit.asm`,
+`twpage.asm`) on 2026-12-16, for the keys where Alci Write is slow
+(docs/wp-bench-2026-12-15.md). TigerWRITE was not timed: on a 64 KB
+CoCo 2 under MAME it loaded and went back to the desktop, and a 6809 at
+0.89 MHz would not compare with the XT anyway. The source answers the
+question better than a timing would.
+
+- **One page in memory.** The document is geoWrite's: one record per
+  page, at most 7000 bytes each. Only the page shown is in the buffer;
+  a page is written back when it is left. Every insert or delete moves
+  at most one page of bytes, however long the document. Alci Write's
+  mid-text Enter and Backspace cost grows with the text after the
+  cursor; this is the bound TigerWRITE gets for free.
+- **The cursor's line alone.** After a key, the line is measured
+  again. If it still ends at the same place, is as tall and holds the
+  cursor, only that line is drawn. Otherwise the whole page is drawn
+  again. Enter and a Backspace that joins paragraphs always take the
+  slow path there too; what keeps them bearable is the page limit.
+- **The cursor mark saved, not redrawn.** The screen bytes under the
+  cursor line are kept and put back to move it: moving within a line
+  draws nothing else.
+- **Line ends by a key chord.** CLEAR+LEFT and CLEAR+RIGHT go to the
+  line's start and end, CLEAR+UP and CLEAR+DOWN to the page's: a place
+  in the page buffer, no text measured beyond the line.
+- **Its own key queue of 64.** Keys typed during a long draw were lost
+  past the Kernal's 16; each line drawn now takes the waiting keys into
+  TigerWRITE's queue, so nothing typed is lost while the page redraws.
+- **Repagination as a separate pass**, in an overlay: text that grows
+  past a page is moved on by that pass, not by every key.
+
+For Alci Write this suggests: bound the bytes an edit moves (pieces or
+pages already help; check that mid-text Enter and Backspace touch only
+the piece they are in), redraw only the cursor's line when its end does
+not move, keep keys typed during a redraw, and find a line's end from
+the line table instead of measuring forward.
+
 ## Against Alci
 
 Already in Alci, reached on its own road: the document in pieces with
