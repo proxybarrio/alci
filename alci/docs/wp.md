@@ -1649,7 +1649,21 @@ Two causes, both fixed:
   `tools/wptest` every ruler drawn is compared with the old drawing.
 
 End past the view's edge 1,692 -> 1,152 ms, the letter after it 1,800 ->
-1,248; the narrow view 4,468 -> 4,168 ms (its ruler). What is left of
+1,248; the narrow view 4,468 -> 4,168 ms (its ruler).
+
+Tried after (2026-12-17), not kept: the view moved sideways by moving
+the canvas's pixels a byte at a time and drawing only the strip that
+comes in (`side_move`), as lines moved up and down are. On the XT, End
+past the edge 1,152 -> 952 ms, the letter after it 1,248 -> 1,200, and
+the first change of End later (84 -> 564 ms: the strip is sent whole,
+not a line at a time). The strip is most of the view after such a jump.
+And drawing only a strip is not the same as drawing the view: an
+outlined letter hollowed again cuts into its neighbours, a picture cut
+by the left edge is drawn from where the cut falls, a slanted letter
+near an edge is placed by where the view starts. `tools/wptest` found
+each of these against a drawing from scratch; with all of them handled
+the gain did not pay for the risk. One fix of that work kept: a picture
+cut by the left edge lost the whole byte the edge fell in (`put8`). What is left of
 them is the page drawn whole (750 ms, as a page up) and the copy of the
 ruler, the bars and the page to the screen.
 

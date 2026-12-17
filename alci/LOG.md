@@ -795,3 +795,9 @@
 - Alci Write: the page made ahead giving way sooner to a key (its canvas
   wiped by parts, a table copy saved) measured on the XT: no change, not
   kept. `alci/docs/wp.md` 3zg.
+- Alci Write: the view moved sideways by its pixels, only the strip that
+  comes in drawn: End past the edge 1,152 -> 952 ms on the XT, the first
+  change later, and drawing a strip differs from drawing the view (outlined
+  letters, pictures, slanted letters at an edge): not kept. Kept: a picture
+  cut by the left edge keeps the part of the byte the edge falls in.
+  `alci/docs/wp.md` 3zg.

@@ -1908,7 +1908,14 @@ put8(short x, unsigned short y, unsigned char b)
 {
   unsigned char __far *q;
   unsigned char s;
-  if(b == 0 || y >= ph || x < 0 || (x >> 3) >= wc) {
+  if(b == 0 || y >= ph || x <= -8 || x >= 0 && (x >> 3) >= wc) {
+    return;
+  }
+  if(x < 0) {                           /* (cut by the left edge: what is left of */
+    bm[y * wc] |= b << -x;              /* the byte; the whole byte was dropped, */
+    if(ink[y] == 0) {                   /* and a picture's left edge with it) */
+      ink[y] = 1;
+    }
     return;
   }
   q = bm + y * wc + (x >> 3);
